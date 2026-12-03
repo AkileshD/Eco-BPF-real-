@@ -399,7 +399,8 @@ func TestForAttrib(t *testing.T) {
 	}
 	rep := attrib.Attribute(attrib.Interval{
 		Start: t0, End: t0.Add(time.Second), EnergyUJ: 1000,
-		Samples: []attrib.Sample{{TGID: 1, PID: 1, User: []uint64{0x10, 0x20}, Weight: 10}},
+		// The caller frame is a return address: attrib looks it up as 0x21 − 1.
+		Samples: []attrib.Sample{{TGID: 1, PID: 1, User: []uint64{0x10, 0x21}, Weight: 10}},
 	}, 0, s)
 	names := map[string]bool{}
 	for _, f := range rep.Functions {

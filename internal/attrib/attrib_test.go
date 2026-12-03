@@ -8,11 +8,12 @@ import (
 	"time"
 )
 
-// names is a test Symbolizer: address → function name, same for every process.
+// names is a test Symbolizer, the same for every process: the function at key K owns
+// the addresses K−0x10 .. K+0x0f, so a caller frame K (looked up as K−1) still names it.
 type names map[uint64]string
 
 func (n names) Resolve(_ uint32, addr uint64) string {
-	if s, ok := n[addr]; ok {
+	if s, ok := n[(addr+0x10)&^0x1f]; ok {
 		return s
 	}
 	return fmt.Sprintf("0x%x", addr)
@@ -364,4 +365,56 @@ func TestHugeWeightsDoNotOverflow(t *testing.T) {
 		}
 	}
 	checkInvariant(t, r)
+}
+
+func TestLookupAddr(t *testing.T) {
+	for _, tc := range []struct {
+		addr uint64
+		i    int
+		want uint64
+	}{
+		{0x401000, 0, 0x401000}, // leaf: exact
+		{0x401000, 1, 0x400fff}, // caller: return address − 1
+		{0x401000, 9, 0x400fff},
+		{0, 3, 0}, // never wraps below zero
+	} {
+		if got := LookupAddr(tc.addr, tc.i); got != tc.want {
+			t.Errorf("LookupAddr(0x%x, %d) = 0x%x, want 0x%x", tc.addr, tc.i, got, tc.want)
+		}
+	}
+}
+
+// exact is a Symbolizer that names only the exact addresses it holds.
+type exact map[uint64]string
+
+func (e exact) Resolve(_ uint32, addr uint64) string {
+	if s, ok := e[addr]; ok {
+		return s
+	}
+	return fmt.Sprintf("0x%x", addr)
+}
+
+// A caller whose call is its last instruction: the return address (0x500) is the first
+// byte of the next function. The frame walk must look up 0x4ff and name the caller.
+func TestCallerFramesUseReturnAddressMinusOne(t *testing.T) {
+	sym := exact{0x500: "next", 0x4ff: "caller", 0x300: "leaf"}
+	r := Compute([]Sample{{TGID: 1, User: []uint64{0x300, 0x500}, Weight: 1}}, 100, 0, sym)
+	got := map[string]FunctionEnergy{}
+	for _, f := range r.Functions {
+		got[f.Name] = f
+	}
+	if f, ok := got["leaf"]; !ok || !near(f.SelfUJ, 100) {
+		t.Errorf("leaf (exact address) = %+v, want self 100", f)
+	}
+	if f, ok := got["caller"]; !ok || !near(f.TotalUJ, 100) || f.SelfUJ != 0 {
+		t.Errorf("caller = %+v, want total 100, self 0", f)
+	}
+	if _, ok := got["next"]; ok {
+		t.Errorf("return address was looked up as is: %+v", r.Functions)
+	}
+	// A leaf exactly at a function start stays that function.
+	r = Compute([]Sample{{TGID: 1, User: []uint64{0x500}, Weight: 1}}, 100, 0, sym)
+	if r.Functions[0].Name != "next" {
+		t.Errorf("leaf = %q, want next", r.Functions[0].Name)
+	}
 }

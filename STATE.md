@@ -1,6 +1,6 @@
 # STATE.md — living project state (update at the end of every session)
 
-**Last updated:** 2026-12-03 · **Current milestone:** M2 · **Next session:** S7 (K): `ecobpf top` (sampler + symbolizer)
+**Last updated:** 2026-12-03 · **Current milestone:** M2 · **Next session:** S8 (U): demo app + loadgen, in parallel with S9 (K): `ecobpf energy`
 
 ## Context (short)
 - Goal: function-level energy attribution on Linux via eBPF stack sampling + RAPL. Always-on, no app changes.
@@ -24,7 +24,7 @@ Run the demo app under load and show a live table + flamegraph of joules per fun
   - Layout: `internal/{rapl,bpf,sampler,symbol,attrib,export}` hold only a `doc.go` that names the session that fills them. `demo/app`, `demo/loadgen`, `web/`, `scripts/` are `.gitkeep` placeholders.
   - `cmd/ecobpf`: CLI skeleton. Each subcommand exits 1 with "not implemented yet (planned in S<n>)". Table-driven test on `run()`.
   - Makefile: `check` = `fmt-check` + `vet` (host and GOOS=linux) + `test` (`-race`) + `test-min` (added in the S6 fix) + `cross` (linux/amd64, darwin/arm64, darwin/amd64, CGO off). Also `build`, `fmt`, `clean`.
-  - CI (`.github/workflows/ci.yml`): `make check` on ubuntu-latest and macos-latest for pushes to main and PRs. No eBPF codegen yet (S5 adds it).
+  - CI (`.github/workflows/ci.yml`): `make check` on ubuntu-latest and macos-latest for pushes to main and PRs. (S5 later added the `bpf` codegen job.)
   - No dependencies added.
 - **S2 (2026-12-03):** `rapl` package, mock source, `ecobpf doctor`.
   - `internal/rapl`: `EnergySource` interface exactly as in the data contract. `Delta(prev, cur, max)` treats `cur < prev` as one wrap (`max - prev + cur`), and returns `ErrZeroRange` for max 0 and `ErrImplausible` for readings above max. 100% test coverage.
@@ -52,7 +52,7 @@ Run the demo app under load and show a live table + flamegraph of joules per fun
   - Tests: a table of 14 cases (single stack, self vs total, recursion, kernel frames, kernel thread, empty stacks, idle > pkg, Σw = 0, roll-ups, ...), plus 500 random intervals (seeded) for the invariant. The invariant check: Σ self + unattributed = active within min(1 µJ, 1e-9 relative). The process and cgroup sums are checked the same way, and self ≤ total ≤ active for every function.
   - No dependencies added. No Victus check needed (pure code).
 
-- **S5 (2026-12-03):** eBPF sampler, Linux loader + stub, bpf2go codegen in CI, `ecobpf top -raw`. Done to "make check on the Mac + loads in a Linux VM". CI runs on the next push. Victus check queued (item 4).
+- **S5 (2026-12-03):** eBPF sampler, Linux loader + stub, bpf2go codegen in CI, `ecobpf top -raw`. Done to "make check on the Mac + loads in a Linux VM". CI has run on it since (the S6 fix below came from a CI failure on 78caf3e). Victus check queued (item 4).
   - `internal/bpf/sampler.bpf.c`: `SEC("perf_event") on_sample`. Key = `struct sample_key` exactly as in the data contract; value += `ctx->sample_period`. Maps: `counts` (HASH, 16384), `stacks` (STACK_TRACE, 16384 × 127 frames), `stats` (PERCPU_ARRAY: samples, weight, idle, dropped, stack_errors, as running totals). Idle (pid 0) is counted in `stats.idle` and skipped. License "GPL" (bpf_get_stackid is GPL-only).
   - `vmlinux.h` is vendored at `internal/bpf/include/vmlinux.h` (not directly in `internal/bpf/` as the CLAUDE.md layout shows), pinned from libbpf/vmlinux.h `x86/vmlinux_6.19.h` @ `c3291284` (see `include/README.md`). Its anonymous struct members need `-Wmissing-declarations` muted around the include.
   - **Generated files are committed** (`sampler_x86_bpfel.go` + `.o`), so the Mac builds without clang. Made with `make generate-docker` (ubuntu:24.04, clang 18.1.3, libbpf-dev, bpf2go v0.22.0). On Linux: `make generate`. bpf2go runs as a Go tool (`tool` line in go.mod, `go tool bpf2go`). Only `-target amd64`; the loader is `linux && amd64`, and the stub (`ErrUnsupported`) covers everything else.
@@ -76,7 +76,19 @@ Run the demo app under load and show a live table + flamegraph of joules per fun
   - **S6 fix (2026-12-03):** CI failed on 78caf3e. The tests passed on the Mac's Go 1.27.4 but failed on CI's Go 1.25.0 (the go.mod version): Go ≤ 1.25 PIE binaries have no `.gopclntab` section; the pclntab sits in `.data.rel.ro.gopclntab`. That matters on the Victus too (Ubuntu builds are often PIE). The pclntab is now found in this order: section name (`.gopclntab`, `.data.rel.ro.gopclntab`), then the `runtime.pclntab`/`runtime.epclntab` symbols, then a scan of alloc, non-exec PROGBITS sections for the header magic (Go 1.2/1.16/1.18/1.20+). Scan matches are checked before gosym sees them (pad bytes, quantum, ptrsize, nfunc ≤ len/8, offsets inside the data), because a random match with a huge nfunc made gosym allocate gigabytes. Every candidate must then parse (a gosym panic counts as a failure) and have its first and last function entries inside `.text`. `TestPclntabFinders` runs each finder alone on all 4 build variants, so every fallback is tested on any Go version. `TestPclntabCandidates` checks the scan with decoy headers. Coverage 95.1%.
   - `make check` now includes `test-min`: `GOTOOLCHAIN=go<go.mod version> go test -race ./...`. It is skipped when the host Go already is that version (CI), so tests don't run twice. The first run downloads that toolchain once. Both `make check` and `GOTOOLCHAIN=go1.25.0 make check` pass on the Mac.
 
+- **S7 (2026-12-03):** `ecobpf top` full view: sampler → symbolizer → top-N functions by cycle share (no energy; S9). Done to "make check + CLI end to end with a fake sampler and fake symbolizer + Docker VM run with cpu-clock". Victus check queued (item 5).
+  - New package `internal/top` (not in the CLAUDE.md layout): `Aggregate(samples, sym, comm, Options) Table` is pure (no I/O) and 100% covered. Same self/total rule as attrib (self = leaf, total once per stack; kernel part below the user part, so a non-empty kernel stack makes `[kernel]` the leaf). Rows are keyed by (pid, function, module), sorted by self, then total, then pid and name. Percentages are of the *shown* weight (after -pid/-comm), so `-pid X` matches `perf top -p X`. `Options`: `KernelDetail`, `PID` (TGID), `Comm`, `N`. `ProcComm(fsys)` reads `/proc/<pid>/comm` ("?" if gone); Aggregate caches it per call. S9/S10 can reuse `Table`/`Row` (they have JSON tags).
+  - Why not attrib for this: attrib keys functions by name only and collapses kernel frames; `top` needs the module column and `-kernel-detail`. Both use `attrib.LookupAddr`, so frame naming cannot drift apart.
+  - **addr−1 (S6 backlog, done):** `attrib.LookupAddr(addr, i)` returns `addr−1` for frames above the leaf (return addresses) and the exact address for frame 0. attrib's frame walk and `top` both use it, for user and kernel stacks. Frame 0 of the user stack stays exact even under a kernel stack (it is the interrupted user IP, not a return address). attrib's `Raw` symbolizer now names caller frames by `addr−1`. attrib's test symbolizer resolves small address ranges; new tests use an exact-only symbolizer where the return address is the next function's first byte. `TestBusyloopThroughResolver` does the same with the real busyloop ELF and the real `symbol.Resolver` (return address = entry of the function after `main.round`; as is it names the wrong function, minus one it names `main.round`).
+  - CLI: `top [-interval 1s] [-count N] [-n 10] [-pid P] [-comm NAME] [-kernel-detail] [-json] [-event auto|cycles|cpu-clock] [-freq 99]`, and `-raw` as before (it rejects `-json/-pid/-comm/-kernel-detail`). Each interval: `Read()` → `Refresh()` → `Aggregate` → table or one JSON object per line (no header line in JSON mode). Header: time, event, non-idle samples (and idle) from the CPU stats, filter scope with its share of total weight, number of functions. Table columns: rank, self%, total%, function, module (basename), pid/comm. JSON adds cpus, dropped, stack_errors, missing_stacks, weights.
+  - Warnings, each printed once: kallsyms unavailable (`Resolver.Kernel()` error, checked at start), `missing_stacks`, `stack_errors`, `dropped`.
+  - `demo/busyloop` (`make busyloop` → `bin/busyloop`): `main.hot` and `main.warm` have the same loop body (a dependent multiply-add chain), and `main.round` calls them with 7:3 iteration counts, so the expected self split is 70/30 on any CPU. `-duration` (0 = forever), `-unit`. Prints its pid.
+  - Docker Desktop VM (6.12-linuxkit, `--privileged --pid=host`, amd64 under Rosetta, cpu-clock): the full view, `-comm`, `-kernel-detail`, `-json` and `-raw` all ran. Every busyloop frame showed as `[unknown] [anon]+0x...`: under Rosetta the CPU runs translated code from an anonymous mapping, so the x86 binary's symbols can't apply (expected, not a bug). The two hottest address groups still came out around 69% / 28%. Comm was `busyloop-linux-` (the kernel keeps 15 bytes).
+  - CI `bpf` job: new informational step (`continue-on-error`) runs busyloop + `sudo ecobpf top -event cpu-clock -comm busyloop` on the x86 runner and greps for `main.hot`/`main.warm`. It runs on the next push; check its log.
+  - No dependencies added (`text/tabwriter`, `encoding/json` are standard library). Coverage: top 100%, attrib 100%, cmd 94.6%.
+
 ## Decisions log
+- 2026-12-03 (S7): `top` percentages are of the filtered weight, not the whole system, so `-pid`/`-comm` match `perf top -p`. The header shows the filter's share of total weight. `-n` cuts after sorting by self; functions with self 0 but a high total (main, callers) still appear when they fit. Kernel-only threads (kworkers) show up as `[kernel]` under their own pid. Module paths print as basenames in the table and in full in JSON.
 - 2026-12-03 (S6 fix): `make check` tests with both the host Go and the go.mod Go (`test-min`), because a newer local Go hid a CI failure. Raising go.mod's `go` line would also have fixed CI, but it would only hide the bug: real target binaries can be built with any Go version.
 - 2026-12-03 (S6): `Resolve` returns a printable `fn` even on a miss, so the attrib adapter is one line and tables never show empty names. Kernel vs user is decided by the address's top bit (64-bit Linux), so attrib's kernel stacks can later go through the same interface. Inlined Go functions are named by their outer function (gosym `PCToFunc`); that is what perf shows without DWARF too. Frames above the leaf are return addresses and are resolved as given; the `addr−1` fix is in the Backlog for S7.
 - 2026-12-03 (S5): bpf2go output is committed (CLAUDE.md rule); CI regenerates and checks it rather than building the Mac's copy. amd64 only. The stack table is cleared on every Read, so a sample that lands between the drain and the clear can lose its stack (`MissingStacks`); double-buffered maps are in the Backlog. The cpu-clock fallback changes the weight unit to ns, which is fine for the shares inside one interval.
@@ -125,6 +137,20 @@ _(checks waiting for hardware access; run in order, top to bottom)_
    sudo go test -count=1 -run TestPrivilegedSmoke -v ./internal/sampler
    ```
    Paste everything. Note any `warn:` line (a fallback under `auto` on bare metal is a bug) and any non-zero `dropped`, `stack-errors` or `missing-stacks`.
+
+5. **S7 top** (compare with perf; `perf` comes from `linux-tools-$(uname -r)`, installed in VICTUS.md setup):
+   ```sh
+   git pull && make build busyloop
+   bin/busyloop &                                             # prints "busyloop pid N"
+   sleep 2; sudo bin/ecobpf top -comm busyloop -count 5       # expect event cycles; main.hot ~70%, main.warm ~30% self
+   sudo timeout -s INT 12 perf top -p $(pgrep -x busyloop) --stdio -d 5 -E 10 2>&1 | tail -40   # stops by itself
+   sudo perf record -F 99 -p $(pgrep -x busyloop) -o /tmp/bl.data -- sleep 5 && sudo perf report -i /tmp/bl.data --stdio --no-children 2>/dev/null | grep -v '^#' | head -15
+   sudo bin/ecobpf top -comm busyloop -count 1 -kernel-detail -n 15           # kernel names, not [unknown]
+   sudo bin/ecobpf top -count 2 -n 15                         # whole system: busyloop at the top
+   sudo bin/ecobpf top -comm busyloop -count 2 -json | head -c 1500; echo
+   kill %1
+   ```
+   Paste everything. Check: the same two top functions in ecobpf and perf, ratio roughly 70/30 in both, no `warn:` lines (a kallsyms or missing-stacks warning is worth noting, not a failure).
 
 ## Victus log
 _(the teammate pastes command output here, newest first, with date + commit hash)_

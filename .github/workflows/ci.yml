@@ -54,6 +54,18 @@ jobs:
       - name: privileged load smoke test
         continue-on-error: true
         run: sudo -E env "PATH=$PATH" go test -count=1 -run TestPrivilegedSmoke -v ./internal/sampler
+      # S7: `ecobpf top` end to end on real x86 stacks (the Mac's Docker VM runs amd64
+      # under Rosetta, where frames cannot be symbolized). Informational, like the smoke test.
+      - name: top end-to-end on the busyloop
+        continue-on-error: true
+        run: |
+          make build busyloop
+          bin/busyloop -duration 20s &
+          sleep 1
+          sudo bin/ecobpf top -event cpu-clock -comm busyloop -count 3 -n 6 | tee top.txt
+          sudo bin/ecobpf top -event cpu-clock -comm busyloop -count 1 -n 8 -kernel-detail
+          wait
+          grep -q 'main.hot' top.txt && grep -q 'main.warm' top.txt
       - uses: actions/upload-artifact@v4
         with:
           name: bpf-object

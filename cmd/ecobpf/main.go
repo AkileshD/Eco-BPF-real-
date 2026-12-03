@@ -19,7 +19,7 @@ type command struct {
 var commands = map[string]command{
 	"power":     {session: "S3", run: runPower},
 	"calibrate": {session: "S3", run: runCalibrate},
-	"top":       {session: "S7", note: "only -raw so far; full view in S7", run: runTop},
+	"top":       {session: "S7", run: runTop},
 	"energy":    {session: "S9"},
 	"serve":     {session: "S10"},
 	"doctor":    {session: "S2", run: runDoctor},

@@ -10,7 +10,7 @@ GOMIN   := $(shell awk '/^go /{print $$2; exit}' go.mod)
 # Cross-build targets that must always compile (see CLAUDE.md).
 TARGETS := linux/amd64 darwin/arm64 darwin/amd64
 
-.PHONY: all check fmt fmt-check vet test test-min build cross generate generate-docker doctor clean
+.PHONY: all check fmt fmt-check vet test test-min build busyloop cross generate generate-docker doctor clean
 
 all: build
 
@@ -41,6 +41,10 @@ test-min:
 
 build:
 	$(GO) build -o bin/ecobpf $(CMD)
+
+# Known 70/30 workload for checking `ecobpf top` against `perf top` (Victus queue).
+busyloop:
+	$(GO) build -o bin/busyloop ./demo/busyloop
 
 cross:
 	@for t in $(TARGETS); do \

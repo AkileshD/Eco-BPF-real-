@@ -126,8 +126,8 @@ func Compute(samples []Sample, pkgUJ uint64, idleUJ float64, sym Symbolizer) Rep
 // is the leaf whenever the kernel stack is non-empty.
 func frames(s Sample, sym Symbolizer) (leaf string, onStack map[string]struct{}) {
 	onStack = make(map[string]struct{}, len(s.User)+1)
-	for _, addr := range s.User {
-		onStack[sym.Resolve(s.TGID, addr)] = struct{}{}
+	for i, addr := range s.User {
+		onStack[sym.Resolve(s.TGID, LookupAddr(addr, i))] = struct{}{}
 	}
 	switch {
 	case len(s.Kernel) > 0:
@@ -139,6 +139,19 @@ func frames(s Sample, sym Symbolizer) (leaf string, onStack map[string]struct{})
 	}
 	onStack[leaf] = struct{}{}
 	return leaf, onStack
+}
+
+// LookupAddr is the address to symbolize for frame i of a stack (i = 0 is the leaf).
+// Frames above the leaf are return addresses: they point at the instruction after the
+// call. When the call is the caller's last instruction (a call to a function that never
+// returns, such as panic), that is already the next function. addr−1 lies inside the
+// call instruction, so it always names the caller. The leaf is the interrupted
+// instruction itself and stays exact. perf and pprof use the same rule.
+func LookupAddr(addr uint64, i int) uint64 {
+	if i > 0 && addr > 0 {
+		return addr - 1
+	}
+	return addr
 }
 
 func addSat(a, b uint64) uint64 {

@@ -61,9 +61,11 @@ _(add things discovered mid-session here instead of building them)_
 - (from S5) `doctor`: check `/sys/kernel/btf/vmlinux`, `perf_event_paranoid`, and whether the cycles event opens. Plugs into `internal/doctor`.
 - (from S5) Map sizes (16384 keys and stacks) are C constants. Move them to config if long intervals on big machines show `dropped` > 0.
 
-- (from S6) Caller frames are return addresses. When the call is a function's last instruction, the return address is the next function. Resolve `addr−1` for every frame above the leaf (attrib knows the index). Plugs into attrib's frame walk / `symbol.ForAttrib`. Do in S7.
+- ~~(from S6) Resolve `addr−1` for caller frames.~~ Done in S7 (`attrib.LookupAddr`).
 - (from S6) Short-lived processes exit before the interval's Read, so their maps are gone and frames show `[unknown] 0x...`. Snapshot maps on exec (tracepoint `sched_process_exec`) or keep the last maps of a pid for one interval. Plugs into `Sampler` + `Symbolizer`.
 - (from S6) Symbols for `[vdso]` (read the vdso image from `/proc/<pid>/mem`) and Go inlining detail (`runtime.FuncForPC`-style inline tree). Plugs into `Symbolizer`. Low priority.
+- (from S7) Comm comes from `/proc/<pid>/comm` at read time, so a process that exited during the interval shows `?` and `-comm` misses it. Capture comm in the sampler (`bpf_get_current_comm` in the value, or on exec). Plugs into `Sampler` (+ the data contract: ask first).
+- (from S7) `top -sort total` (rank by inclusive share, like `perf top --children`). Plugs into `internal/top` Options.
 
 ## Session prompt template (paste into Claude Code)
 > Read CLAUDE.md, STATE.md, PLAN.md. Run session S<n> only. Restate the goal and Done-when, then proceed. At the end, run `make check`, update STATE.md (Done, notes, Victus check, next session), and commit `S<n>: ...`.
