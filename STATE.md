@@ -1,0 +1,36 @@
+# STATE.md — living project state (update at the end of every session)
+
+**Last updated:** 2026-12-03 · **Current milestone:** M0 · **Next session:** S1
+
+## Context (short)
+- Goal: function-level energy attribution on Linux via eBPF stack sampling + RAPL. Always-on, no app changes.
+- Defensible gap: no tool combines always-on, system-wide eBPF stack sampling (cycles) + RAPL → joules per *native* function without instrumenting or relaunching. Closest prior work: eprof (2012, kernel patch), IgProf energy (2015, run-under-profiler), JoularJX (Java only), Parca/OTel (CPU time only). Process-level eBPF+RAPL is NOT novel (Kepler, Wattmeter, Metrion, Nf-PEAK).
+- The paper wins on **validation + overhead** (Module 6), not on the tool alone.
+- Research docs (Claude artifacts): Module 1 foundation https://claude.ai/artifact/4iAcsC3Hp3ygqWsPkCsfXs · Brief https://claude.ai/artifact/2a9w167urDgkFoDLYyraFc
+
+## Review target (~2026-12-17)
+Run the demo app under load and show a live table + flamegraph of joules per function and per endpoint. Per-interval sums must equal RAPL active energy.
+
+## Open items
+- [ ] Victus CPU: Intel or AMD? (`lscpu | head -20`). AMD RAPL is less accurate, which changes how strong our claims can be.
+- [ ] Mac: Apple Silicon or Intel? (decides the Linux VM option: OrbStack/Lima)
+- [ ] GitHub repo created and pushed (owner/name: ______)
+- [ ] Dashboard v1 tech: proposed = static page embedded in the Go binary + d3-flame-graph; React later. Confirm.
+- [ ] Reference fixes for slides: [1] [2] [4] [5] [7] (see the Brief doc)
+
+## Done
+_(nothing yet)_
+
+## Decisions log
+- 2026-12-03: Locked decisions 1–6 (see CLAUDE.md). Go + cilium/ebpf; cycles @99 Hz weighted by sample_period; 1 s interval; kernel frames to caller + shown; frame-pointer binaries only; calibrate command for idle.
+
+## Victus queue
+_(checks waiting for hardware access; run in order, top to bottom)_
+
+## Victus log
+_(the teammate pastes command output here, newest first, with date + commit hash)_
+
+## Known risks
+- Only one machine has RAPL/PMU, so the hardware feedback loop is slow. Batch Victus checks.
+- A laptop near idle sits in RAPL's least accurate regime. Validation workloads must load the CPU.
+- Thermals/charger/governor change readings. Log them with every Victus run.

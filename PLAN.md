@@ -1,0 +1,54 @@
+# PLAN.md — sessioned build plan
+
+Two tracks run side by side:
+- **U = userspace** (Mac-only, fully testable with mocks)
+- **K = kernel/hardware** (needs CI + a Victus check)
+
+The Victus isn't reachable yet. K sessions are finished to "CI green + mocks pass", and their Victus checks go into `STATE.md` → "Victus queue". They will run later in one batch, and any bugs found become fix sessions.
+
+| S | Track | Milestone | Scope | Done when | Victus check |
+|---|---|---|---|---|---|
+| S1 | U | M0 | go.mod, layout, Makefile (`check`, `build`, `test`), CI workflow (linux+darwin build, tests), README stub | CI green on first push | — |
+| S2 | U | M0 | `rapl` package: EnergySource interface, mock (configurable watts + forced wraparound), wraparound math + tests; `scripts/doctor.sh` + `ecobpf doctor` | Tests cover wrap, zero delta, reset; doctor runs on Mac (reports "no RAPL") | `make doctor` → paste |
+| S3 | K | M1 | sysfs EnergySource (package domain, discovered at runtime); `ecobpf power` (W every 1 s); `ecobpf calibrate` | Mock-backed tests pass | `sudo ecobpf power` idle vs `stress-ng --cpu 0`; `sudo ecobpf calibrate` |
+| S4 | U | M3 | `attrib` engine (pure) + table-driven tests: sum invariant, idle > pkg, Σw=0, single stack, kernel frames, self vs total | Invariant test passes; ≥90% coverage on `attrib` | — |
+| S5 | K | M2 | `sampler.bpf.c` (cycles, per CPU, sample_period weight, cgroup id, user+kernel stacks); CI job runs bpf2go and commits/uploads artifacts; Linux loader + darwin stub | CI builds the bpf object; Mac builds with the stub | `sudo ecobpf top --raw` shows non-zero counts on all CPUs; also try the cpu-clock fallback |
+| S6 | U | M2 | `symbol` package: ELF symtab + Go pclntab, per-binary cache, `/proc/<pid>/maps` handling; tests on a built Go test binary | Known function names resolve in tests | — |
+| S7 | K | M2 | `ecobpf top`: wire sampler + symbolizer, top-N functions by cycles | Runs end-to-end against mocks on Linux CI | `sudo ecobpf top` vs `sudo perf top` on a busy-loop test binary: same top functions |
+| S8 | U | M4 | Demo app: Go HTTP, endpoints `/hash` `/sort` `/resize` (+ `/report`, `/io` later); loadgen: N users, "hit endpoint X N times" | Runs on Mac; loadgen prints req/s | — |
+| S9 | K | M3 | `ecobpf energy`: sampler + RAPL + attrib per interval; table + `--json` | Invariant checked at runtime (warn if violated) | Run demo + loadgen, then `sudo ecobpf energy --pid <demo>`: distinct joules per handler; sums ≈ active energy |
+| S10 | U | M5 | `serve`: JSON API (`/api/intervals`, `/api/functions`, `/api/endpoints`, `/api/flame`) + ring buffer of last N intervals; mock-driven mode for Mac | API returns mock data on Mac | — |
+| S11 | U | M5 | Dashboard: live table, endpoint view, flamegraph (embedded static page) | Works against the mock API on Mac | `sudo ecobpf serve` + loadgen, open the dashboard |
+| S12 | K | M4 | Endpoint attribution: find the handler frame in sampled stacks (no thread tagging) | Unit tests with synthetic stacks | Per-endpoint joules visible in the dashboard |
+| S13 | — | Review | README quickstart, demo script, fallback screen recording, slide numbers | Demo runs twice in a row on the Victus | Full demo run |
+
+**Suggested order:** S1 → S2 → (S3 ∥ S4) → (S5 ∥ S6) → S7 → (S8 ∥ S9) → S10 → S11 → S12 → S13
+(∥ = do the U session while the K session waits on Victus results.)
+
+## After the first review (not now)
+Prometheus/OTel export · per-cgroup/service view · multi-counter model (SmartWatts-style) · overhead study (rate-independence) · controlled-workload validation vs perf/turbostat · lab mode + sandbox · AI suggest→verify loop · paper.
+
+## Ideas & extension points
+Every future idea must name the interface it plugs into. If it needs a new one, propose it first.
+
+| Idea | Plugs into | Notes |
+|---|---|---|
+| Cloud VMs without RAPL (calibrated model) | `EnergySource` | Kepler-style; train on the Victus |
+| GPU energy | `EnergySource` (+ labels) | NVML |
+| Multi-counter model (cycles, instructions, LLC misses) | `AttributionModel` | SmartWatts-style |
+| Prometheus / OpenTelemetry | `Exporter` | Needed for the fleet view |
+| Fleet view (many nodes) | `Exporter` + `node` label | Aggregate in Prometheus/Grafana or our dashboard |
+| Per-service / container joules | labels (`cgroup`) | Already in the sample key |
+| Run comparison / before-after diff | reads `Report` | Ring buffer + saved runs |
+| Energy CI gate | reads `Report` via CLI | Fail a build above a joule threshold |
+| Carbon estimate (gCO₂) | reads `Report` | Joules × grid intensity |
+| Regression alerts | `Exporter` | When energy per request rises after a deploy |
+| Python/Java support | `Symbolizer` | Interpreter unwinding; big |
+| Lab mode (sandboxed templates) | API client, unprivileged | nsjail/containers |
+| AI suggest → verify loop | API client + lab mode | Patch → re-measure → real joule delta |
+
+## Backlog
+_(add things discovered mid-session here instead of building them)_
+
+## Session prompt template (paste into Claude Code)
+> Read CLAUDE.md, STATE.md, PLAN.md. Run session S<n> only. Restate the goal and Done-when, then proceed. At the end, run `make check`, update STATE.md (Done, notes, Victus check, next session), and commit `S<n>: ...`.
