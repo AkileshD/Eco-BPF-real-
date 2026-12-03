@@ -3,14 +3,18 @@
 GO      ?= go
 CMD     := ./cmd/ecobpf
 PKGS    := ./...
+# The Go version in go.mod is what CI installs. test-min runs the tests with exactly that
+# toolchain (GOTOOLCHAIN downloads it once), so a local pass predicts a CI pass even when
+# the Mac has a newer Go.
+GOMIN   := $(shell awk '/^go /{print $$2; exit}' go.mod)
 # Cross-build targets that must always compile (see CLAUDE.md).
 TARGETS := linux/amd64 darwin/arm64 darwin/amd64
 
-.PHONY: all check fmt fmt-check vet test build cross generate generate-docker doctor clean
+.PHONY: all check fmt fmt-check vet test test-min build cross generate generate-docker doctor clean
 
 all: build
 
-check: fmt-check vet test cross
+check: fmt-check vet test test-min cross
 
 fmt:
 	gofmt -w .
@@ -25,6 +29,15 @@ vet:
 
 test:
 	$(GO) test -race $(PKGS)
+
+# Skipped when the host Go already is the go.mod version (CI), so tests don't run twice.
+test-min:
+	@if [ "$$($(GO) env GOVERSION)" = "go$(GOMIN)" ]; then \
+		echo "test-min: host is go$(GOMIN), already tested"; \
+	else \
+		echo "GOTOOLCHAIN=go$(GOMIN) go test -race"; \
+		GOTOOLCHAIN=go$(GOMIN) $(GO) test -race $(PKGS) || exit 1; \
+	fi
 
 build:
 	$(GO) build -o bin/ecobpf $(CMD)

@@ -3,8 +3,11 @@ package symbol
 import (
 	"bytes"
 	"debug/elf"
+	"debug/gosym"
+	"encoding/binary"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -189,5 +192,112 @@ func TestVaddr(t *testing.T) {
 	}
 	if s := b.String(); s == "" {
 		t.Error("empty String()")
+	}
+}
+
+// Each way of finding the pclntab works on its own, for every build variant, so the
+// fallbacks are tested even on Go versions where the section name is enough.
+// (Go ≤ 1.25 PIE builds name the section .data.rel.ro.gopclntab, newer ones .gopclntab.)
+func TestPclntabFinders(t *testing.T) {
+	finders := map[string]func(*elf.File) [][]byte{
+		"section": pclntabBySection,
+		"symbols": pclntabBySymbols,
+		"scan":    pclntabByScan,
+	}
+	for _, v := range variants {
+		f, err := elf.Open(buildVariant(t, v.name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := f.Section(".text")
+		exp := expectedFuncs(t, v)
+		for fname, find := range finders {
+			stripped := strings.Contains(v.name, "stripped")
+			cands := find(f)
+			if fname == "symbols" && stripped {
+				if len(cands) != 0 {
+					t.Errorf("%s/%s: found data without symbols", v.name, fname)
+				}
+				continue
+			}
+			var tab *gosym.Table
+			for _, c := range cands {
+				if tab, err = newGoTable(c, text); err == nil {
+					break
+				}
+			}
+			if tab == nil {
+				t.Errorf("%s/%s: no usable pclntab among %d candidates", v.name, fname, len(cands))
+				continue
+			}
+			for name, as := range exp {
+				if fn := tab.PCToFunc(as[0]); fn == nil || fn.Name != name {
+					t.Errorf("%s/%s: PCToFunc(%#x) = %v, want %s", v.name, fname, as[0], fn, name)
+				}
+			}
+		}
+		f.Close()
+	}
+}
+
+// The scan skips bytes that only look like a pclntab header, and garbage after a valid
+// header (gosym may panic on it) is rejected without crashing.
+func TestPclntabCandidates(t *testing.T) {
+	f, err := elf.Open(buildVariant(t, "exe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	real := pclntabBySection(f)[0]
+	text := f.Section(".text")
+
+	le := []byte{0xf1, 0xff, 0xff, 0xff}
+	word := func(v uint64) []byte { return binary.LittleEndian.AppendUint64(nil, v) }
+	var buf []byte
+	buf = append(buf, 1, 2, 3, 4)
+	// Header-shaped, but nfunc is huge: rejected before gosym (it would allocate GBs).
+	buf = append(buf, append(le, 0, 0, 1, 8)...)
+	buf = append(buf, bytes.Repeat([]byte{0xee}, 64)...)
+	// Plausible counts and offsets, garbage tables: passes the header check, then gosym
+	// fails, panics or yields entries outside .text, and newGoTable rejects it.
+	decoyAt := len(buf)
+	buf = append(buf, append(le, 0, 0, 1, 8)...)
+	for _, w := range []uint64{1, 1, 0, 72, 72, 72, 72, 72} {
+		buf = append(buf, word(w)...)
+	}
+	buf = append(buf, bytes.Repeat([]byte{0xee}, 64)...)
+	buf = append(buf, append(le, 0, 1, 1, 8)...) // bad pad byte
+	buf = append(buf, append(le, 0, 0, 3, 8)...) // bad quantum
+	buf = append(buf, 0)                         // misalign the next magic
+	buf = append(buf, append(le, 0, 0, 1, 8)...) // misaligned
+	for len(buf)%4 != 0 {
+		buf = append(buf, 0)
+	}
+	realAt := len(buf)
+	buf = append(buf, real...)
+
+	cands := pclntabCandidates(buf, f.ByteOrder)
+	if len(cands) != 2 {
+		t.Fatalf("got %d candidates, want 2 (plausible decoy + real)", len(cands))
+	}
+	if len(cands[0]) != len(buf)-decoyAt || len(cands[1]) != len(buf)-realAt {
+		t.Fatalf("candidates at wrong offsets")
+	}
+	if _, err := newGoTable(cands[0], text); err == nil {
+		t.Error("decoy parsed as a pclntab")
+	}
+	if _, err := newGoTable(cands[1], text); err != nil {
+		t.Errorf("real pclntab rejected: %v", err)
+	}
+
+	// A pclntab whose functions run past the end of .text is rejected. (Go 1.18+ tables
+	// are relative to the .text start passed in, so only the size can disagree.)
+	wrong := *text
+	wrong.Size = 1
+	if _, err := newGoTable(real, &wrong); err == nil {
+		t.Error("pclntab accepted with a .text it does not match")
+	}
+	if pclntabCandidates([]byte{0xf1, 0xff, 0xff, 0xff, 0, 0}, f.ByteOrder) != nil {
+		t.Error("truncated header accepted")
 	}
 }
