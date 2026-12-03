@@ -1,6 +1,6 @@
 # STATE.md — living project state (update at the end of every session)
 
-**Last updated:** 2026-12-03 · **Current milestone:** M1/M3 · **Next session:** S5 (K) ∥ S6 (U)
+**Last updated:** 2026-12-03 · **Current milestone:** M1/M3 · **Next session:** S7 (K), once S6 (U) is done
 
 ## Context (short)
 - Goal: function-level energy attribution on Linux via eBPF stack sampling + RAPL. Always-on, no app changes.
@@ -52,7 +52,21 @@ Run the demo app under load and show a live table + flamegraph of joules per fun
   - Tests: a table of 14 cases (single stack, self vs total, recursion, kernel frames, kernel thread, empty stacks, idle > pkg, Σw = 0, roll-ups, ...), plus 500 random intervals (seeded) for the invariant. The invariant check: Σ self + unattributed = active within min(1 µJ, 1e-9 relative). The process and cgroup sums are checked the same way, and self ≤ total ≤ active for every function.
   - No dependencies added. No Victus check needed (pure code).
 
+- **S5 (2026-12-03):** eBPF sampler, Linux loader + stub, bpf2go codegen in CI, `ecobpf top -raw`. Done to "make check on the Mac + loads in a Linux VM". CI runs on the next push. Victus check queued (item 4).
+  - `internal/bpf/sampler.bpf.c`: `SEC("perf_event") on_sample`. Key = `struct sample_key` exactly as in the data contract; value += `ctx->sample_period`. Maps: `counts` (HASH, 16384), `stacks` (STACK_TRACE, 16384 × 127 frames), `stats` (PERCPU_ARRAY: samples, weight, idle, dropped, stack_errors, as running totals). Idle (pid 0) is counted in `stats.idle` and skipped. License "GPL" (bpf_get_stackid is GPL-only).
+  - `vmlinux.h` is vendored at `internal/bpf/include/vmlinux.h` (not directly in `internal/bpf/` as the CLAUDE.md layout shows), pinned from libbpf/vmlinux.h `x86/vmlinux_6.19.h` @ `c3291284` (see `include/README.md`). Its anonymous struct members need `-Wmissing-declarations` muted around the include.
+  - **Generated files are committed** (`sampler_x86_bpfel.go` + `.o`), so the Mac builds without clang. Made with `make generate-docker` (ubuntu:24.04, clang 18.1.3, libbpf-dev, bpf2go v0.22.0). On Linux: `make generate`. bpf2go runs as a Go tool (`tool` line in go.mod, `go tool bpf2go`). Only `-target amd64`; the loader is `linux && amd64`, and the stub (`ErrUnsupported`) covers everything else.
+  - CI job `bpf` (ubuntu-24.04): installs clang/llvm/libbpf-dev, runs `make generate`, **fails if the committed Go bindings differ**, only warns if the `.o` differs (clang version), builds/vets/tests, uploads the `bpf-object` artifact. It also runs `TestPrivilegedSmoke` with sudo (cpu-clock, loads into the runner kernel), marked `continue-on-error` because it depends on the runner.
+  - `internal/sampler`: `Sampler` interface (`Read() (Batch, error)`, `Event()`, `CPUs()`, `Close()`), `Config{FreqHz, Event, Warn}`, `Event` auto|cycles|cpu-clock. `Batch` = `Records` (an `attrib.Sample` plus raw stack ids), per-CPU `CPUStats` (differences since the last Read), and `MissingStacks`. `Batch.Samples()` feeds `attrib.Interval`. Pure helpers (`BuildRecords`, `TrimStack`, `ParseCPUList`, `statsDelta`) have 100% coverage on the Mac.
+  - Loader: online CPUs from `/sys/devices/system/cpu/online`; `perf_event_open(pid -1, cpu)` in frequency mode (99 Hz), starting disabled; attach with `PERF_EVENT_IOC_SET_BPF`, then `ENABLE` (works on every kernel; closing the fd detaches). `auto` falls back to cpu-clock on **any** cycles open error and warns. Read = list keys, then `LookupAndDelete` each (hash needs 5.14+; falls back to Lookup + Delete), resolve stacks (leaf first, trimmed at the first 0), then clear the whole stack table.
+  - Stack ids are negative errnos when there is no stack. `-14` (EFAULT) on the kernel id is normal for samples taken in user mode; `-17` (EEXIST) is a stack-table collision (counted in `stack_errors`).
+  - `ecobpf top -raw [-interval 1s] [-count N] [-freq 99] [-event auto|cycles|cpu-clock] [-n 10]`: totals, a per-CPU table, and the top stack-id pairs by weight. `top` without `-raw` still exits 1 ("planned in S7"). Usage shows `top (only -raw so far; full view in S7)`.
+  - Extra check, **not the Victus**: in Docker Desktop's Linux VM (kernel 6.12-linuxkit, amd64 under Rosetta, `--privileged`), all sampler tests passed, including `TestPrivilegedSmoke` (300 samples @ 999 Hz cpu-clock, 48 keys, 0 missing stacks). `top -raw` printed the fallback warning and showed the busy CPU at 99 samples/s. `-event cycles` failed cleanly there (no PMU).
+  - Dependencies: `github.com/cilium/ebpf v0.22.0` (approved). `golang.org/x/sys` (already required by cilium/ebpf) is now used directly for `PerfEventOpen` and the ioctls, so it is a direct `require`. No other modules.
+  - Coverage: sampler 100% on the Mac (the loader only builds on Linux), cmd 94.8%.
+
 ## Decisions log
+- 2026-12-03 (S5): bpf2go output is committed (CLAUDE.md rule); CI regenerates and checks it rather than building the Mac's copy. amd64 only. The stack table is cleared on every Read, so a sample that lands between the drain and the clear can lose its stack (`MissingStacks`); double-buffered maps are in the Backlog. The cpu-clock fallback changes the weight unit to ns, which is fine for the shares inside one interval.
 - 2026-12-03 (S3): Multi-package sums use a virtual counter, so `EnergySource` keeps its single-counter contract. Under `sudo`, Ubuntu sets HOME=/root, so calibration lands in `/root/.config/ecobpf/`. That is where the root agent reads it; use `-out` to override. Max watts is a flag for now; it moves to the config file when one exists.
 - 2026-12-03 (S4): Kernel frames collapse into one pseudo-function `[kernel]`. It is the leaf (self) of any stack with a non-empty kernel part, and every user frame on that stack gets the energy in its total. A stack with no frames at all goes to `[unknown]`. That way every weighted stack has exactly one self, and the invariant holds. Per-kernel-function detail is in the Backlog.
 - 2026-12-03 (S2): The mock counter wraps modulo `MaxRangeUJ`, which matches `Delta`'s `max - prev + cur`. `ecobpf doctor` always exits 0: it is a report, not a gate. AMD shows as WARN in doctor because of coarser RAPL.
@@ -84,6 +98,20 @@ _(checks waiting for hardware access; run in order, top to bottom)_
    sudo cat /root/.config/ecobpf/calibration.json
    ```
    Paste the JSON. `watts` should be close to the idle numbers from step 2, and `rejected` should be 0.
+
+4. **S5 sampler** (`sudo apt install stress-ng` if missing):
+   ```sh
+   git pull && make build
+   uname -r; ls -l /sys/kernel/btf/vmlinux; cat /proc/sys/kernel/perf_event_paranoid
+   stress-ng --cpu 0 --timeout 25s &
+   sleep 2; sudo bin/ecobpf top -raw -count 5 -n 5           # expect "event cycles", ~99 samples on EVERY cpu, dropped 0
+   wait
+   sudo bin/ecobpf top -raw -count 3 -n 5                    # idle machine: few samples, most counted as idle
+   sudo bin/ecobpf top -raw -event cpu-clock -count 3        # forced fallback: "event cpu-clock", weight ~10101010 ns per sample
+   sudo bin/ecobpf top -raw -event cycles -count 1           # must NOT fail on bare metal
+   sudo go test -count=1 -run TestPrivilegedSmoke -v ./internal/sampler
+   ```
+   Paste everything. Note any `warn:` line (a fallback under `auto` on bare metal is a bug) and any non-zero `dropped`, `stack-errors` or `missing-stacks`.
 
 ## Victus log
 _(the teammate pastes command output here, newest first, with date + commit hash)_

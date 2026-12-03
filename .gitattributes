@@ -1,0 +1,4 @@
+# Generated or vendored: hide from diffs and language stats.
+internal/bpf/include/vmlinux.h linguist-generated=true
+internal/bpf/sampler_x86_bpfel.go linguist-generated=true
+internal/bpf/sampler_x86_bpfel.o binary linguist-generated=true

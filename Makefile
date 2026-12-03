@@ -6,7 +6,7 @@ PKGS    := ./...
 # Cross-build targets that must always compile (see CLAUDE.md).
 TARGETS := linux/amd64 darwin/arm64 darwin/amd64
 
-.PHONY: all check fmt fmt-check vet test build cross doctor clean
+.PHONY: all check fmt fmt-check vet test build cross generate generate-docker doctor clean
 
 all: build
 
@@ -35,6 +35,19 @@ cross:
 		echo "build $$os/$$arch"; \
 		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -o bin/ecobpf-$$os-$$arch $(CMD) || exit 1; \
 	done
+
+# Regenerate the eBPF object and its Go bindings (internal/bpf/sampler_x86_bpfel.*).
+# Linux only: needs clang, llvm-strip and libbpf headers (apt: clang llvm libbpf-dev).
+# The output is committed, so `check` and `build` never need clang.
+generate:
+	$(GO) generate ./internal/bpf
+
+# Same as generate, from a Mac: runs it in an Ubuntu 24.04 container (the CI image).
+generate-docker:
+	docker run --rm -v "$(CURDIR)":/src -w /src ubuntu:24.04 bash -c '\
+		apt-get update -qq && \
+		DEBIAN_FRONTEND=noninteractive apt-get install -y -qq clang llvm libbpf-dev golang-go ca-certificates >/dev/null && \
+		go generate ./internal/bpf'
 
 # Hardware/permission report. Rebuilds first so the report matches this commit.
 doctor: build

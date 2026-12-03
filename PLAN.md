@@ -54,6 +54,10 @@ _(add things discovered mid-session here instead of building them)_
 - (from S4) Folded stacks (root→leaf names + energy) in `Report`, for `/api/flame` (S10/S11). Plugs into `attrib.Report`.
 - (from S4) Per-kernel-function breakdown under `[kernel]` (needs kernel symbolization via `/proc/kallsyms`). Plugs into `Symbolizer`.
 - (from S4) If `Sample`/`Interval` get more consumers than sampler → attrib, move them to a small `internal/model` package.
+- (from S5) Double-buffered `counts`/`stacks` maps (the program writes one set while userspace drains the other), so no sample loses its stack at the interval edge. Plugs into `Sampler` (loader only).
+- (from S5) Carry sampler health (`dropped`, `stack_errors`, `MissingStacks`, the event in use) into `Report`, so `energy` and the dashboard can flag a lossy interval. Plugs into `attrib.Report` / `Exporter`.
+- (from S5) `doctor`: check `/sys/kernel/btf/vmlinux`, `perf_event_paranoid`, and whether the cycles event opens. Plugs into `internal/doctor`.
+- (from S5) Map sizes (16384 keys and stacks) are C constants. Move them to config if long intervals on big machines show `dropped` > 0.
 
 ## Session prompt template (paste into Claude Code)
 > Read CLAUDE.md, STATE.md, PLAN.md. Run session S<n> only. Restate the goal and Done-when, then proceed. At the end, run `make check`, update STATE.md (Done, notes, Victus check, next session), and commit `S<n>: ...`.

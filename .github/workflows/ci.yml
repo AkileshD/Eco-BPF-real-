@@ -19,3 +19,42 @@ jobs:
           go-version-file: go.mod
       - name: make check
         run: make check
+
+  # Linux eBPF codegen: proves sampler.bpf.c compiles and that the committed bpf2go
+  # output is current. The committed files are what every other build uses.
+  bpf:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: install clang, llvm, libbpf headers
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang llvm libbpf-dev
+          clang --version | head -1
+          uname -r
+      - name: go generate (bpf2go)
+        run: make generate
+      - name: committed bpf2go output is current
+        run: |
+          git status --short internal/bpf
+          # The Go bindings depend only on the C source: they must match exactly.
+          git diff --exit-code -- 'internal/bpf/*.go'
+          # The object can differ by clang version; warn instead of failing.
+          git diff --quiet -- 'internal/bpf/*.o' || echo "::warning::sampler_x86_bpfel.o differs from the committed one (clang version?). The bpf-object artifact has the CI build."
+      - name: build and vet with the fresh object
+        run: |
+          go build ./...
+          go vet ./...
+          go test ./internal/sampler ./internal/bpf
+      # Loads the program into the runner's kernel as root with cpu-clock (CI VMs have
+      # no hardware PMU). Informational: the runner kernel is not the Victus.
+      - name: privileged load smoke test
+        continue-on-error: true
+        run: sudo -E env "PATH=$PATH" go test -count=1 -run TestPrivilegedSmoke -v ./internal/sampler
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bpf-object
+          path: internal/bpf/sampler_x86_bpfel.*

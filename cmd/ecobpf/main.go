@@ -12,13 +12,14 @@ import (
 // command is one subcommand. A nil run means "not implemented yet".
 type command struct {
 	session string // PLAN.md session that implements it
+	note    string // shown in the usage text when the command is only partly done
 	run     func(args []string, stdout, stderr io.Writer) int
 }
 
 var commands = map[string]command{
 	"power":     {session: "S3", run: runPower},
 	"calibrate": {session: "S3", run: runCalibrate},
-	"top":       {session: "S7"},
+	"top":       {session: "S7", note: "only -raw so far; full view in S7", run: runTop},
 	"energy":    {session: "S9"},
 	"serve":     {session: "S10"},
 	"doctor":    {session: "S2", run: runDoctor},
@@ -31,10 +32,14 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "usage: ecobpf <command> [flags]")
 	fmt.Fprintln(w, "\ncommands:")
 	for _, name := range order {
-		if commands[name].run != nil {
+		c := commands[name]
+		switch {
+		case c.run != nil && c.note != "":
+			fmt.Fprintf(w, "  %-10s (%s)\n", name, c.note)
+		case c.run != nil:
 			fmt.Fprintf(w, "  %s\n", name)
-		} else {
-			fmt.Fprintf(w, "  %-10s (not implemented yet, %s)\n", name, commands[name].session)
+		default:
+			fmt.Fprintf(w, "  %-10s (not implemented yet, %s)\n", name, c.session)
 		}
 	}
 }
