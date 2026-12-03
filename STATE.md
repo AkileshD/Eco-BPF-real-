@@ -1,6 +1,6 @@
 # STATE.md — living project state (update at the end of every session)
 
-**Last updated:** 2026-12-03 · **Current milestone:** M0 · **Next session:** S3 (K) and S4 (U), in parallel
+**Last updated:** 2026-12-03 · **Current milestone:** M0/M3 · **Next session:** S3 (K) if not yet done; then S5 (K) ∥ S6 (U)
 
 ## Context (short)
 - Goal: function-level energy attribution on Linux via eBPF stack sampling + RAPL. Always-on, no app changes.
@@ -34,7 +34,18 @@ Run the demo app under load and show a live table + flamegraph of joules per fun
   - `ecobpf doctor [-root DIR]`, `scripts/doctor.sh` (Go checks plus uname, lscpu, governor, charger, temperature for Victus logs), `make doctor`.
   - No dependencies added.
 
+- **S4 (2026-12-03):** `attrib` package, a pure attribution engine. 100% test coverage.
+  - `model.go`: `Sample`, `Interval` (data contract, defined here because attrib is their first consumer; S5's sampler imports attrib to build them), `Symbolizer` (`Resolve(tgid, addr) string`), `Raw` fallback (hex addresses), `Report`, `FunctionEnergy`, `ProcessEnergy`, `CgroupEnergy`.
+  - `Attribute(iv, idleW, sym) Report` keeps the CLAUDE.md signature: idle µJ = idleW × (End−Start). `Compute(samples, pkgUJ, idleUJ, sym)` is the same engine with idle given in µJ. `AttributionModel` interface + `CycleShare` implementation, so a multi-counter model can be added later.
+  - Stacks are raw addresses, leaf first (`User[0]` is the innermost frame, the order `bpf_get_stackid` uses). S5 must keep this order.
+  - Functions are keyed by (TGID, name), so the same address or name in two processes stays separate. Exporters can merge by name if they need to.
+  - Total counts a function once per stack (a set per stack), so recursion is not double-counted.
+  - Edge cases: Σw = 0 or no samples → all active energy in `UnattributedUJ`. idle > pkg → active 0 and `IdleExceedsPackage` set (idle == pkg is not flagged). Negative or NaN idle → 0. Negative interval duration → idle 0. Zero-weight samples are skipped. Weights are summed in float64 for the share math; reported uint64 weights saturate instead of overflowing.
+  - Tests: a table of 14 cases (single stack, self vs total, recursion, kernel frames, kernel thread, empty stacks, idle > pkg, Σw = 0, roll-ups, ...), plus 500 random intervals (seeded) for the invariant. The invariant check: Σ self + unattributed = active within min(1 µJ, 1e-9 relative). The process and cgroup sums are checked the same way, and self ≤ total ≤ active for every function.
+  - No dependencies added. No Victus check needed (pure code).
+
 ## Decisions log
+- 2026-12-03 (S4): Kernel frames collapse into one pseudo-function `[kernel]`. It is the leaf (self) of any stack with a non-empty kernel part, and every user frame on that stack gets the energy in its total. A stack with no frames at all goes to `[unknown]`. That way every weighted stack has exactly one self, and the invariant holds. Per-kernel-function detail is in the Backlog.
 - 2026-12-03 (S2): The mock counter wraps modulo `MaxRangeUJ`, which matches `Delta`'s `max - prev + cur`. `ecobpf doctor` always exits 0: it is a report, not a gate. AMD shows as WARN in doctor because of coarser RAPL.
 - 2026-12-03 (S1): CI runs the same `make check` as the Mac, so a local pass predicts a CI pass. `go vet` also runs with GOOS=linux, so Linux-tagged code gets checked on the Mac.
 - 2026-12-03: Locked decisions 1–6 (see CLAUDE.md). Go + cilium/ebpf; cycles @99 Hz weighted by sample_period; 1 s interval; kernel frames to caller + shown; frame-pointer binaries only; calibrate command for idle.

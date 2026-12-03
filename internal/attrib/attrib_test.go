@@ -1,0 +1,367 @@
+package attrib
+
+import (
+	"fmt"
+	"math"
+	"math/rand"
+	"testing"
+	"time"
+)
+
+// names is a test Symbolizer: address → function name, same for every process.
+type names map[uint64]string
+
+func (n names) Resolve(_ uint32, addr uint64) string {
+	if s, ok := n[addr]; ok {
+		return s
+	}
+	return fmt.Sprintf("0x%x", addr)
+}
+
+// Addresses used by the table tests.
+const (
+	aF, aG, aMain = 0x100, 0x200, 0x300
+	k1, k2        = 0xffff0001, 0xffff0002
+)
+
+var sym = names{aF: "f", aG: "g", aMain: "main"}
+
+type st struct{ self, total float64 } // expected self/total energy in µJ
+
+func near(a, b float64) bool { return math.Abs(a-b) <= 1e-9*math.Max(1, math.Abs(b)) }
+
+func TestCompute(t *testing.T) {
+	tests := []struct {
+		name         string
+		samples      []Sample
+		pkg          uint64
+		idle         float64
+		active       float64
+		unattributed float64
+		idleFlag     bool
+		funcs        map[string]st // key "tgid/name"
+		procs        map[uint32]float64
+		cgroups      map[uint64]float64
+	}{
+		{
+			name:    "single stack gets all active energy",
+			samples: []Sample{{TGID: 1, CgroupID: 9, User: []uint64{aF, aMain}, Weight: 7}},
+			pkg:     1000, idle: 400, active: 600,
+			funcs:   map[string]st{"1/f": {600, 600}, "1/main": {0, 600}},
+			procs:   map[uint32]float64{1: 600},
+			cgroups: map[uint64]float64{9: 600},
+		},
+		{
+			name: "self vs total split by cycle share",
+			samples: []Sample{
+				{TGID: 1, User: []uint64{aF, aG, aMain}, Weight: 3},
+				{TGID: 1, User: []uint64{aG, aMain}, Weight: 1},
+			},
+			pkg: 400, active: 400,
+			funcs: map[string]st{"1/f": {300, 300}, "1/g": {100, 400}, "1/main": {0, 400}},
+			procs: map[uint32]float64{1: 400},
+		},
+		{
+			name:    "recursion counts once per stack in total",
+			samples: []Sample{{TGID: 1, User: []uint64{aF, aF, aF, aMain}, Weight: 5}},
+			pkg:     100, active: 100,
+			funcs: map[string]st{"1/f": {100, 100}, "1/main": {0, 100}},
+		},
+		{
+			name: "kernel frames go to [kernel] self and user callers' total",
+			samples: []Sample{
+				{TGID: 1, User: []uint64{aF, aMain}, Kernel: []uint64{k1, k2}, Weight: 1},
+				{TGID: 1, User: []uint64{aF, aMain}, Weight: 1},
+			},
+			pkg: 100, active: 100,
+			funcs: map[string]st{"1/[kernel]": {50, 50}, "1/f": {50, 100}, "1/main": {0, 100}},
+		},
+		{
+			name:    "empty user stack (kernel thread)",
+			samples: []Sample{{TGID: 2, Kernel: []uint64{k1}, Weight: 4}},
+			pkg:     80, active: 80,
+			funcs: map[string]st{"2/[kernel]": {80, 80}},
+		},
+		{
+			name:    "empty kernel and user stacks",
+			samples: []Sample{{TGID: 3, Weight: 4}},
+			pkg:     80, active: 80,
+			funcs: map[string]st{"3/[unknown]": {80, 80}},
+		},
+		{
+			name:    "idle above package clamps active to 0",
+			samples: []Sample{{TGID: 1, User: []uint64{aF}, Weight: 10}},
+			pkg:     100, idle: 250, active: 0, idleFlag: true,
+			funcs: map[string]st{"1/f": {0, 0}},
+		},
+		{
+			name:    "idle equal to package is not flagged",
+			samples: []Sample{{TGID: 1, User: []uint64{aF}, Weight: 10}},
+			pkg:     100, idle: 100, active: 0,
+			funcs: map[string]st{"1/f": {0, 0}},
+		},
+		{
+			name:    "total weight 0 goes to unattributed",
+			samples: []Sample{{TGID: 1, User: []uint64{aF}, Weight: 0}},
+			pkg:     500, idle: 100, active: 400, unattributed: 400,
+		},
+		{
+			name: "no samples goes to unattributed",
+			pkg:  500, active: 500, unattributed: 500,
+		},
+		{
+			name: "zero-weight sample is skipped next to weighted ones",
+			samples: []Sample{
+				{TGID: 1, User: []uint64{aF}, Weight: 0},
+				{TGID: 1, User: []uint64{aG}, Weight: 2},
+			},
+			pkg: 10, active: 10,
+			funcs: map[string]st{"1/g": {10, 10}},
+		},
+		{
+			name:    "negative idle is treated as 0",
+			samples: []Sample{{TGID: 1, User: []uint64{aF}, Weight: 1}},
+			pkg:     10, idle: -5, active: 10,
+			funcs: map[string]st{"1/f": {10, 10}},
+		},
+		{
+			name:    "NaN idle is treated as 0",
+			samples: []Sample{{TGID: 1, User: []uint64{aF}, Weight: 1}},
+			pkg:     10, idle: math.NaN(), active: 10,
+			funcs: map[string]st{"1/f": {10, 10}},
+		},
+		{
+			name: "processes, threads and cgroups roll up",
+			samples: []Sample{
+				{TGID: 10, PID: 10, CgroupID: 100, User: []uint64{aF, aMain}, Weight: 1},
+				{TGID: 10, PID: 11, CgroupID: 100, User: []uint64{aF, aMain}, Weight: 1},
+				{TGID: 20, PID: 20, CgroupID: 100, User: []uint64{aF, aMain}, Weight: 1},
+				{TGID: 30, PID: 30, CgroupID: 200, User: []uint64{aG}, Weight: 1},
+			},
+			pkg: 400, active: 400,
+			funcs: map[string]st{
+				"10/f": {200, 200}, "10/main": {0, 200},
+				"20/f": {100, 100}, "20/main": {0, 100},
+				"30/g": {100, 100},
+			},
+			procs:   map[uint32]float64{10: 200, 20: 100, 30: 100},
+			cgroups: map[uint64]float64{100: 300, 200: 100},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := Compute(tc.samples, tc.pkg, tc.idle, sym)
+			if !near(r.ActiveUJ, tc.active) {
+				t.Errorf("ActiveUJ = %v, want %v", r.ActiveUJ, tc.active)
+			}
+			if !near(r.UnattributedUJ, tc.unattributed) {
+				t.Errorf("UnattributedUJ = %v, want %v", r.UnattributedUJ, tc.unattributed)
+			}
+			if r.IdleExceedsPackage != tc.idleFlag {
+				t.Errorf("IdleExceedsPackage = %v, want %v", r.IdleExceedsPackage, tc.idleFlag)
+			}
+			got := map[string]st{}
+			for _, f := range r.Functions {
+				got[fmt.Sprintf("%d/%s", f.TGID, f.Name)] = st{f.SelfUJ, f.TotalUJ}
+			}
+			if len(got) != len(tc.funcs) {
+				t.Errorf("functions = %v, want %v", got, tc.funcs)
+			}
+			for k, w := range tc.funcs {
+				g, ok := got[k]
+				if !ok || !near(g.self, w.self) || !near(g.total, w.total) {
+					t.Errorf("function %s = %+v (present %v), want %+v", k, g, ok, w)
+				}
+			}
+			if tc.procs != nil {
+				if len(r.Processes) != len(tc.procs) {
+					t.Errorf("processes = %+v, want %v", r.Processes, tc.procs)
+				}
+				for _, p := range r.Processes {
+					if !near(p.EnergyUJ, tc.procs[p.TGID]) {
+						t.Errorf("process %d = %v, want %v", p.TGID, p.EnergyUJ, tc.procs[p.TGID])
+					}
+				}
+			}
+			if tc.cgroups != nil {
+				if len(r.Cgroups) != len(tc.cgroups) {
+					t.Errorf("cgroups = %+v, want %v", r.Cgroups, tc.cgroups)
+				}
+				for _, c := range r.Cgroups {
+					if !near(c.EnergyUJ, tc.cgroups[c.CgroupID]) {
+						t.Errorf("cgroup %d = %v, want %v", c.CgroupID, c.EnergyUJ, tc.cgroups[c.CgroupID])
+					}
+				}
+			}
+			checkInvariant(t, r)
+		})
+	}
+}
+
+// checkInvariant asserts Σ self + unattributed == active (≤1 µJ and ≤1e-9 relative),
+// that process and cgroup roll-ups also sum to the attributed energy, and that
+// self ≤ total ≤ active for every function.
+func checkInvariant(t *testing.T, r Report) {
+	t.Helper()
+	var self, procs, cgs float64
+	for _, f := range r.Functions {
+		self += f.SelfUJ
+		if f.SelfUJ > f.TotalUJ*(1+1e-12) || f.TotalUJ > r.ActiveUJ*(1+1e-12) {
+			t.Errorf("function %d/%s: self %v total %v active %v", f.TGID, f.Name, f.SelfUJ, f.TotalUJ, r.ActiveUJ)
+		}
+	}
+	for _, p := range r.Processes {
+		procs += p.EnergyUJ
+	}
+	for _, c := range r.Cgroups {
+		cgs += c.EnergyUJ
+	}
+	tol := math.Min(1, 1e-9*r.ActiveUJ)
+	for name, sum := range map[string]float64{"self": self, "process": procs, "cgroup": cgs} {
+		if d := math.Abs(sum + r.UnattributedUJ - r.ActiveUJ); d > tol {
+			t.Errorf("invariant (%s): Σ %v + unattributed %v != active %v (diff %g µJ)",
+				name, sum, r.UnattributedUJ, r.ActiveUJ, d)
+		}
+	}
+}
+
+// TestInvariantRandom checks the sum invariant over many random intervals with
+// realistic magnitudes: tens of watts, cycle weights around 3e9/99 per sample.
+func TestInvariantRandom(t *testing.T) {
+	rng := rand.New(rand.NewSource(1))
+	for i := 0; i < 500; i++ {
+		n := rng.Intn(300)
+		samples := make([]Sample, n)
+		for j := range samples {
+			s := Sample{
+				TGID:     uint32(rng.Intn(5)),
+				PID:      uint32(rng.Intn(20)),
+				CgroupID: uint64(rng.Intn(3)),
+				Weight:   uint64(rng.Int63n(1e8)),
+			}
+			s.User = randStack(rng, rng.Intn(12), 0x1000)
+			if rng.Intn(3) == 0 {
+				s.Kernel = randStack(rng, 1+rng.Intn(6), 0xffff0000)
+			}
+			if rng.Intn(50) == 0 {
+				s.Weight = 0
+			}
+			samples[j] = s
+		}
+		pkg := uint64(rng.Int63n(200e6)) // up to 200 J
+		idle := rng.Float64() * 30e6     // up to 30 J
+		r := Compute(samples, pkg, idle, nil)
+		checkInvariant(t, r)
+		if t.Failed() {
+			t.Fatalf("seed iteration %d failed", i)
+		}
+	}
+}
+
+func randStack(rng *rand.Rand, depth int, base uint64) []uint64 {
+	out := make([]uint64, depth)
+	for i := range out {
+		out[i] = base + uint64(rng.Intn(16)) // few addresses → recursion and sharing
+	}
+	return out
+}
+
+func TestAttribute(t *testing.T) {
+	t0 := time.Unix(1000, 0)
+	samples := []Sample{{TGID: 1, CgroupID: 5, User: []uint64{aF, aMain}, Weight: 1}}
+	tests := []struct {
+		name     string
+		dur      time.Duration
+		pkg      uint64
+		idleW    float64
+		idleUJ   float64
+		activeUJ float64
+	}{
+		{"1 s at 10 W idle", time.Second, 15e6, 10, 10e6, 5e6},
+		{"500 ms at 10 W idle", 500 * time.Millisecond, 15e6, 10, 5e6, 10e6},
+		{"idle above package", time.Second, 5e6, 10, 10e6, 0},
+		{"negative duration means no idle", -time.Second, 15e6, 10, 0, 15e6},
+		{"negative idle watts means no idle", time.Second, 15e6, -3, 0, 15e6},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			iv := Interval{Start: t0, End: t0.Add(tc.dur), EnergyUJ: tc.pkg, Samples: samples}
+			for _, m := range []AttributionModel{CycleShare{}} {
+				r := m.Attribute(iv, tc.idleW, sym)
+				if !r.Start.Equal(iv.Start) || !r.End.Equal(iv.End) {
+					t.Errorf("times = %v..%v, want %v..%v", r.Start, r.End, iv.Start, iv.End)
+				}
+				if !near(r.IdleUJ, tc.idleUJ) || !near(r.ActiveUJ, tc.activeUJ) || r.PackageUJ != float64(tc.pkg) {
+					t.Errorf("pkg/idle/active = %v/%v/%v, want %v/%v/%v",
+						r.PackageUJ, r.IdleUJ, r.ActiveUJ, tc.pkg, tc.idleUJ, tc.activeUJ)
+				}
+				checkInvariant(t, r)
+			}
+		})
+	}
+}
+
+func TestRawSymbolizer(t *testing.T) {
+	// nil Symbolizer means Raw; the same address in two processes stays two functions.
+	r := Compute([]Sample{
+		{TGID: 1, User: []uint64{0x401000}, Weight: 1},
+		{TGID: 2, User: []uint64{0x401000}, Weight: 1},
+	}, 100, 0, nil)
+	if len(r.Functions) != 2 {
+		t.Fatalf("functions = %+v, want 2", r.Functions)
+	}
+	for _, f := range r.Functions {
+		if f.Name != "0x401000" || !near(f.SelfUJ, 50) {
+			t.Errorf("function = %+v, want 0x401000 with 50 µJ", f)
+		}
+	}
+	if r.Functions[0].TGID != 1 {
+		t.Errorf("ties should sort by TGID, got %+v", r.Functions)
+	}
+}
+
+func TestOrderingAndWeights(t *testing.T) {
+	r := Compute([]Sample{
+		{TGID: 1, CgroupID: 2, User: []uint64{aG, aMain}, Weight: 1},
+		{TGID: 2, CgroupID: 1, User: []uint64{aF, aMain}, Weight: 3},
+		{TGID: 2, CgroupID: 1, User: []uint64{aF, aMain}, Weight: 1}, // same key twice merges
+		{TGID: 3, CgroupID: 3, User: []uint64{aF}, Weight: 1},
+	}, 600, 0, sym)
+	want := []string{"2/f", "1/g", "3/f", "2/main", "1/main"}
+	if len(r.Functions) != len(want) {
+		t.Fatalf("functions = %+v", r.Functions)
+	}
+	for i, f := range r.Functions {
+		if got := fmt.Sprintf("%d/%s", f.TGID, f.Name); got != want[i] {
+			t.Errorf("Functions[%d] = %s, want %s", i, got, want[i])
+		}
+	}
+	if f := r.Functions[0]; f.SelfWeight != 4 || f.TotalWeight != 4 {
+		t.Errorf("2/f weights = %d/%d, want 4/4", f.SelfWeight, f.TotalWeight)
+	}
+	if r.TotalWeight != 6 {
+		t.Errorf("TotalWeight = %d, want 6", r.TotalWeight)
+	}
+	if p := r.Processes; p[0].TGID != 2 || p[0].Weight != 4 || p[1].TGID != 1 || p[2].TGID != 3 {
+		t.Errorf("processes order = %+v", p)
+	}
+	if c := r.Cgroups; c[0].CgroupID != 1 || c[0].Weight != 4 || c[1].CgroupID != 2 || c[2].CgroupID != 3 {
+		t.Errorf("cgroups order = %+v", c)
+	}
+}
+
+func TestHugeWeightsDoNotOverflow(t *testing.T) {
+	r := Compute([]Sample{
+		{TGID: 1, User: []uint64{aF}, Weight: math.MaxUint64},
+		{TGID: 1, User: []uint64{aG}, Weight: math.MaxUint64},
+	}, 100, 0, sym)
+	if r.TotalWeight != math.MaxUint64 {
+		t.Errorf("TotalWeight = %d, want saturated", r.TotalWeight)
+	}
+	for _, f := range r.Functions {
+		if !near(f.SelfUJ, 50) {
+			t.Errorf("%s = %v µJ, want 50", f.Name, f.SelfUJ)
+		}
+	}
+	checkInvariant(t, r)
+}

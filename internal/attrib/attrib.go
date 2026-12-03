@@ -1,0 +1,198 @@
+package attrib
+
+import (
+	"math"
+	"sort"
+)
+
+// AttributionModel splits an interval's energy across sampled stacks.
+// CycleShare is the v1 model; a multi-counter model can be added as another implementation.
+type AttributionModel interface {
+	Attribute(iv Interval, idleW float64, sym Symbolizer) Report
+}
+
+// CycleShare gives each stack a share of active energy equal to its share of cycles.
+type CycleShare struct{}
+
+// Attribute implements AttributionModel. See the package function Attribute.
+func (CycleShare) Attribute(iv Interval, idleW float64, sym Symbolizer) Report {
+	return Attribute(iv, idleW, sym)
+}
+
+// Attribute splits one interval's active energy across its samples by cycle share.
+// idleW is the calibrated idle power in watts; it is turned into idle energy over
+// End−Start. A nil sym means Raw (hex addresses). Attribute is pure: no I/O.
+func Attribute(iv Interval, idleW float64, sym Symbolizer) Report {
+	secs := iv.End.Sub(iv.Start).Seconds()
+	if secs < 0 || idleW < 0 {
+		secs = 0
+	}
+	r := Compute(iv.Samples, iv.EnergyUJ, idleW*secs*1e6, sym)
+	r.Start, r.End = iv.Start, iv.End
+	return r
+}
+
+type funcKey struct {
+	tgid uint32
+	name string
+}
+
+// Compute is the core of Attribute with energies given directly in microjoules:
+//
+//	Active   = max(0, pkgUJ − idleUJ)
+//	E(stack) = Active · w(stack) / Σw
+//
+// Each stack's energy goes to its leaf's self and to the total of every distinct
+// function on it, then to its process and cgroup. With Σw = 0 all active energy
+// is reported as unattributed.
+func Compute(samples []Sample, pkgUJ uint64, idleUJ float64, sym Symbolizer) Report {
+	if sym == nil {
+		sym = Raw{}
+	}
+	if idleUJ < 0 || math.IsNaN(idleUJ) {
+		idleUJ = 0
+	}
+	r := Report{PackageUJ: float64(pkgUJ), IdleUJ: idleUJ}
+	r.ActiveUJ = r.PackageUJ - idleUJ
+	if r.ActiveUJ < 0 {
+		r.ActiveUJ = 0
+		r.IdleExceedsPackage = true
+	}
+
+	// Σw in float64 so the share math cannot overflow; TotalWeight saturates.
+	var sumW float64
+	for _, s := range samples {
+		sumW += float64(s.Weight)
+		r.TotalWeight = addSat(r.TotalWeight, s.Weight)
+	}
+	if sumW == 0 {
+		r.UnattributedUJ = r.ActiveUJ
+		return r
+	}
+
+	funcs := map[funcKey]*FunctionEnergy{}
+	procs := map[uint32]*ProcessEnergy{}
+	cgs := map[uint64]*CgroupEnergy{}
+	fn := func(k funcKey) *FunctionEnergy {
+		f, ok := funcs[k]
+		if !ok {
+			f = &FunctionEnergy{TGID: k.tgid, Name: k.name}
+			funcs[k] = f
+		}
+		return f
+	}
+
+	for _, s := range samples {
+		if s.Weight == 0 {
+			continue
+		}
+		e := r.ActiveUJ * float64(s.Weight) / sumW
+		leaf, onStack := frames(s, sym)
+
+		f := fn(funcKey{s.TGID, leaf})
+		f.SelfUJ += e
+		f.SelfWeight = addSat(f.SelfWeight, s.Weight)
+		for name := range onStack {
+			f := fn(funcKey{s.TGID, name})
+			f.TotalUJ += e
+			f.TotalWeight = addSat(f.TotalWeight, s.Weight)
+		}
+
+		p, ok := procs[s.TGID]
+		if !ok {
+			p = &ProcessEnergy{TGID: s.TGID}
+			procs[s.TGID] = p
+		}
+		p.EnergyUJ += e
+		p.Weight = addSat(p.Weight, s.Weight)
+
+		c, ok := cgs[s.CgroupID]
+		if !ok {
+			c = &CgroupEnergy{CgroupID: s.CgroupID}
+			cgs[s.CgroupID] = c
+		}
+		c.EnergyUJ += e
+		c.Weight = addSat(c.Weight, s.Weight)
+	}
+
+	r.Functions = sortedFunctions(funcs)
+	r.Processes = sortedProcesses(procs)
+	r.Cgroups = sortedCgroups(cgs)
+	return r
+}
+
+// frames returns a sample's leaf function and the set of distinct functions on its stack.
+// All kernel frames collapse into KernelFrame, which sits below the user frames, so it
+// is the leaf whenever the kernel stack is non-empty.
+func frames(s Sample, sym Symbolizer) (leaf string, onStack map[string]struct{}) {
+	onStack = make(map[string]struct{}, len(s.User)+1)
+	for _, addr := range s.User {
+		onStack[sym.Resolve(s.TGID, addr)] = struct{}{}
+	}
+	switch {
+	case len(s.Kernel) > 0:
+		leaf = KernelFrame
+	case len(s.User) > 0:
+		leaf = sym.Resolve(s.TGID, s.User[0])
+	default:
+		leaf = UnknownFrame
+	}
+	onStack[leaf] = struct{}{}
+	return leaf, onStack
+}
+
+func addSat(a, b uint64) uint64 {
+	if a > math.MaxUint64-b {
+		return math.MaxUint64
+	}
+	return a + b
+}
+
+func sortedFunctions(m map[funcKey]*FunctionEnergy) []FunctionEnergy {
+	out := make([]FunctionEnergy, 0, len(m))
+	for _, f := range m {
+		out = append(out, *f)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.SelfUJ != b.SelfUJ {
+			return a.SelfUJ > b.SelfUJ
+		}
+		if a.TotalUJ != b.TotalUJ {
+			return a.TotalUJ > b.TotalUJ
+		}
+		if a.TGID != b.TGID {
+			return a.TGID < b.TGID
+		}
+		return a.Name < b.Name
+	})
+	return out
+}
+
+func sortedProcesses(m map[uint32]*ProcessEnergy) []ProcessEnergy {
+	out := make([]ProcessEnergy, 0, len(m))
+	for _, p := range m {
+		out = append(out, *p)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].EnergyUJ != out[j].EnergyUJ {
+			return out[i].EnergyUJ > out[j].EnergyUJ
+		}
+		return out[i].TGID < out[j].TGID
+	})
+	return out
+}
+
+func sortedCgroups(m map[uint64]*CgroupEnergy) []CgroupEnergy {
+	out := make([]CgroupEnergy, 0, len(m))
+	for _, c := range m {
+		out = append(out, *c)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].EnergyUJ != out[j].EnergyUJ {
+			return out[i].EnergyUJ > out[j].EnergyUJ
+		}
+		return out[i].CgroupID < out[j].CgroupID
+	})
+	return out
+}

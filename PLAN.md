@@ -49,6 +49,9 @@ Every future idea must name the interface it plugs into. If it needs a new one, 
 
 ## Backlog
 _(add things discovered mid-session here instead of building them)_
+- (from S4) Folded stacks (root→leaf names + energy) in `Report`, for `/api/flame` (S10/S11). Plugs into `attrib.Report`.
+- (from S4) Per-kernel-function breakdown under `[kernel]` (needs kernel symbolization via `/proc/kallsyms`). Plugs into `Symbolizer`.
+- (from S4) If `Sample`/`Interval` get more consumers than sampler → attrib, move them to a small `internal/model` package.
 
 ## Session prompt template (paste into Claude Code)
 > Read CLAUDE.md, STATE.md, PLAN.md. Run session S<n> only. Restate the goal and Done-when, then proceed. At the end, run `make check`, update STATE.md (Done, notes, Victus check, next session), and commit `S<n>: ...`.
