@@ -1,6 +1,6 @@
 # STATE.md — living project state (update at the end of every session)
 
-**Last updated:** 2026-12-03 · **Current milestone:** M0/M3 · **Next session:** S3 (K) if not yet done; then S5 (K) ∥ S6 (U)
+**Last updated:** 2026-12-03 · **Current milestone:** M1/M3 · **Next session:** S5 (K) ∥ S6 (U)
 
 ## Context (short)
 - Goal: function-level energy attribution on Linux via eBPF stack sampling + RAPL. Always-on, no app changes.
@@ -34,6 +34,14 @@ Run the demo app under load and show a live table + flamegraph of joules per fun
   - `ecobpf doctor [-root DIR]`, `scripts/doctor.sh` (Go checks plus uname, lscpu, governor, charger, temperature for Victus logs), `make doctor`.
   - No dependencies added.
 
+- **S3 (2026-12-03):** sysfs RAPL source, `ecobpf power`, `ecobpf calibrate`. Done to "mocks pass + make check on the Mac". CI runs on the next push. Victus checks are queued.
+  - `rapl.Sysfs` (no build tag, works over an `fs.FS` rooted at `/`): lists `/sys/class/powercap` and keeps zones whose `name` matches `package-N`. Skips `intel-rapl-mmio:*` (it repeats package-0 on many Intel laptops) and duplicate names. With more than one package it sums them through a virtual counter: each read adds every zone's wrap-fixed `Delta`, and the result wraps at the sum of the zone ranges. A failed read leaves the state unchanged. Unreadable `energy_uj` → error that says "run as root".
+  - `rapl.Open()`: `open_linux.go` = `NewSysfs(os.DirFS("/"))`. `open_other.go` returns `ErrUnsupported` ("no RAPL on darwin").
+  - `rapl.Meter`: one reading → `Delta` → `CheckPlausible` on every interval. An implausible interval (reset, zero dt) returns `ErrImplausible` but moves the baseline on. A failed read keeps the baseline. `DefaultMaxWatts = 500`.
+  - New package `internal/calibrate` (not in the CLAUDE.md layout): `Measure` (n readings, skips and counts implausible ones), `Median`, `HostInfo` (cpu model + kernel from `/proc`, "unknown" otherwise), `DefaultPath` (`$XDG_CONFIG_HOME` or `$HOME/.config` + `ecobpf/calibration.json`), `Save` (temp file + rename), `Load` (checks version and watts; S9 will use it).
+  - `calibration.json` v1: `version, watts, samples, rejected, interval_ms, timestamp, source, cpu_model, kernel`.
+  - CLI: `power [-interval 1s] [-max-watts 500] [-count N] [-mock-watts W]`; `calibrate [-duration 30s] [-interval 1s] [-max-watts] [-out PATH] [-mock-watts W]`. Interval range is 100ms–5s (locked decision 3). `-mock-watts` lets the Mac run both commands. Implausible power readings print `warn: reading skipped` to stderr and keep going. calibrate prints the JSON to stdout and "wrote PATH" to stderr.
+  - Coverage: rapl 99%, calibrate 97%, cmd 93%. No dependencies added.
 - **S4 (2026-12-03):** `attrib` package, a pure attribution engine. 100% test coverage.
   - `model.go`: `Sample`, `Interval` (data contract, defined here because attrib is their first consumer; S5's sampler imports attrib to build them), `Symbolizer` (`Resolve(tgid, addr) string`), `Raw` fallback (hex addresses), `Report`, `FunctionEnergy`, `ProcessEnergy`, `CgroupEnergy`.
   - `Attribute(iv, idleW, sym) Report` keeps the CLAUDE.md signature: idle µJ = idleW × (End−Start). `Compute(samples, pkgUJ, idleUJ, sym)` is the same engine with idle given in µJ. `AttributionModel` interface + `CycleShare` implementation, so a multi-counter model can be added later.
@@ -45,6 +53,7 @@ Run the demo app under load and show a live table + flamegraph of joules per fun
   - No dependencies added. No Victus check needed (pure code).
 
 ## Decisions log
+- 2026-12-03 (S3): Multi-package sums use a virtual counter, so `EnergySource` keeps its single-counter contract. Under `sudo`, Ubuntu sets HOME=/root, so calibration lands in `/root/.config/ecobpf/`. That is where the root agent reads it; use `-out` to override. Max watts is a flag for now; it moves to the config file when one exists.
 - 2026-12-03 (S4): Kernel frames collapse into one pseudo-function `[kernel]`. It is the leaf (self) of any stack with a non-empty kernel part, and every user frame on that stack gets the energy in its total. A stack with no frames at all goes to `[unknown]`. That way every weighted stack has exactly one self, and the invariant holds. Per-kernel-function detail is in the Backlog.
 - 2026-12-03 (S2): The mock counter wraps modulo `MaxRangeUJ`, which matches `Delta`'s `max - prev + cur`. `ecobpf doctor` always exits 0: it is a report, not a gate. AMD shows as WARN in doctor because of coarser RAPL.
 - 2026-12-03 (S1): CI runs the same `make check` as the Mac, so a local pass predicts a CI pass. `go vet` also runs with GOOS=linux, so Linux-tagged code gets checked on the Mac.
@@ -59,6 +68,22 @@ _(checks waiting for hardware access; run in order, top to bottom)_
    sudo scripts/doctor.sh             # as root: expect every line OK (cpu vendor WARN if AMD)
    ```
    Paste both outputs. The `lscpu` part answers the Intel/AMD open item.
+2. **S3 power** (machine idle, charger plugged in, then under load; `sudo apt install stress-ng` if missing):
+   ```sh
+   make build
+   ls /sys/class/powercap/; cat /sys/class/powercap/*/name   # which zones exist
+   sudo bin/ecobpf power -count 15                           # idle: expect a few W, steady
+   stress-ng --cpu 0 --timeout 40s &                         # all CPUs busy
+   sleep 5; sudo bin/ecobpf power -count 15                  # expect much higher W
+   wait
+   ```
+   Paste the zone list and both power outputs. Note any `warn: reading skipped` lines.
+3. **S3 calibrate** (close apps, wait ~1 min for the machine to settle):
+   ```sh
+   sudo bin/ecobpf calibrate
+   sudo cat /root/.config/ecobpf/calibration.json
+   ```
+   Paste the JSON. `watts` should be close to the idle numbers from step 2, and `rejected` should be 0.
 
 ## Victus log
 _(the teammate pastes command output here, newest first, with date + commit hash)_

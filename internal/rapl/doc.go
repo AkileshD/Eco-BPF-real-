@@ -1,4 +1,5 @@
 // Package rapl provides EnergySource implementations and counter wraparound handling.
 //
-// S2 adds the interface, Delta and a mock. The sysfs RAPL source comes in S3.
+// Sources: Mock (any OS) and Sysfs (RAPL powercap package zones; Open uses it on Linux).
+// Meter turns successive counter readings into checked watts.
 package rapl

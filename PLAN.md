@@ -49,6 +49,8 @@ Every future idea must name the interface it plugs into. If it needs a new one, 
 
 ## Backlog
 _(add things discovered mid-session here instead of building them)_
+- (from S3) `doctor` still checks the fixed path `intel-rapl:0`. Switch it to `rapl.NewSysfs` discovery so doctor and power agree.
+- (from S3) Config file (interval, max watts, calibration path). Flags only for now.
 - (from S4) Folded stacks (root→leaf names + energy) in `Report`, for `/api/flame` (S10/S11). Plugs into `attrib.Report`.
 - (from S4) Per-kernel-function breakdown under `[kernel]` (needs kernel symbolization via `/proc/kallsyms`). Plugs into `Symbolizer`.
 - (from S4) If `Sample`/`Interval` get more consumers than sampler → attrib, move them to a small `internal/model` package.

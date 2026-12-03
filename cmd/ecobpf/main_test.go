@@ -17,7 +17,7 @@ func TestRun(t *testing.T) {
 		{"no args", nil, 2, "", "usage:"},
 		{"help", []string{"help"}, 0, "usage:", ""},
 		{"unknown", []string{"bogus"}, 2, "", `unknown command "bogus"`},
-		{"placeholder", []string{"power"}, 1, "", "planned in S3"},
+		{"placeholder", []string{"top"}, 1, "", "planned in S7"},
 		{"doctor", []string{"doctor"}, 0, "rapl", ""},
 		{"doctor bad flag", []string{"doctor", "-nope"}, 2, "", "flag provided but not defined"},
 	}

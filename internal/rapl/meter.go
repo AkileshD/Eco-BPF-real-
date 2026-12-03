@@ -1,0 +1,74 @@
+package rapl
+
+import (
+	"errors"
+	"time"
+)
+
+// DefaultMaxWatts is the default plausibility limit for package power. A laptop or
+// desktop package stays far below it; a counter reset implies far more.
+const DefaultMaxWatts = 500
+
+// Reading is the average package power over one interval.
+type Reading struct {
+	At      time.Time     // end of the interval
+	Dt      time.Duration // interval length
+	DeltaUJ uint64        // energy used in the interval, wrap-fixed
+	Watts   float64
+}
+
+// Meter turns successive counter readings into watts. Every interval goes through
+// Delta (wraparound) and CheckPlausible (resets, bogus values).
+type Meter struct {
+	src      EnergySource
+	now      func() time.Time
+	maxWatts float64
+	prevUJ   uint64
+	prevT    time.Time
+}
+
+// NewMeter takes a first reading of src. now nil means time.Now; maxWatts <= 0 means
+// DefaultMaxWatts.
+func NewMeter(src EnergySource, now func() time.Time, maxWatts float64) (*Meter, error) {
+	if src == nil {
+		return nil, errors.New("rapl: nil energy source")
+	}
+	if now == nil {
+		now = time.Now
+	}
+	if maxWatts <= 0 {
+		maxWatts = DefaultMaxWatts
+	}
+	m := &Meter{src: src, now: now, maxWatts: maxWatts}
+	uj, err := src.ReadUJ()
+	if err != nil {
+		return nil, err
+	}
+	m.prevUJ, m.prevT = uj, now()
+	return m, nil
+}
+
+// Next reads the counter and returns the power since the previous call.
+//
+// An implausible interval (ErrImplausible, e.g. a counter reset) returns an error but
+// still moves the baseline forward, so the next interval is measured cleanly.
+// A failed read leaves the baseline unchanged.
+func (m *Meter) Next() (Reading, error) {
+	uj, err := m.src.ReadUJ()
+	if err != nil {
+		return Reading{}, err
+	}
+	t := m.now()
+	prevUJ, prevT := m.prevUJ, m.prevT
+	m.prevUJ, m.prevT = uj, t
+
+	d, err := Delta(prevUJ, uj, m.src.MaxRangeUJ())
+	if err != nil {
+		return Reading{}, err
+	}
+	dt := t.Sub(prevT)
+	if err := CheckPlausible(d, dt, m.maxWatts); err != nil {
+		return Reading{}, err
+	}
+	return Reading{At: t, Dt: dt, DeltaUJ: d, Watts: float64(d) / 1e6 / dt.Seconds()}, nil
+}
