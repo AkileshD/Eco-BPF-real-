@@ -1,0 +1,35 @@
+# EcoBPF
+
+EcoBPF is a privileged Linux agent that **estimates** the energy (joules) used by each native function, system-wide.
+It samples stacks with eBPF on the hardware CPU-cycles event and splits RAPL package energy across those stacks by cycle share.
+
+Every per-function number is an estimate, not a measurement.
+
+> Status: early scaffolding (session S1). Nothing runs yet. See `PLAN.md` for the build plan and `STATE.md` for progress.
+
+## Build
+
+Needs Go (see `go.mod` for the version).
+
+```sh
+make build   # bin/ecobpf for this machine
+make test    # unit tests
+make check   # fmt, vet, tests, cross-builds for linux/amd64 and darwin
+```
+
+Running the agent will need Linux 5.15+ with RAPL and a hardware PMU, as root. Development works on macOS with mocks.
+
+## Layout
+
+| Path | Purpose |
+|---|---|
+| `cmd/ecobpf/` | CLI: `power`, `calibrate`, `top`, `energy`, `serve`, `doctor` |
+| `internal/rapl/` | Energy sources (sysfs RAPL, mock) and wraparound |
+| `internal/bpf/` | eBPF sampler program and generated bindings |
+| `internal/sampler/` | Linux loader plus a stub for other OSes |
+| `internal/symbol/` | Address to function name (ELF, Go pclntab) |
+| `internal/attrib/` | Pure attribution engine |
+| `internal/export/` | Table, JSON API |
+| `demo/` | Demo web service and load generator |
+| `web/` | Dashboard |
+| `scripts/` | Hardware and permission checks |
