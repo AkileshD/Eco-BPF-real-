@@ -34,7 +34,7 @@ Run the demo app under load and show a live table + flamegraph of joules per fun
   - `ecobpf doctor [-root DIR]`, `scripts/doctor.sh` (Go checks plus uname, lscpu, governor, charger, temperature for Victus logs), `make doctor`.
   - No dependencies added.
 
-- **S3 (2026-12-03):** sysfs RAPL source, `ecobpf power`, `ecobpf calibrate`. Done to "mocks pass + make check on the Mac". CI runs on the next push. Victus checks are queued.
+- **S3 (2026-12-03):** sysfs RAPL source, `ecobpf power`, `ecobpf calibrate`. Done to "mocks pass + make check on the Mac". CI green (8fbcad7). Victus checks are queued.
   - `rapl.Sysfs` (no build tag, works over an `fs.FS` rooted at `/`): lists `/sys/class/powercap` and keeps zones whose `name` matches `package-N`. Skips `intel-rapl-mmio:*` (it repeats package-0 on many Intel laptops) and duplicate names. With more than one package it sums them through a virtual counter: each read adds every zone's wrap-fixed `Delta`, and the result wraps at the sum of the zone ranges. A failed read leaves the state unchanged. Unreadable `energy_uj` → error that says "run as root".
   - `rapl.Open()`: `open_linux.go` = `NewSysfs(os.DirFS("/"))`. `open_other.go` returns `ErrUnsupported` ("no RAPL on darwin").
   - `rapl.Meter`: one reading → `Delta` → `CheckPlausible` on every interval. An implausible interval (reset, zero dt) returns `ErrImplausible` but moves the baseline on. A failed read keeps the baseline. `DefaultMaxWatts = 500`.

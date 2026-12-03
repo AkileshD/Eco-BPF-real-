@@ -20,7 +20,7 @@ Final-year project + paper. First review: ~2 weeks from 2026-12-03. Final review
 ## Machines
 - **Mac (dev):** all userspace code, tests and the mock energy source. eBPF cannot run here.
 - **GitHub CI (ubuntu, x86_64):** builds everything, including eBPF codegen. It is the source of truth for "it compiles on Linux".
-- **Victus (test only, available later):** bare-metal Linux 5.15+, real RAPL and PMU. Not reachable now. Hardware sessions are finished to "CI green + mocks pass", and their Victus checks are **queued** in `STATE.md` → "Victus queue". They will be run later in one batch, with the output pasted into "Victus log". Never assume a Victus result.
+- **Victus (test only, available later):** bare-metal Linux 5.15+, real RAPL and PMU. Not reachable now. Hardware sessions are finished to "CI green + mocks pass", and their Victus checks are **queued** in `STATE.md` → "Victus queue". They will be run later in one batch, with the output pasted into "Victus log". Never assume a Victus result. How to run checks: see `VICTUS.md`.
 
 ## Locked decisions (don't change without asking)
 1. Userspace: **Go** + `github.com/cilium/ebpf` (`bpf2go`). The eBPF program is C (CO-RE, `vmlinux.h`).

@@ -25,6 +25,8 @@ The Victus isn't reachable yet. K sessions are finished to "CI green + mocks pas
 **Suggested order:** S1 → S2 → (S3 ∥ S4) → (S5 ∥ S6) → S7 → (S8 ∥ S9) → S10 → S11 → S12 → S13
 (∥ = do the U session while the K session waits on Victus results.)
 
+**Design direction (discuss before S11):** minimal, tool-like and professional, in the spirit of perf, htop and Grafana panels. Dense tables, monospace numbers, one accent color, light and dark themes. No card boxes, glassmorphism, gradients, heavy shadows or generic AI-dashboard look.
+
 ## After the first review (not now)
 Prometheus/OTel export · per-cgroup/service view · multi-counter model (SmartWatts-style) · overhead study (rate-independence) · controlled-workload validation vs perf/turbostat · lab mode + sandbox · AI suggest→verify loop · paper.
 
