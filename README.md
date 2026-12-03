@@ -5,7 +5,7 @@ It samples stacks with eBPF on the hardware CPU-cycles event and splits RAPL pac
 
 Every per-function number is an estimate, not a measurement.
 
-> Status: early scaffolding (session S1). Nothing runs yet. See `PLAN.md` for the build plan and `STATE.md` for progress.
+> Status: early scaffolding. Only `ecobpf doctor` runs so far. See `PLAN.md` for the build plan and `STATE.md` for progress.
 
 ## Build
 
@@ -28,8 +28,9 @@ Running the agent will need Linux 5.15+ with RAPL and a hardware PMU, as root. D
 | `internal/bpf/` | eBPF sampler program and generated bindings |
 | `internal/sampler/` | Linux loader plus a stub for other OSes |
 | `internal/symbol/` | Address to function name (ELF, Go pclntab) |
+| `internal/doctor/` | Hardware and permission checks behind `ecobpf doctor` |
 | `internal/attrib/` | Pure attribution engine |
 | `internal/export/` | Table, JSON API |
 | `demo/` | Demo web service and load generator |
 | `web/` | Dashboard |
-| `scripts/` | Hardware and permission checks |
+| `scripts/` | `doctor.sh`: runs `ecobpf doctor` plus raw machine context (`make doctor`) |

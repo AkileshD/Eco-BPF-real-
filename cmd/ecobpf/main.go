@@ -1,6 +1,6 @@
 // Command ecobpf estimates energy (joules) per native function on Linux.
 //
-// Every subcommand is a placeholder until its session in PLAN.md lands.
+// Subcommands without a run function are placeholders until their PLAN.md session lands.
 package main
 
 import (
@@ -9,14 +9,19 @@ import (
 	"os"
 )
 
-// commands maps each subcommand to the PLAN.md session that implements it.
-var commands = map[string]string{
-	"power":     "S3",
-	"calibrate": "S3",
-	"doctor":    "S2",
-	"top":       "S7",
-	"energy":    "S9",
-	"serve":     "S10",
+// command is one subcommand. A nil run means "not implemented yet".
+type command struct {
+	session string // PLAN.md session that implements it
+	run     func(args []string, stdout, stderr io.Writer) int
+}
+
+var commands = map[string]command{
+	"power":     {session: "S3"},
+	"calibrate": {session: "S3"},
+	"top":       {session: "S7"},
+	"energy":    {session: "S9"},
+	"serve":     {session: "S10"},
+	"doctor":    {session: "S2", run: runDoctor},
 }
 
 // order fixes the order subcommands appear in the usage text.
@@ -26,7 +31,11 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "usage: ecobpf <command> [flags]")
 	fmt.Fprintln(w, "\ncommands:")
 	for _, name := range order {
-		fmt.Fprintf(w, "  %-10s (not implemented yet, %s)\n", name, commands[name])
+		if commands[name].run != nil {
+			fmt.Fprintf(w, "  %s\n", name)
+		} else {
+			fmt.Fprintf(w, "  %-10s (not implemented yet, %s)\n", name, commands[name].session)
+		}
 	}
 }
 
@@ -36,20 +45,23 @@ func run(args []string, stdout, stderr io.Writer) int {
 		usage(stderr)
 		return 2
 	}
-	switch name := args[0]; name {
+	name := args[0]
+	switch name {
 	case "-h", "--help", "help":
 		usage(stdout)
 		return 0
-	default:
-		session, ok := commands[name]
-		if !ok {
-			fmt.Fprintf(stderr, "ecobpf: unknown command %q\n\n", name)
-			usage(stderr)
-			return 2
-		}
-		fmt.Fprintf(stderr, "ecobpf %s: not implemented yet (planned in %s)\n", name, session)
+	}
+	cmd, ok := commands[name]
+	if !ok {
+		fmt.Fprintf(stderr, "ecobpf: unknown command %q\n\n", name)
+		usage(stderr)
+		return 2
+	}
+	if cmd.run == nil {
+		fmt.Fprintf(stderr, "ecobpf %s: not implemented yet (planned in %s)\n", name, cmd.session)
 		return 1
 	}
+	return cmd.run(args[1:], stdout, stderr)
 }
 
 func main() {

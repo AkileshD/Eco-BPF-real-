@@ -1,6 +1,6 @@
 # STATE.md — living project state (update at the end of every session)
 
-**Last updated:** 2026-12-03 · **Current milestone:** M0 · **Next session:** S2
+**Last updated:** 2026-12-03 · **Current milestone:** M0 · **Next session:** S3 (K) and S4 (U), in parallel
 
 ## Context (short)
 - Goal: function-level energy attribution on Linux via eBPF stack sampling + RAPL. Always-on, no app changes.
@@ -12,7 +12,7 @@
 Run the demo app under load and show a live table + flamegraph of joules per function and per endpoint. Per-interval sums must equal RAPL active energy.
 
 ## Open items
-- [ ] Victus CPU: Intel or AMD? (`lscpu | head -20`). AMD RAPL is less accurate, which changes how strong our claims can be.
+- [ ] Victus CPU: Intel or AMD? (`lscpu | head -20`; answered by the S2 `make doctor` Victus check). AMD RAPL is less accurate, which changes how strong our claims can be.
 - [x] Mac: Apple Silicon (arm64, `uname -m`). Linux VM option, if needed: OrbStack/Lima arm64. Note: the Victus is x86_64, so VM tests won't cover x86 RAPL/PMU.
 - [x] GitHub repo created and pushed (owner/name: AkileshD/Eco-BPF-real-)
 - [ ] Dashboard v1 tech: proposed = static page embedded in the Go binary + d3-flame-graph; React later. Confirm.
@@ -26,13 +26,28 @@ Run the demo app under load and show a live table + flamegraph of joules per fun
   - Makefile: `check` = `fmt-check` + `vet` (host and GOOS=linux) + `test` (`-race`) + `cross` (linux/amd64, darwin/arm64, darwin/amd64, CGO off). Also `build`, `fmt`, `clean`.
   - CI (`.github/workflows/ci.yml`): `make check` on ubuntu-latest and macos-latest for pushes to main and PRs. No eBPF codegen yet (S5 adds it).
   - No dependencies added.
+- **S2 (2026-12-03):** `rapl` package, mock source, `ecobpf doctor`.
+  - `internal/rapl`: `EnergySource` interface exactly as in the data contract. `Delta(prev, cur, max)` treats `cur < prev` as one wrap (`max - prev + cur`), and returns `ErrZeroRange` for max 0 and `ErrImplausible` for readings above max. 100% test coverage.
+  - A reset can't be told apart from a wrap in `Delta`: both give a large delta. `CheckPlausible(delta, dt, maxWatts)` catches it from the implied power. S3 should call it every interval, with max watts coming from config.
+  - `Mock`: watts × injected clock, configurable `MaxRangeUJ` (default 262143328850, a typical Intel value), `StartUJ` (set near max to force a wrap), `Reset()`, `SetWatts()`. `ManualClock` lets tests run without sleeping; S3's calibrate tests can reuse it.
+  - New package `internal/doctor` (not in the CLAUDE.md layout): pure checks over an `fs.FS` rooted at `/`, tested against fake sysfs/proc trees, including a root-only `energy_uj`. Statuses: OK / WARN / MISSING. Non-Linux reports "no RAPL (not Linux)" and exits 0.
+  - `ecobpf doctor [-root DIR]`, `scripts/doctor.sh` (Go checks plus uname, lscpu, governor, charger, temperature for Victus logs), `make doctor`.
+  - No dependencies added.
 
 ## Decisions log
+- 2026-12-03 (S2): The mock counter wraps modulo `MaxRangeUJ`, which matches `Delta`'s `max - prev + cur`. `ecobpf doctor` always exits 0: it is a report, not a gate. AMD shows as WARN in doctor because of coarser RAPL.
 - 2026-12-03 (S1): CI runs the same `make check` as the Mac, so a local pass predicts a CI pass. `go vet` also runs with GOOS=linux, so Linux-tagged code gets checked on the Mac.
 - 2026-12-03: Locked decisions 1–6 (see CLAUDE.md). Go + cilium/ebpf; cycles @99 Hz weighted by sample_period; 1 s interval; kernel frames to caller + shown; frame-pointer binaries only; calibrate command for idle.
 
 ## Victus queue
 _(checks waiting for hardware access; run in order, top to bottom)_
+
+1. **S2 doctor** (needs Go installed, or copy `bin/ecobpf-linux-amd64` to `bin/ecobpf`):
+   ```sh
+   git pull && make doctor            # as your user: expect rapl WARN "not readable", root WARN
+   sudo scripts/doctor.sh             # as root: expect every line OK (cpu vendor WARN if AMD)
+   ```
+   Paste both outputs. The `lscpu` part answers the Intel/AMD open item.
 
 ## Victus log
 _(the teammate pastes command output here, newest first, with date + commit hash)_

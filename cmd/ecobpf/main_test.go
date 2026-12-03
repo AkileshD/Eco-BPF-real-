@@ -18,6 +18,8 @@ func TestRun(t *testing.T) {
 		{"help", []string{"help"}, 0, "usage:", ""},
 		{"unknown", []string{"bogus"}, 2, "", `unknown command "bogus"`},
 		{"placeholder", []string{"power"}, 1, "", "planned in S3"},
+		{"doctor", []string{"doctor"}, 0, "rapl", ""},
+		{"doctor bad flag", []string{"doctor", "-nope"}, 2, "", "flag provided but not defined"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

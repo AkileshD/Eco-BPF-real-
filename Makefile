@@ -6,7 +6,7 @@ PKGS    := ./...
 # Cross-build targets that must always compile (see CLAUDE.md).
 TARGETS := linux/amd64 darwin/arm64 darwin/amd64
 
-.PHONY: all check fmt fmt-check vet test build cross clean
+.PHONY: all check fmt fmt-check vet test build cross doctor clean
 
 all: build
 
@@ -35,6 +35,10 @@ cross:
 		echo "build $$os/$$arch"; \
 		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -o bin/ecobpf-$$os-$$arch $(CMD) || exit 1; \
 	done
+
+# Hardware/permission report. Rebuilds first so the report matches this commit.
+doctor: build
+	scripts/doctor.sh
 
 clean:
 	rm -rf bin
