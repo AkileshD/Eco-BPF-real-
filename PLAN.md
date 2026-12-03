@@ -54,12 +54,16 @@ _(add things discovered mid-session here instead of building them)_
 - (from S3) `doctor` still checks the fixed path `intel-rapl:0`. Switch it to `rapl.NewSysfs` discovery so doctor and power agree.
 - (from S3) Config file (interval, max watts, calibration path). Flags only for now.
 - (from S4) Folded stacks (root→leaf names + energy) in `Report`, for `/api/flame` (S10/S11). Plugs into `attrib.Report`.
-- (from S4) Per-kernel-function breakdown under `[kernel]` (needs kernel symbolization via `/proc/kallsyms`). Plugs into `Symbolizer`.
+- (from S4) Per-kernel-function breakdown under `[kernel]` (needs kernel symbolization via `/proc/kallsyms`). Plugs into `Symbolizer` (S6 added the kallsyms resolver: `symbol.Resolver.ResolveKernel`; attrib still collapses kernel frames.)
 - (from S4) If `Sample`/`Interval` get more consumers than sampler → attrib, move them to a small `internal/model` package.
 - (from S5) Double-buffered `counts`/`stacks` maps (the program writes one set while userspace drains the other), so no sample loses its stack at the interval edge. Plugs into `Sampler` (loader only).
 - (from S5) Carry sampler health (`dropped`, `stack_errors`, `MissingStacks`, the event in use) into `Report`, so `energy` and the dashboard can flag a lossy interval. Plugs into `attrib.Report` / `Exporter`.
 - (from S5) `doctor`: check `/sys/kernel/btf/vmlinux`, `perf_event_paranoid`, and whether the cycles event opens. Plugs into `internal/doctor`.
 - (from S5) Map sizes (16384 keys and stacks) are C constants. Move them to config if long intervals on big machines show `dropped` > 0.
+
+- (from S6) Caller frames are return addresses. When the call is a function's last instruction, the return address is the next function. Resolve `addr−1` for every frame above the leaf (attrib knows the index). Plugs into attrib's frame walk / `symbol.ForAttrib`. Do in S7.
+- (from S6) Short-lived processes exit before the interval's Read, so their maps are gone and frames show `[unknown] 0x...`. Snapshot maps on exec (tracepoint `sched_process_exec`) or keep the last maps of a pid for one interval. Plugs into `Sampler` + `Symbolizer`.
+- (from S6) Symbols for `[vdso]` (read the vdso image from `/proc/<pid>/mem`) and Go inlining detail (`runtime.FuncForPC`-style inline tree). Plugs into `Symbolizer`. Low priority.
 
 ## Session prompt template (paste into Claude Code)
 > Read CLAUDE.md, STATE.md, PLAN.md. Run session S<n> only. Restate the goal and Done-when, then proceed. At the end, run `make check`, update STATE.md (Done, notes, Victus check, next session), and commit `S<n>: ...`.
