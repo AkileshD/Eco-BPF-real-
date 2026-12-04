@@ -79,6 +79,7 @@ type staffRoom struct {
 
 func (s *Server) staffRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /staff-room", s.requireAdmin(s.staffRoomPage))
+	mux.HandleFunc("GET "+StatusPath, s.statusJSON) // public, read-only (status.go)
 	mux.HandleFunc("GET /staff-room/live", s.requireAdmin(s.staffRoomLive))
 	mux.HandleFunc("POST /staff-room/variant", s.requireAdmin(s.setVariant))
 	mux.HandleFunc("POST /staff-room/knobs", s.requireAdmin(s.setKnobs))
@@ -222,7 +223,7 @@ func (s *Server) setVariant(w http.ResponseWriter, r *http.Request) {
 		backToStaffRoom(w, r, "variants", "A Compare is running; it switches variants itself. Wait for it or cancel it.")
 		return
 	}
-	if err := sw.Set(r.FormValue("variant")); err != nil {
+	if err := s.setLogged(sw, r.FormValue("variant"), "staff-room"); err != nil {
 		s.fail(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -496,7 +497,7 @@ func (s *Server) startCompare(w http.ResponseWriter, r *http.Request) {
 	s.staff.cmp.Status = compare.Status{}
 	s.staff.cmp.cancel = cancel
 	cfg := compare.Config{
-		Switch: sw, A: parts[1], B: parts[2],
+		Switch: loggedSwitch{sw, s, "compare"}, A: parts[1], B: parts[2],
 		Settle: time.Duration(settle) * time.Second, Run: time.Duration(run) * time.Second,
 		Count: s.served(sw.Endpoint()), API: s.opts.Energy, PID: uint32(os.Getpid()),
 		Progress: func(st compare.Status) {

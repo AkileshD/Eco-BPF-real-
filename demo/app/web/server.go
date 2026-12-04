@@ -77,6 +77,7 @@ type Server struct {
 	gate      sync.RWMutex
 
 	staff staffRoom
+	swaps swapLog // variant swaps, for the status endpoint
 }
 
 const sessionCookie = "oncampus_session"

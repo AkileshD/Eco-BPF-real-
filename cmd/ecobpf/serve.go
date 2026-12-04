@@ -18,6 +18,7 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
 	"github.com/AkileshD/Eco-BPF-real-/internal/export"
 	"github.com/AkileshD/Eco-BPF-real-/internal/rapl"
+	"github.com/AkileshD/Eco-BPF-real-/web"
 )
 
 // Serve defaults.
@@ -92,13 +93,14 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		defer mu.Unlock()
 		return status
 	})
-	hs := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
+	hs := &http.Server{Handler: routes(handler), ReadHeaderTimeout: 5 * time.Second}
 	served := make(chan error, 1)
 	go func() { served <- hs.Serve(ln) }()
 
 	fmt.Fprintf(stdout, "# serving http://%s%s/ (intervals, functions, processes, flame, endpoints, health)\n", ln.Addr(), api.Version)
 	fmt.Fprintf(stdout, "# energy source %s, idle %.2f W (%s); event %s @ %d Hz on %d CPUs, interval %v, keep %d\n",
 		p.source, p.idleWatts, p.idleSource, p.s.Event(), o.freq, len(p.s.CPUs()), o.sf.interval, o.keep)
+	fmt.Fprintf(stdout, "# dashboard http://%s/\n", ln.Addr())
 	fmt.Fprintln(stdout, "# per-function joules are estimates (cycle share of active package energy)")
 	serveListening(ln.Addr().String())
 
@@ -152,6 +154,15 @@ func collect(ctx context.Context, p *pipeline, every time.Duration, ring *export
 			Health: api.Health(iv.health),
 		}, iv.Result))
 	}
+}
+
+// routes serves the JSON API under /api/v1/ and the dashboard (package web, embedded
+// static files) everywhere else. The dashboard only reads the API from the browser.
+func routes(apiHandler http.Handler) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle(api.Version+"/", apiHandler)
+	mux.Handle("/", web.Handler())
+	return mux
 }
 
 // isLoopback reports whether a listen address only accepts local connections.

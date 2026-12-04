@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EcoBPF</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="bar">
+  <span class="brand">EcoBPF</span>
+  <nav id="tabs">
+    <a href="#live" data-tab="live">Live</a>
+    <a href="#flame" data-tab="flame">Flamegraph</a>
+    <a href="#functions" data-tab="functions">Functions</a>
+    <a href="#processes" data-tab="processes">Processes</a>
+    <a href="#variants" data-tab="variants">Variants</a>
+    <a href="#advisor" data-tab="advisor">Advisor</a>
+  </nav>
+  <span class="spacer"></span>
+  <span id="filter" class="chip" hidden title="Filter: only this process in Live, Flamegraph and Functions">
+    <span id="filter-text"></span><button id="filter-clear" aria-label="Clear the process filter">×</button>
+  </span>
+  <span class="power" title="Package power of the newest interval">
+    <span id="watts" class="num big">– W</span>
+    <span id="split" class="num sub">active – · idle –</span>
+  </span>
+  <span id="dot" class="dot" title="Agent: connecting"></span>
+  <button id="theme" class="textbtn" title="Switch between dark and light (projector) themes">Light</button>
+</header>
+
+<main>
+  <section id="view-live" class="view">
+    <div class="caption">
+      <span>Package power, last 2 min</span>
+      <span class="legend"><i class="sw active"></i>active <i class="sw idle"></i>idle <i class="sw swap"></i>variant swap</span>
+    </div>
+    <svg id="watts-chart" class="chart" height="150" role="img" aria-label="Package power over time"></svg>
+    <div class="caption">
+      <span>Top functions, last 10 s <span class="dim">(self, estimated)</span></span>
+      <span id="live-variant" class="dim"></span>
+    </div>
+    <table class="grid" id="live-top">
+      <thead><tr><th class="l">Function</th><th>Self J</th><th class="share">Share</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p class="empty" id="live-empty" hidden>No functions in the window yet.</p>
+  </section>
+
+  <section id="view-flame" class="view">
+    <div class="toolbar">
+      <input id="flame-search" type="search" placeholder="Search frames" spellcheck="false" aria-label="Search frames">
+      <span id="flame-match" class="num dim"></span>
+      <span class="spacer"></span>
+      <span id="flame-crumb" class="dim"></span>
+    </div>
+    <div class="flamewrap"><svg id="flame" class="flame" role="img" aria-label="Flame graph of estimated joules"></svg></div>
+    <p class="empty" id="flame-empty" hidden>No stacks in the window yet.</p>
+  </section>
+
+  <section id="view-functions" class="view split">
+    <div class="toolbar">
+      <label>Process <select id="fn-proc"><option value="0">all</option></select></label>
+      <label>Window <select id="fn-window"><option value="10s">10 s</option><option value="1m">1 min</option><option value="5m">5 min</option></select></label>
+      <span class="spacer"></span>
+      <span id="fn-count" class="dim num"></span>
+    </div>
+    <div class="scroll">
+      <table class="grid sortable" id="fn-table">
+        <thead><tr>
+          <th data-col="self_j">Self J</th><th data-col="self_pct">Self %</th>
+          <th data-col="total_j">Total J</th><th data-col="total_pct">Total %</th>
+          <th class="l" data-col="function">Function</th><th class="l" data-col="module">Module</th>
+          <th data-col="pid">PID</th><th class="l" data-col="comm">Process</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div id="fn-detail" class="pane" hidden>
+      <div class="panehead">
+        <span id="fd-name" class="mono"></span>
+        <span class="spacer"></span>
+        <button id="fd-ask" class="textbtn">Ask Advisor</button>
+        <button id="fd-close" class="textbtn" aria-label="Close the detail pane">×</button>
+      </div>
+      <div class="panebody">
+        <div><h3>Callers</h3><table class="grid mini" id="fd-callers"><tbody></tbody></table></div>
+        <div><h3>Callees</h3><table class="grid mini" id="fd-callees"><tbody></tbody></table></div>
+        <div><h3>J per interval: <span class="legend"><i class="sw active"></i>total <i class="sw idle"></i>self</span> <span class="dim">(since this page opened)</span></h3><svg id="fd-chart" class="chart" height="110"></svg><p id="fd-sum" class="dim num"></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="view-processes" class="view">
+    <div class="caption"><span>Energy per process, last 10 s <span class="dim">(estimated; click to filter the other tabs)</span></span></div>
+    <table class="grid" id="proc-table">
+      <thead><tr><th class="l">Process</th><th>PID</th><th>J</th><th class="share">Share</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>
+
+  <section id="view-variants" class="view">
+    <div class="toolbar">
+      <label>On Campus at <input id="oc-url" type="url" spellcheck="false" size="28"></label>
+      <span id="oc-state" class="dim"></span>
+    </div>
+    <div class="caption"><span>Active variants <span class="dim">(read-only; switch them in On Campus's Staff Room)</span></span></div>
+    <table class="grid" id="var-table">
+      <thead><tr><th class="l">Slot</th><th class="l">Active</th><th class="l">Function</th><th>Total J, 10 s</th><th class="l">Other variants</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div class="caption"><span>Compare</span><span id="cmp-state" class="dim"></span></div>
+    <table class="grid" id="cmp-table">
+      <thead><tr><th class="l">Variant</th><th>Requests</th><th>req/s</th><th>Energy</th><th>J / request</th><th class="l">Note</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p id="cmp-winner" class="num"></p>
+    <details id="swap-details"><summary>Swap history</summary>
+      <table class="grid" id="swap-table"><thead><tr><th class="l">Time</th><th class="l">Slot</th><th class="l">From → To</th><th class="l">By</th></tr></thead><tbody></tbody></table>
+    </details>
+  </section>
+
+  <section id="view-advisor" class="view">
+    <div class="notset">
+      <h2>Advisor not configured</h2>
+      <p>The Advisor explains a function's estimated joules in plain words, from this agent's API data only.
+        It will use a local Ollama model by default, show a preview of exactly what gets sent, and only explain (it changes no code).</p>
+      <p class="dim">Set-up arrives with the Advisor session. Until then this tab and the side panel stay empty.</p>
+    </div>
+  </section>
+</main>
+
+<aside id="adv-panel" class="side" hidden>
+  <div class="panehead"><span>Advisor</span><span class="spacer"></span><button id="adv-close" class="textbtn" aria-label="Close the Advisor panel">×</button></div>
+  <p id="adv-fn" class="mono"></p>
+  <p>Advisor not configured. Set-up arrives with the Advisor session.</p>
+</aside>
+
+<footer id="status" class="status num"></footer>
+<div id="tip" class="tip" hidden></div>
+
+<script src="logic.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

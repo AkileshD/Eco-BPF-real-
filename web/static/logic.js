@@ -1,0 +1,339 @@
+// logic.js: the dashboard's pure functions (no DOM, no fetch). Formatting, sorting,
+// the flame graph tree and layout, callers/callees, per-function series and chart
+// paths. Tested by web/logic_test.js under node (run from `go test ./web`).
+// Every joule figure the dashboard shows is an estimate.
+(function (root) {
+  "use strict";
+
+  // --- Formatting ---
+
+  function fmtJ(j) {
+    if (!isFinite(j) || j === 0) return "0 J";
+    const a = Math.abs(j);
+    if (a >= 1000) return (j / 1000).toFixed(2) + " kJ";
+    if (a >= 10) return j.toFixed(1) + " J";
+    if (a >= 1) return j.toFixed(2) + " J";
+    if (a >= 0.001) return (j * 1000).toFixed(1) + " mJ";
+    return (j * 1e6).toFixed(0) + " µJ";
+  }
+
+  function fmtW(w) {
+    if (!isFinite(w)) return "– W";
+    return w.toFixed(1) + " W";
+  }
+
+  function fmtPct(p) {
+    if (!isFinite(p)) return "–";
+    return p.toFixed(1) + "%";
+  }
+
+  // shortName drops the import path of a Go symbol:
+  // "github.com/a/b/search.rankNaive" → "search.rankNaive". Slashes inside
+  // parentheses or brackets (receivers, type parameters) are kept.
+  function shortName(name) {
+    let cut = name.length;
+    for (const c of ["(", "["]) {
+      const i = name.indexOf(c);
+      if (i >= 0 && i < cut) cut = i;
+    }
+    const slash = name.lastIndexOf("/", cut - 1);
+    return slash >= 0 ? name.slice(slash + 1) : name;
+  }
+
+  function fnKey(f) {
+    return f.pid + "|" + f.function + "|" + f.module;
+  }
+
+  // --- Sorting ---
+
+  // sortRows returns a sorted copy. Numbers sort numerically, everything else as
+  // text; ties keep a stable order by key so rows don't jump between refreshes.
+  function sortRows(rows, col, desc, key) {
+    const k = key || fnKey;
+    const out = rows.slice();
+    out.sort(function (a, b) {
+      const x = a[col], y = b[col];
+      let c;
+      if (typeof x === "number" && typeof y === "number") c = x - y;
+      else c = String(x).localeCompare(String(y));
+      if (desc) c = -c;
+      if (c !== 0) return c;
+      const ka = k(a), kb = k(b);
+      return ka < kb ? -1 : ka > kb ? 1 : 0;
+    });
+    return out;
+  }
+
+  // --- Flame graph ---
+
+  function frameKind(name) {
+    if (name === "[kernel]") return "kernel";
+    if (name.indexOf("[unknown]") === 0) return "unknown";
+    return "user";
+  }
+
+  // buildFlameTree folds /flame stacks into a tree: root "all" → one node per
+  // process ("comm (pid)") → frames, root first. value = inclusive J, self = J of
+  // stacks ending at the node.
+  function buildFlameTree(stacks) {
+    const root = { name: "all", kind: "root", value: 0, self: 0, children: new Map() };
+    for (const s of stacks) {
+      const e = s.energy_j;
+      if (!(e > 0)) continue;
+      root.value += e;
+      const pname = s.comm + " (" + s.pid + ")";
+      let node = child(root, pname, "process");
+      node.value += e;
+      for (const f of s.frames) {
+        node = child(node, f, frameKind(f));
+        node.value += e;
+      }
+      node.self += e;
+    }
+    return root;
+  }
+
+  function child(node, name, kind) {
+    let c = node.children.get(name);
+    if (!c) {
+      c = { name: name, kind: kind, value: 0, self: 0, children: new Map() };
+      node.children.set(name, c);
+    }
+    return c;
+  }
+
+  // findPath walks names from the root; it returns the deepest node that exists and
+  // the path to it (a zoom target can vanish when its stacks leave the window).
+  function findPath(root, path) {
+    let node = root;
+    const got = [];
+    for (const name of path || []) {
+      const c = node.children.get(name);
+      if (!c) break;
+      node = c;
+      got.push(name);
+    }
+    return { node: node, path: got };
+  }
+
+  // flameLayout places the tree for a given zoom: the focus node spans the full
+  // width, its ancestors are drawn full width above it (marked ancestor), and its
+  // descendants split their parent's width by value, children in name order so
+  // frames keep their place between refreshes. Rects narrower than minPx are left
+  // out. Each rect's key is its path joined by ";".
+  function flameLayout(root, focusPath, width, minPx) {
+    const f = findPath(root, focusPath);
+    const rects = [];
+    const names = [];
+    let node = root;
+    for (let d = 0; d < f.path.length; d++) {
+      rects.push(rect(node, names, d, 0, width, true));
+      names.push(f.path[d]);
+      node = node.children.get(f.path[d]);
+    }
+    const scale = node.value > 0 ? width / node.value : 0;
+    place(node, names, f.path.length, 0, scale, minPx || 0, rects, true);
+    return { rects: rects, focus: f.path, total: node.value };
+  }
+
+  function rect(node, names, depth, x, w, ancestor) {
+    const path = names.concat([node.name]);
+    return { key: path.join(";"), path: path.slice(1), name: node.name, kind: node.kind, depth: depth,
+      x: x, w: w, value: node.value, self: node.self, ancestor: !!ancestor };
+  }
+
+  function place(node, names, depth, x, scale, minPx, rects, isFocus) {
+    const w = node.value * scale;
+    if (!isFocus && w < minPx) return;
+    rects.push(rect(node, names, depth, x, w, false));
+    const kids = Array.from(node.children.values()).sort(function (a, b) {
+      return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+    });
+    const sub = names.concat([node.name]);
+    let cx = x;
+    for (const c of kids) {
+      place(c, sub, depth + 1, cx, scale, minPx, rects, false);
+      cx += c.value * scale;
+    }
+  }
+
+  // searchFlame sums the J of every stack that has a frame matching q (once per
+  // stack), and returns it with the share of the total.
+  function searchFlame(stacks, q) {
+    const needle = (q || "").toLowerCase();
+    let hit = 0, all = 0;
+    for (const s of stacks) {
+      all += s.energy_j;
+      if (needle && s.frames.some(function (f) { return f.toLowerCase().indexOf(needle) >= 0; })) hit += s.energy_j;
+    }
+    return { j: hit, pct: all > 0 ? (100 * hit) / all : 0 };
+  }
+
+  function matches(name, q) {
+    return !!q && name.toLowerCase().indexOf(q.toLowerCase()) >= 0;
+  }
+
+  // frameColor gives a warm (amber) colour per name, stable across refreshes;
+  // kernel frames are red-brown, unknown ones grey, process rows neutral.
+  function frameColor(name, kind) {
+    if (kind === "kernel") return "hsl(12, 55%, 52%)";
+    if (kind === "unknown") return "hsl(30, 6%, 55%)";
+    if (kind === "process" || kind === "root") return "hsl(35, 14%, 66%)";
+    let h = 0;
+    for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+    const hue = 26 + (h % 22);
+    const light = 48 + ((h >>> 8) % 14);
+    return "hsl(" + hue + ", 80%, " + light + "%)";
+  }
+
+  // --- Function detail ---
+
+  // callersCallees sums, over the stacks of one process, the J of stacks where
+  // fn is called by each caller (frame above it) and calls each callee (frame below
+  // it). Each neighbour counts once per stack. self is the J of stacks ending at fn.
+  function callersCallees(stacks, pid, fn) {
+    const callers = new Map(), callees = new Map();
+    let self = 0, total = 0;
+    for (const s of stacks) {
+      if (s.pid !== pid) continue;
+      const fr = s.frames;
+      if (fr.indexOf(fn) < 0) continue;
+      total += s.energy_j;
+      if (fr[fr.length - 1] === fn) self += s.energy_j;
+      const up = new Set(), down = new Set();
+      for (let i = 0; i < fr.length; i++) {
+        if (fr[i] !== fn) continue;
+        if (i > 0) up.add(fr[i - 1]);
+        if (i < fr.length - 1) down.add(fr[i + 1]);
+      }
+      up.forEach(function (n) { callers.set(n, (callers.get(n) || 0) + s.energy_j); });
+      down.forEach(function (n) { callees.set(n, (callees.get(n) || 0) + s.energy_j); });
+    }
+    return { self: self, total: total, callers: byValue(callers), callees: byValue(callees) };
+  }
+
+  function byValue(m) {
+    return Array.from(m, function (e) { return { name: e[0], j: e[1] }; })
+      .sort(function (a, b) { return b.j - a.j || (a.name < b.name ? -1 : 1); });
+  }
+
+  // heaviestStack is the stack of one process with the most J whose leaf is fn
+  // (or, if fn is never a leaf, that contains fn).
+  function heaviestStack(stacks, pid, fn) {
+    let best = null, bestAny = null;
+    for (const s of stacks) {
+      if (s.pid !== pid || s.frames.indexOf(fn) < 0) continue;
+      if (s.frames[s.frames.length - 1] === fn && (!best || s.energy_j > best.energy_j)) best = s;
+      if (!bestAny || s.energy_j > bestAny.energy_j) bestAny = s;
+    }
+    return best || bestAny;
+  }
+
+  // --- Series (joules over time, per function) ---
+
+  function newSeries(max) {
+    return { max: max, seqs: [], data: new Map() };
+  }
+
+  // seriesAdd records one interval (seq) of per-key values. A seq already seen is
+  // ignored; keys missing from an interval read as 0.
+  function seriesAdd(st, seq, values) {
+    if (st.seqs.length && seq <= st.seqs[st.seqs.length - 1]) return false;
+    st.seqs.push(seq);
+    values.forEach(function (v, k) {
+      let a = st.data.get(k);
+      if (!a) {
+        a = [];
+        st.data.set(k, a);
+      }
+      a.push({ seq: seq, v: v });
+    });
+    if (st.seqs.length > st.max) {
+      const first = st.seqs[st.seqs.length - st.max];
+      st.seqs = st.seqs.slice(-st.max);
+      st.data.forEach(function (a, k) {
+        const kept = a.filter(function (p) { return p.seq >= first; });
+        if (kept.length) st.data.set(k, kept);
+        else st.data.delete(k);
+      });
+    }
+    return true;
+  }
+
+  function seriesOf(st, key) {
+    const m = new Map();
+    for (const p of st.data.get(key) || []) m.set(p.seq, p.v);
+    return st.seqs.map(function (s) { return m.has(s) ? m.get(s) : 0; });
+  }
+
+  // --- Watts ---
+
+  // wattsOf turns /intervals entries into per-interval power (package, idle,
+  // active) at the interval's end time (ms since the epoch).
+  function wattsOf(iv) {
+    const dt = iv.interval_ms / 1000;
+    const w = function (j) { return dt > 0 ? j / dt : 0; };
+    return { seq: iv.seq, t: Date.parse(iv.time), pkg: w(iv.package_j), idle: w(iv.idle_j), active: w(iv.active_j) };
+  }
+
+  // niceMax rounds up to 1, 2 or 5 × a power of ten (chart y axis).
+  function niceMax(v) {
+    if (!(v > 0)) return 1;
+    const p = Math.pow(10, Math.floor(Math.log10(v)));
+    for (const m of [1, 2, 5, 10]) if (v <= m * p) return m * p;
+    return 10 * p;
+  }
+
+  // linePath is an SVG path through values spread evenly over [0, w], scaled so
+  // max sits at the top (0) and 0 at h.
+  function linePath(vals, w, h, max) {
+    if (!vals.length) return "";
+    const step = vals.length > 1 ? w / (vals.length - 1) : 0;
+    let d = "";
+    for (let i = 0; i < vals.length; i++) {
+      const y = h - (max > 0 ? (vals[i] / max) * h : 0);
+      d += (i ? "L" : "M") + (i * step).toFixed(1) + "," + y.toFixed(1);
+    }
+    return d;
+  }
+
+  // bandPath fills between two value lines (lower, upper), for stacked areas.
+  function bandPath(lower, upper, w, h, max) {
+    if (!upper.length) return "";
+    const top = linePath(upper, w, h, max);
+    const step = lower.length > 1 ? w / (lower.length - 1) : 0;
+    let back = "";
+    for (let i = lower.length - 1; i >= 0; i--) {
+      const y = h - (max > 0 ? (lower[i] / max) * h : 0);
+      back += "L" + (i * step).toFixed(1) + "," + y.toFixed(1);
+    }
+    return top + back + "Z";
+  }
+
+  // --- URL hash ---
+
+  const TABS = ["live", "flame", "functions", "processes", "variants", "advisor"];
+
+  // parseHash reads "#functions;pid=123" → {tab, pid}. Unknown tabs → live.
+  function parseHash(h) {
+    const parts = (h || "").replace(/^#/, "").split(";");
+    const out = { tab: TABS.indexOf(parts[0]) >= 0 ? parts[0] : "live", pid: 0 };
+    for (const p of parts.slice(1)) {
+      const m = /^pid=(\d+)$/.exec(p);
+      if (m) out.pid = parseInt(m[1], 10);
+    }
+    return out;
+  }
+
+  function makeHash(tab, pid) {
+    return "#" + tab + (pid ? ";pid=" + pid : "");
+  }
+
+  const L = {
+    fmtJ, fmtW, fmtPct, shortName, fnKey, sortRows, frameKind, buildFlameTree, findPath, flameLayout,
+    searchFlame, matches, frameColor, callersCallees, heaviestStack, newSeries, seriesAdd, seriesOf,
+    wattsOf, niceMax, linePath, bandPath, TABS, parseHash, makeHash,
+  };
+  if (typeof module !== "undefined" && module.exports) module.exports = L;
+  else root.EcoLogic = L;
+})(this);

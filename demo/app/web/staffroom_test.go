@@ -398,6 +398,21 @@ func TestStaffRoomCompare(t *testing.T) {
 	_, _, live = c.get("/staff-room/live?part=compare")
 	mustContain(t, "result frame", live, "Winner: <strong>Optimized</strong>", "search.rankNaive", "J / request", "Search ranking")
 
+	// The public status shows the result and Compare's own swaps.
+	st, _ := getStatus(t, c.base)
+	if l := st.Compare.Last; l == nil || l.Winner != "Optimized" || len(l.Phases) != 2 || l.Phases[0].Variant.Name != "naive" || l.Phases[1].JPerRequest <= 0 || st.Compare.Running {
+		t.Errorf("status compare: %+v", st.Compare)
+	}
+	byCompare := 0
+	for _, w := range st.Swaps {
+		if w.By == "compare" {
+			byCompare++
+		}
+	}
+	if byCompare != 3 { // cached → naive → optimized → cached
+		t.Errorf("compare swaps: %+v", st.Swaps)
+	}
+
 	// A mix without searches cannot compare search variants.
 	srv.staff.mu.Lock()
 	srv.staff.traffic.Mix.Search = 0

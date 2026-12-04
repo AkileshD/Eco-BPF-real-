@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"math"
 	"net"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +20,7 @@ type serveRun struct {
 	stop           context.CancelFunc
 	done           chan int
 	stdout, stderr *bytes.Buffer
+	base           string // http://host:port
 }
 
 // startServe runs `ecobpf serve -interval 100ms -addr 127.0.0.1:0 args...` with the
@@ -38,7 +41,8 @@ func startServe(t *testing.T, args ...string) *serveRun {
 	}()
 	select {
 	case a := <-addr:
-		r.client = api.NewClient("http://" + a)
+		r.base = "http://" + a
+		r.client = api.NewClient(r.base)
 	case code := <-r.done:
 		t.Fatalf("serve exited %d before listening:\n%s", code, r.stderr)
 	case <-time.After(5 * time.Second):
@@ -128,11 +132,24 @@ func TestServeEndToEnd(t *testing.T) {
 		t.Errorf("health: %+v, %v", h, err)
 	}
 
+	// The dashboard is served at /, next to the API; unknown API paths stay JSON 404s.
+	for path, want := range map[string]string{"/": "<title>EcoBPF</title>", "/app.js": "/api/v1", api.Version + "/nope": `"error"`} {
+		resp, err := http.Get(r.base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if wantCode := map[bool]int{true: 404, false: 200}[strings.HasSuffix(path, "nope")]; resp.StatusCode != wantCode || !strings.Contains(string(b), want) {
+			t.Errorf("GET %s: %d, want %d with %q", path, resp.StatusCode, wantCode, want)
+		}
+	}
+
 	if code := r.finish(t); code != 0 {
 		t.Errorf("exit %d: %s", code, r.stderr)
 	}
 	for _, want := range []string{
-		"# serving http://127.0.0.1:", "/api/v1/ (intervals, functions, processes, flame, endpoints, health)",
+		"# serving http://127.0.0.1:", "# dashboard http://127.0.0.1:", "/api/v1/ (intervals, functions, processes, flame, endpoints, health)",
 		"# energy source script, idle 0.00 W (-idle-watts); event cpu-clock @ 99 Hz on 2 CPUs, interval 100ms, keep 3",
 		"# per-function joules are estimates",
 	} {
