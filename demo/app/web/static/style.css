@@ -1,0 +1,54 @@
+/* On Campus: a plain, classic college-site look. */
+body { margin: 0; background: #fff; color: #222; font: 14px/1.5 Verdana, Geneva, Tahoma, sans-serif; }
+h1, h2, h3, .college .name { font-family: Georgia, "Times New Roman", Times, serif; font-weight: normal; color: #14284b; }
+h1 { font-size: 26px; margin: 18px 0 10px; border-bottom: 1px solid #c8cfdc; padding-bottom: 4px; }
+h2 { font-size: 20px; margin: 22px 0 8px; }
+a { color: #0645ad; }
+a:visited { color: #4b2a8a; }
+.wrap { max-width: 960px; margin: 0 auto; padding: 0 16px; }
+
+.masthead { background: #14284b; color: #fff; border-bottom: 4px solid #b8962e; }
+.masthead .wrap { display: flex; align-items: center; gap: 14px; padding-top: 10px; padding-bottom: 10px; }
+.masthead .crest img { display: block; }
+.college .name { color: #fff; font-size: 26px; line-height: 1.2; }
+.college .motto { color: #d9dfeb; font-style: italic; font-family: Georgia, serif; }
+.who { margin-left: auto; text-align: right; font-size: 13px; }
+.who a { color: #fff; }
+.who .role { color: #d9dfeb; }
+
+.nav { background: #eef1f6; border-bottom: 1px solid #c8cfdc; font-size: 13px; }
+.nav .wrap { padding-top: 6px; padding-bottom: 6px; }
+.nav .date { float: right; color: #555; }
+
+.content { padding-bottom: 30px; min-height: 60vh; }
+.footer { border-top: 1px solid #c8cfdc; background: #f6f7f9; color: #666; font-size: 12px; padding: 10px 0; }
+
+table.grid { border-collapse: collapse; width: 100%; margin: 8px 0 14px; }
+table.grid th, table.grid td { border: 1px solid #a9b3c4; padding: 4px 8px; text-align: left; vertical-align: top; }
+table.grid th { background: #e3e8f1; font-weight: bold; }
+table.grid tr:nth-child(even) td { background: #f7f8fb; }
+table.narrow { width: auto; }
+table.meta th { text-align: left; padding: 2px 16px 2px 0; color: #444; }
+table.form th { text-align: right; padding: 4px 10px 4px 0; font-weight: normal; }
+.num { text-align: right !important; white-space: nowrap; }
+.nowrap { white-space: nowrap; }
+.warn { color: #a3001b; font-weight: bold; }
+.small { font-size: 12px; color: #555; }
+.box { background: #f6f7f9; border: 1px solid #c8cfdc; padding: 10px 12px; margin: 10px 0; }
+.flash { background: #eef6e8; border: 1px solid #9cbf86; padding: 6px 10px; }
+.error { background: #fbeaea; border: 1px solid #d49a9a; padding: 6px 10px; }
+.tabs { margin: 4px 0 8px; }
+.body { max-width: 720px; }
+form.inline { display: inline; margin: 0; }
+button { font: inherit; font-size: 13px; padding: 2px 10px; }
+input { font: inherit; }
+ol.results li { margin-bottom: 10px; }
+.snippet { color: #444; }
+
+figure.chart { margin: 14px 0; border: 1px solid #c8cfdc; padding: 8px; max-width: 760px; }
+figure.chart figcaption { font-family: Georgia, serif; color: #14284b; text-align: center; }
+svg .grid { stroke: #d6dbe4; stroke-width: 1; }
+svg .threshold { stroke: #a3001b; stroke-width: 1; stroke-dasharray: 4 3; }
+svg .bar { fill: #36598f; }
+svg .bar.low { fill: #b8962e; }
+svg .axis, svg .label { font: 10px Verdana, sans-serif; fill: #444; }

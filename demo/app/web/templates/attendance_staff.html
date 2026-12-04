@@ -1,0 +1,11 @@
+{{define "content"}}
+<h1>Roll Call</h1>
+<p>Choose a course to take today's roll call ({{day .Today}}).</p>
+<table class="grid">
+  <tr><th>Code</th><th>Course</th><th>Department</th><th>Faculty</th><th class="num">Enrolled</th><th></th></tr>
+  {{range .Data}}
+  <tr><td>{{.Code}}</td><td>{{.Title}}</td><td>{{.Dept}}</td><td>{{.Faculty}}</td><td class="num">{{.Enrolled}}</td>
+      <td><a href="/attendance/{{.ID}}">Take roll call</a></td></tr>
+  {{end}}
+</table>
+{{end}}

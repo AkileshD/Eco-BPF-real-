@@ -1,0 +1,22 @@
+{{define "content"}}
+<p class="small"><a href="/attendance">&larr; All courses</a></p>
+<h1>Roll Call: {{.Data.Course.Code}} {{.Data.Course.Title}}</h1>
+<form method="get" action="/attendance/{{.Data.Course.ID}}" class="box">
+  <label for="date">Date</label> <input id="date" name="date" type="date" value="{{.Data.Date}}">
+  <button type="submit">Show</button>
+</form>
+<form method="post" action="/attendance/{{.Data.Course.ID}}">
+  <input type="hidden" name="date" value="{{.Data.Date}}">
+  <table class="grid">
+    <tr><th class="num">#</th><th>Roll number</th><th>Name</th><th>Present</th></tr>
+    {{range $i, $e := .Data.Entries}}
+    <tr>
+      <td class="num">{{inc $i}}</td><td>{{$e.RollNo}}</td><td><label for="p{{$e.StudentID}}">{{$e.Name}}</label></td>
+      <td><input type="checkbox" id="p{{$e.StudentID}}" name="present" value="{{$e.StudentID}}"{{if or $e.Present (not $e.Marked)}} checked{{end}}></td>
+    </tr>
+    {{end}}
+  </table>
+  <p>Unmarked students are ticked present; untick the absentees, then save.</p>
+  <p><button type="submit">Save roll call for {{day .Data.Date}}</button></p>
+</form>
+{{end}}

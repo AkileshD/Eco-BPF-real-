@@ -72,6 +72,8 @@ _(add things discovered mid-session here instead of building them)_
 - (from S9) `energy -kernel-detail` (per-kernel-function joules). Same item as the S4 one above: attrib collapses kernel frames. Plugs into `attrib` (or an `AttributionModel` option).
 - (from S9) attrib keys functions by (tgid, name), so the same name in two modules of one process (e.g. two libraries' `init`) is merged and `energy` shows the first module. Key by (tgid, name, module) if it ever matters. Plugs into `attrib` (Report shape; ask first).
 - (from S9) Store sampler health (event, dropped, missing stacks) and the invariant result in each interval kept by S10's ring buffer, so the API can flag lossy intervals (overlaps the S5 item). Plugs into `energy.Result` / `Exporter`.
+- (from S8a) Guard the `//go:noinline` convention with a test: build `demo/app` and check `go tool nm` for every registered hot function (S8b's registry can list them). Plugs into the demo's tests.
+- (from S8a) On Campus sessions are in memory and lost at restart; fine for the demo, but loadgen (S8b) must log in again after a reseed or restart.
 - (from S7) `top -sort total` (rank by inclusive share, like `perf top --children`). Plugs into `internal/top` Options.
 
 ## Session prompt template (paste into Claude Code)

@@ -10,7 +10,7 @@ GOMIN   := $(shell awk '/^go /{print $$2; exit}' go.mod)
 # Cross-build targets that must always compile (see CLAUDE.md).
 TARGETS := linux/amd64 darwin/arm64 darwin/amd64
 
-.PHONY: all check fmt fmt-check vet test test-min build busyloop cross generate generate-docker doctor clean
+.PHONY: all check fmt fmt-check vet test test-min build busyloop demo cross generate generate-docker doctor clean
 
 all: build
 
@@ -45,6 +45,11 @@ build:
 # Known 70/30 workload for checking `ecobpf top` against `perf top` (Victus queue).
 busyloop:
 	$(GO) build -o bin/busyloop ./demo/busyloop
+
+# On Campus demo app (S8a). A plain build: frame pointers on (Go default) and no
+# -ldflags=-s -w, so EcoBPF can name its functions.
+demo:
+	$(GO) build -o bin/oncampus ./demo/app
 
 cross:
 	@for t in $(TARGETS); do \

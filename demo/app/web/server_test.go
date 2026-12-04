@@ -1,0 +1,357 @@
+package web
+
+import (
+	"database/sql"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/AkileshD/Eco-BPF-real-/demo/app/attendance"
+	"github.com/AkileshD/Eco-BPF-real-/demo/app/auth"
+	"github.com/AkileshD/Eco-BPF-real-/demo/app/search"
+	"github.com/AkileshD/Eco-BPF-real-/demo/app/store"
+)
+
+const testStudents = 40
+
+var today = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+// newTestServer seeds a small database (bcrypt at the minimum cost, so logins are fast)
+// and starts the handler.
+func newTestServer(t *testing.T, hot Hot) (*httptest.Server, *sql.DB) {
+	t.Helper()
+	db, err := store.Open(filepath.Join(t.TempDir(), "web.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if err := store.Seed(db, store.SeedConfig{Students: testStudents, Seed: 1,
+		Hash: func(pw string) (string, error) { return auth.Hash(pw, 4) }}); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(db, hot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.now = func() time.Time { return today }
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	return ts, db
+}
+
+// client is a browser-like client: it keeps cookies and does not follow redirects,
+// so tests can check them.
+type client struct {
+	t    *testing.T
+	base string
+	c    *http.Client
+}
+
+func newClient(t *testing.T, ts *httptest.Server) *client {
+	jar, _ := cookiejar.New(nil)
+	return &client{t: t, base: ts.URL, c: &http.Client{Jar: jar,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+}
+
+func (c *client) do(method, path string, form url.Values) (int, string, string) {
+	c.t.Helper()
+	var body io.Reader
+	if form != nil {
+		body = strings.NewReader(form.Encode())
+	}
+	req, _ := http.NewRequest(method, c.base+path, body)
+	if form != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	resp, err := c.c.Do(req)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, resp.Header.Get("Location"), string(b)
+}
+
+func (c *client) get(path string) (int, string, string) { return c.do("GET", path, nil) }
+func (c *client) post(path string, form url.Values) (int, string, string) {
+	return c.do("POST", path, form)
+}
+
+func (c *client) login(user, pw string) {
+	c.t.Helper()
+	if code, loc, _ := c.post("/login", url.Values{"username": {user}, "password": {pw}}); code != http.StatusSeeOther || loc != "/" {
+		c.t.Fatalf("login %s: %d → %q", user, code, loc)
+	}
+}
+
+func mustContain(t *testing.T, what, body string, wants ...string) {
+	t.Helper()
+	for _, w := range wants {
+		if !strings.Contains(body, w) {
+			t.Errorf("%s lacks %q", what, w)
+		}
+	}
+}
+
+// Feature 5: notice board (public, idle baseline).
+func TestNoticeBoard(t *testing.T) {
+	ts, db := newTestServer(t, DefaultHot())
+	c := newClient(t, ts)
+	code, _, body := c.get("/")
+	if code != 200 {
+		t.Fatalf("/ = %d", code)
+	}
+	mustContain(t, "notice board", body, "Notice Board", "Halden College of Engineering", `/static/crest.svg`, "Log in")
+	if n := strings.Count(body, `<a href="/notices/`); n != 20 {
+		t.Errorf("%d entries, want 20", n)
+	}
+	var newest string
+	db.QueryRow(`SELECT title FROM notices ORDER BY posted DESC, id DESC LIMIT 1`).Scan(&newest)
+	mustContain(t, "notice board", body, newest)
+
+	_, _, notes := c.get("/?kind=note")
+	if strings.Contains(notes, "Office of the Principal") {
+		t.Error("kind=note shows college notices")
+	}
+	_, _, one := c.get("/notices/1")
+	var title string
+	db.QueryRow(`SELECT title FROM notices WHERE id = 1`).Scan(&title)
+	mustContain(t, "notice 1", one, title, "Posted")
+	for _, p := range []string{"/notices/99999", "/notices/abc", "/nope"} {
+		if code, _, _ := c.get(p); code != 404 {
+			t.Errorf("%s = %d, want 404", p, code)
+		}
+	}
+	if code, _, css := c.get("/static/style.css"); code != 200 || !strings.Contains(css, "Georgia") {
+		t.Errorf("style.css = %d", code)
+	}
+}
+
+// Feature 1: login (bcrypt).
+func TestLogin(t *testing.T) {
+	ts, _ := newTestServer(t, DefaultHot())
+	c := newClient(t, ts)
+	code, _, body := c.get("/login")
+	mustContain(t, "login form", body, `name="username"`, `type="password"`, "Demo accounts", store.TeacherUser)
+	if code != 200 {
+		t.Errorf("GET /login = %d", code)
+	}
+
+	// Wrong password and unknown user look the same.
+	for _, f := range []url.Values{
+		{"username": {store.StudentUser(1)}, "password": {"wrong"}},
+		{"username": {"nobody"}, "password": {"x"}},
+	} {
+		code, _, body := c.post("/login", f)
+		if code != http.StatusUnauthorized || !strings.Contains(body, "Wrong username or password") {
+			t.Errorf("bad login %v: %d", f, code)
+		}
+	}
+
+	// A protected page sends you to login and back.
+	code, loc, _ := c.get("/search?q=exam")
+	if code != http.StatusSeeOther || loc != "/login?next=%2Fsearch%3Fq%3Dexam" {
+		t.Fatalf("protected page: %d → %q", code, loc)
+	}
+	code, loc, _ = c.post("/login", url.Values{"username": {store.StudentUser(1)}, "password": {store.StudentPassword}, "next": {"/search?q=exam"}})
+	if code != http.StatusSeeOther || loc != "/search?q=exam" {
+		t.Fatalf("login with next: %d → %q", code, loc)
+	}
+	_, _, home := c.get("/")
+	mustContain(t, "header after login", home, "(student)", "Log out")
+	if strings.Contains(home, `href="/reports"`) {
+		t.Error("students see the Reports link")
+	}
+
+	// Logout ends the session.
+	if code, loc, _ := c.post("/logout", url.Values{}); code != http.StatusSeeOther || loc != "/" {
+		t.Errorf("logout: %d → %q", code, loc)
+	}
+	if code, _, _ := c.get("/attendance"); code != http.StatusSeeOther {
+		t.Errorf("after logout /attendance = %d", code)
+	}
+
+	// next only redirects inside the site.
+	for in, want := range map[string]string{"/reports": "/reports", "//evil.example": "/", "https://evil.example": "/", `/\evil`: "/", "": "/"} {
+		if got := safeNext(in); got != want {
+			t.Errorf("safeNext(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Feature 2: ranked search.
+func TestSearch(t *testing.T) {
+	ts, db := newTestServer(t, DefaultHot())
+	c := newClient(t, ts)
+	c.login(store.StudentUser(2), store.StudentPassword)
+
+	code, _, body := c.get("/search")
+	if code != 200 || strings.Contains(body, "best matches") {
+		t.Errorf("empty search: %d", code)
+	}
+	_, _, body = c.get("/search?q=" + url.QueryEscape("examination timetable"))
+	// The page lists the same documents, in the same order, as Rank over the database.
+	docs, _ := search.Load(db)
+	want := search.Rank(docs, "examination timetable", search.DefaultLimit)
+	if len(want) == 0 {
+		t.Fatal("fixture: no results")
+	}
+	mustContain(t, "search page", body, fmt.Sprintf("%d best matches", len(want)))
+	last := -1
+	for _, r := range want {
+		i := strings.Index(body, fmt.Sprintf(`href="/notices/%d"`, r.ID))
+		if i < 0 || i < last {
+			t.Fatalf("result %d missing or out of order", r.ID)
+		}
+		last = i
+	}
+	_, _, none := c.get("/search?q=zzzqqq")
+	mustContain(t, "no results", none, "No results for")
+}
+
+// The S8b seam: the handler calls whatever Hot holds.
+func TestHotSeam(t *testing.T) {
+	calls := 0
+	hot := DefaultHot()
+	hot.Rank = func(docs []search.Doc, q string, limit int) []search.Result {
+		calls++
+		return []search.Result{{Doc: search.Doc{ID: 7, Title: "VARIANT-" + q}, Score: 1}}
+	}
+	ts, _ := newTestServer(t, hot)
+	c := newClient(t, ts)
+	c.login(store.TeacherUser, store.TeacherPassword)
+	_, _, body := c.get("/search?q=probe")
+	if calls != 1 || !strings.Contains(body, "VARIANT-probe") {
+		t.Errorf("Hot.Rank not used (calls %d)", calls)
+	}
+}
+
+// Feature 3: roll-call attendance (staff marks, student checks in).
+func TestAttendance(t *testing.T) {
+	ts, db := newTestServer(t, DefaultHot())
+	date := today.Format(time.DateOnly)
+
+	// Student: summary and check-in to one of their own courses.
+	st := newClient(t, ts)
+	st.login(store.StudentUser(3), store.StudentPassword)
+	var sid, own, other int
+	db.QueryRow(`SELECT s.id FROM students s JOIN users u ON u.id = s.user_id WHERE u.username = ?`, store.StudentUser(3)).Scan(&sid)
+	db.QueryRow(`SELECT course_id FROM enrollments WHERE student_id = ? ORDER BY course_id LIMIT 1`, sid).Scan(&own)
+	db.QueryRow(`SELECT id FROM courses WHERE id NOT IN (SELECT course_id FROM enrollments WHERE student_id = ?) LIMIT 1`, sid).Scan(&other)
+	code, _, body := st.get("/attendance")
+	mustContain(t, "student attendance", body, "My Attendance", "Mark present", "/ 24")
+	if code != 200 {
+		t.Errorf("student /attendance = %d", code)
+	}
+	code, loc, _ := st.post("/attendance/checkin", url.Values{"course": {fmt.Sprint(own)}})
+	if code != http.StatusSeeOther || !strings.HasPrefix(loc, "/attendance?flash=") {
+		t.Fatalf("check-in: %d → %q", code, loc)
+	}
+	var present int
+	db.QueryRow(`SELECT present FROM attendance WHERE course_id = ? AND student_id = ? AND date = ?`, own, sid, date).Scan(&present)
+	if present != 1 {
+		t.Error("check-in not stored")
+	}
+	if code, _, _ := st.post("/attendance/checkin", url.Values{"course": {fmt.Sprint(other)}}); code != 400 {
+		t.Errorf("check-in to another course = %d", code)
+	}
+	if code, _, _ := st.get(fmt.Sprintf("/attendance/%d", own)); code != 403 {
+		t.Errorf("student roll call = %d, want 403", code)
+	}
+
+	// Teacher: roll call for a course, two absentees.
+	te := newClient(t, ts)
+	te.login(store.TeacherUser, store.TeacherPassword)
+	_, _, list := te.get("/attendance")
+	mustContain(t, "staff attendance", list, "Roll Call", "Take roll call")
+	roster, _ := attendance.Roster(db, own, date)
+	form := url.Values{"date": {date}}
+	for _, e := range roster[2:] {
+		form.Add("present", fmt.Sprint(e.StudentID))
+	}
+	code, loc, _ = te.post(fmt.Sprintf("/attendance/%d", own), form)
+	if code != http.StatusSeeOther || !strings.Contains(loc, url.QueryEscape(fmt.Sprintf("%d of %d present", len(roster)-2, len(roster)))) {
+		t.Fatalf("save roll call: %d → %q", code, loc)
+	}
+	after, _ := attendance.Roster(db, own, date)
+	for i, e := range after {
+		if !e.Marked || e.Present != (i >= 2) {
+			t.Errorf("entry %d = %+v", i, e)
+		}
+	}
+	_, _, sheet := te.get(fmt.Sprintf("/attendance/%d?date=%s", own, date))
+	mustContain(t, "roll call sheet", sheet, after[0].RollNo, `name="present"`, "Save roll call")
+	for p, want := range map[string]int{"/attendance/999": 404, "/attendance/x": 404, fmt.Sprintf("/attendance/%d?date=1-2-3", own): 400} {
+		if code, _, _ := te.get(p); code != want {
+			t.Errorf("%s = %d, want %d", p, code, want)
+		}
+	}
+}
+
+// Feature 4: reports with charts.
+func TestReports(t *testing.T) {
+	ts, _ := newTestServer(t, DefaultHot())
+	st := newClient(t, ts)
+	st.login(store.StudentUser(1), store.StudentPassword)
+	for _, p := range []string{"/reports", "/reports/college", "/reports/course/1"} {
+		if code, _, _ := st.get(p); code != 403 {
+			t.Errorf("student %s = %d, want 403", p, code)
+		}
+	}
+
+	ad := newClient(t, ts)
+	ad.login(store.AdminUser, store.AdminPassword)
+	_, _, idx := ad.get("/reports")
+	mustContain(t, "reports index", idx, "College report", `/reports/course/1"`)
+
+	code, _, course := ad.get("/reports/course/1")
+	if code != 200 {
+		t.Fatalf("course report = %d", code)
+	}
+	mustContain(t, "course report", course, "attendance report", "<svg", "Attendance by class day", "Students by attendance range", "Roll number")
+	if n := strings.Count(course, "<rect "); n != store.ClassDays+6 {
+		t.Errorf("course report has %d bars, want %d", n, store.ClassDays+6)
+	}
+
+	code, _, college := ad.get("/reports/college")
+	if code != 200 {
+		t.Fatalf("college report = %d", code)
+	}
+	mustContain(t, "college report", college, "College attendance report", "Average attendance by course", "In shortage")
+	if n := strings.Count(college, "<rect "); n != store.ClassDays+6+store.CourseCount {
+		t.Errorf("college report has %d bars", n)
+	}
+	for _, p := range []string{"/reports/course/999", "/reports/course/0", "/reports/course/x"} {
+		if code, _, _ := ad.get(p); code != 404 {
+			t.Errorf("%s = %d, want 404", p, code)
+		}
+	}
+}
+
+func TestShortenAndCharts(t *testing.T) {
+	if got := shorten("Hello, world. More text", 12); got != "Hello, world…" {
+		t.Errorf("shorten = %q", got)
+	}
+	if got := shorten("short", 12); got != "short" {
+		t.Errorf("shorten = %q", got)
+	}
+	for n, want := range map[int]float64{0: 10, 7: 10, 11: 20, 45: 50, 51: 100, 999: 1000} {
+		if got := niceMax(n); got != want {
+			t.Errorf("niceMax(%d) = %v, want %v", n, got, want)
+		}
+	}
+	if c := dailyChart(nil); len(c.Bars) != 0 {
+		t.Error("empty chart has bars")
+	}
+	c := histogramChart([]int{1, 2, 3, 4, 5, 6})
+	if len(c.Bars) != 6 || !c.Bars[3].Low || c.Bars[4].Low || c.Tilt {
+		t.Errorf("histogram chart = %+v", c.Bars)
+	}
+}

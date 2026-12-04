@@ -1,0 +1,27 @@
+{{define "content"}}
+<p class="small"><a href="/reports">&larr; All reports</a></p>
+<h1>{{.Data.Title}}</h1>
+<table class="meta">
+  <tr><th>Courses</th><td>{{len .Data.Courses}}</td></tr>
+  <tr><th>Student enrolments</th><td>{{.Data.Pairs}}</td></tr>
+  <tr><th>Average attendance</th><td>{{pct .Data.AvgPct}}</td></tr>
+  <tr><th>In shortage (below 75%)</th><td class="{{if .Data.Shortage}}warn{{end}}">{{.Data.Shortage}}</td></tr>
+  <tr><th>Class days</th><td>{{len .Data.Daily}}</td></tr>
+</table>
+{{template "barchart" .Data.DailyChart}}
+{{template "barchart" .Data.HistChart}}
+{{if .Data.Students}}
+<h2>Students</h2>
+<table class="grid">
+  <tr><th>Roll number</th><th>Name</th><th class="num">Attended</th><th class="num">Percentage</th></tr>
+  {{range .Data.Students}}<tr><td>{{.RollNo}}</td><td>{{.Name}}</td><td class="num">{{.Present}} / {{.Total}}</td><td class="num{{if low .Pct}} warn{{end}}">{{pct .Pct}}</td></tr>{{end}}
+</table>
+{{else}}
+{{template "barchart" .Data.CourseChart}}
+<h2>Courses</h2>
+<table class="grid">
+  <tr><th>Code</th><th>Course</th><th>Department</th><th class="num">Enrolled</th><th class="num">Average</th><th class="num">In shortage</th></tr>
+  {{range .Data.Courses}}<tr><td>{{.Code}}</td><td><a href="/reports/course/{{.ID}}">{{.Title}}</a></td><td>{{.Dept}}</td><td class="num">{{.Enrolled}}</td><td class="num{{if low .AvgPct}} warn{{end}}">{{pct .AvgPct}}</td><td class="num">{{.Shortage}}</td></tr>{{end}}
+</table>
+{{end}}
+{{end}}

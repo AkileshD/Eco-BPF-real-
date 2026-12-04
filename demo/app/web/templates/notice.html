@@ -1,0 +1,10 @@
+{{define "content"}}
+<p class="small"><a href="/">&larr; Notice Board</a></p>
+<h1>{{.Data.Title}}</h1>
+<table class="meta">
+  <tr><th>Posted</th><td>{{.Data.Posted}}</td></tr>
+  <tr><th>From</th><td>{{.Data.Author}}</td></tr>
+  {{if .Data.Course}}<tr><th>Course</th><td>{{.Data.Course}}</td></tr>{{end}}
+</table>
+<p class="body">{{.Data.Body}}</p>
+{{end}}

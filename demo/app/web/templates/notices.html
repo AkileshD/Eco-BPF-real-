@@ -1,0 +1,19 @@
+{{define "content"}}
+<h1>Notice Board</h1>
+<p class="tabs">
+  {{if eq .Data.Kind ""}}<strong>All</strong>{{else}}<a href="/">All</a>{{end}} |
+  {{if eq .Data.Kind "notice"}}<strong>College notices</strong>{{else}}<a href="/?kind=notice">College notices</a>{{end}} |
+  {{if eq .Data.Kind "note"}}<strong>Lecture notes</strong>{{else}}<a href="/?kind=note">Lecture notes</a>{{end}}
+</p>
+<table class="grid">
+  <tr><th>Posted</th><th>Title</th><th>From</th></tr>
+  {{range .Data.Notices}}
+  <tr>
+    <td class="nowrap">{{.Posted}}</td>
+    <td><a href="/notices/{{.ID}}">{{.Title}}</a></td>
+    <td>{{if .Course}}{{.Course}}{{else}}{{.Author}}{{end}}</td>
+  </tr>
+  {{else}}<tr><td colspan="3">No notices.</td></tr>{{end}}
+</table>
+<p class="small">Showing the {{len .Data.Notices}} most recent entries. Use <a href="/search">Search</a> to find older ones.</p>
+{{end}}

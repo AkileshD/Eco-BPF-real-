@@ -1,0 +1,56 @@
+{{define "base"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} | Halden College On Campus</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="/static/crest.svg" type="image/svg+xml">
+</head>
+<body>
+<div class="masthead">
+  <div class="wrap">
+    <a class="crest" href="/"><img src="/static/crest.svg" alt="Halden College crest" width="58" height="68"></a>
+    <div class="college">
+      <div class="name">Halden College of Engineering</div>
+      <div class="motto">On Campus &middot; Student and Staff Portal</div>
+    </div>
+    <div class="who">
+      {{if .User}}{{.User.Name}} <span class="role">({{.User.Role}})</span>
+      <form method="post" action="/logout" class="inline"><button type="submit">Log out</button></form>
+      {{else}}<a href="/login">Log in</a>{{end}}
+    </div>
+  </div>
+</div>
+<div class="nav">
+  <div class="wrap">
+    <a href="/">Notice Board</a> |
+    <a href="/search">Search</a> |
+    <a href="/attendance">Attendance</a>{{if staff .User}} |
+    <a href="/reports">Reports</a>{{end}}
+    <span class="date">{{day .Today}}</span>
+  </div>
+</div>
+<div class="wrap content">
+{{if .Flash}}<p class="flash">{{.Flash}}</p>{{end}}
+{{template "content" .}}
+</div>
+<div class="footer">
+  <div class="wrap">&copy; 2026 Halden College of Engineering, a fictional college. On Campus is a demo portal; every name and number in it is made up.</div>
+</div>
+</body>
+</html>{{end}}
+
+{{define "barchart"}}{{if .Bars}}
+<figure class="chart">
+<svg viewBox="0 0 {{.Width}} {{.Height}}" width="100%" role="img" aria-label="{{.Title}}">
+  {{range .Grid}}<line x1="{{$.Left}}" x2="{{$.Width}}" y1="{{.Y}}" y2="{{.Y}}" class="grid"/>
+  <text x="{{$.Left}}" dx="-6" y="{{.Y}}" dy="4" class="axis" text-anchor="end">{{.Label}}</text>{{end}}
+  {{range .Bars}}<rect x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}" class="{{if .Low}}bar low{{else}}bar{{end}}"><title>{{.Value}}</title></rect>
+  {{if $.Tilt}}<text x="{{.LabelX}}" y="{{$.Bottom}}" dy="12" class="label" text-anchor="end" transform="rotate(-45 {{.LabelX}} {{$.Bottom}})">{{.Label}}</text>
+  {{else}}<text x="{{.LabelX}}" y="{{$.Bottom}}" dy="16" class="label" text-anchor="middle">{{.Label}}</text>{{end}}{{end}}
+  {{with .Threshold}}<line x1="{{$.Left}}" x2="{{$.Width}}" y1="{{.Y}}" y2="{{.Y}}" class="threshold"/>{{end}}
+</svg>
+<figcaption>{{.Title}}</figcaption>
+</figure>
+{{end}}{{end}}

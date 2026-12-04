@@ -1,0 +1,9 @@
+{{define "content"}}
+<h1>Attendance Reports</h1>
+<p><a href="/reports/college"><strong>College report</strong></a>: every course, with shortage counts (takes a few seconds).</p>
+<h2>Class reports</h2>
+<table class="grid">
+  <tr><th>Code</th><th>Course</th><th>Department</th><th class="num">Enrolled</th></tr>
+  {{range .Data}}<tr><td>{{.Code}}</td><td><a href="/reports/course/{{.ID}}">{{.Title}}</a></td><td>{{.Dept}}</td><td class="num">{{.Enrolled}}</td></tr>{{end}}
+</table>
+{{end}}

@@ -1,0 +1,21 @@
+{{define "content"}}
+<h1>Search notices and lecture notes</h1>
+<form method="get" action="/search" class="box">
+  <input name="q" value="{{.Data.Query}}" size="40" placeholder="e.g. examination timetable, binary trees" autofocus>
+  <button type="submit">Search</button>
+</form>
+{{if .Data.Query}}
+  {{if .Data.Results}}
+  <p>{{len .Data.Results}} best matches for <strong>{{.Data.Query}}</strong>, most relevant first.</p>
+  <ol class="results">
+    {{range .Data.Results}}
+    <li>
+      <a href="/notices/{{.ID}}">{{.Title}}</a>
+      <span class="small">({{if eq .Kind "note"}}lecture note{{else}}college notice{{end}}, {{.Posted}}, score {{printf "%.2f" .Score}})</span><br>
+      <span class="snippet">{{short .Body 160}}</span>
+    </li>
+    {{end}}
+  </ol>
+  {{else}}<p>No results for <strong>{{.Data.Query}}</strong>.</p>{{end}}
+{{end}}
+{{end}}

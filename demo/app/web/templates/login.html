@@ -1,0 +1,17 @@
+{{define "content"}}
+<h1>Log in</h1>
+{{if .Data.Error}}<p class="error">{{.Data.Error}}</p>{{end}}
+<form method="post" action="/login" class="box">
+  <input type="hidden" name="next" value="{{.Data.Next}}">
+  <table class="form">
+    <tr><th><label for="username">Username</label></th><td><input id="username" name="username" value="{{.Data.Username}}" autofocus required></td></tr>
+    <tr><th><label for="password">Password</label></th><td><input id="password" name="password" type="password" required></td></tr>
+    <tr><th></th><td><button type="submit">Log in</button></td></tr>
+  </table>
+</form>
+<h2>Demo accounts</h2>
+<table class="grid narrow">
+  <tr><th>Username</th><th>Password</th></tr>
+  {{range .Data.Accounts}}<tr><td>{{index . 0}}</td><td>{{index . 1}}</td></tr>{{end}}
+</table>
+{{end}}

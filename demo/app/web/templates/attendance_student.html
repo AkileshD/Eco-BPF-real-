@@ -1,0 +1,16 @@
+{{define "content"}}
+<h1>My Attendance</h1>
+<p>Attendance below 75% in any course means you may not be allowed to sit the end-semester examination.</p>
+<table class="grid">
+  <tr><th>Code</th><th>Course</th><th>Faculty</th><th class="num">Attended</th><th class="num">Percentage</th><th>Today ({{day .Today}})</th></tr>
+  {{range .Data}}
+  <tr>
+    <td>{{.Code}}</td><td>{{.Title}}</td><td>{{.Faculty}}</td>
+    <td class="num">{{.Present}} / {{.Total}}</td>
+    <td class="num{{if low .Pct}} warn{{end}}">{{pct .Pct}}</td>
+    <td>{{if .Today}}Present{{else}}
+      <form method="post" action="/attendance/checkin" class="inline"><input type="hidden" name="course" value="{{.ID}}"><button type="submit">Mark present</button></form>{{end}}</td>
+  </tr>
+  {{else}}<tr><td colspan="6">You are not enrolled in any course.</td></tr>{{end}}
+</table>
+{{end}}
