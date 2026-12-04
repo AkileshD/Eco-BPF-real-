@@ -3,6 +3,7 @@ package attrib
 import (
 	"math"
 	"sort"
+	"strings"
 )
 
 // AttributionModel splits an interval's energy across sampled stacks.
@@ -71,6 +72,7 @@ func Compute(samples []Sample, pkgUJ uint64, idleUJ float64, sym Symbolizer) Rep
 	}
 
 	funcs := map[funcKey]*FunctionEnergy{}
+	stacks := map[stackKey]*StackEnergy{}
 	procs := map[uint32]*ProcessEnergy{}
 	cgs := map[uint64]*CgroupEnergy{}
 	fn := func(k funcKey) *FunctionEnergy {
@@ -87,16 +89,31 @@ func Compute(samples []Sample, pkgUJ uint64, idleUJ float64, sym Symbolizer) Rep
 			continue
 		}
 		e := r.ActiveUJ * float64(s.Weight) / sumW
-		leaf, onStack := frames(s, sym)
+		path := frames(s, sym)
+		leaf := path[len(path)-1]
 
 		f := fn(funcKey{s.TGID, leaf})
 		f.SelfUJ += e
 		f.SelfWeight = addSat(f.SelfWeight, s.Weight)
-		for name := range onStack {
+		seen := make(map[string]struct{}, len(path))
+		for _, name := range path {
+			if _, dup := seen[name]; dup {
+				continue // recursion: count a function once per stack
+			}
+			seen[name] = struct{}{}
 			f := fn(funcKey{s.TGID, name})
 			f.TotalUJ += e
 			f.TotalWeight = addSat(f.TotalWeight, s.Weight)
 		}
+
+		sk := stackKey{s.TGID, strings.Join(path, "\x00")}
+		st, ok := stacks[sk]
+		if !ok {
+			st = &StackEnergy{TGID: s.TGID, Frames: path}
+			stacks[sk] = st
+		}
+		st.EnergyUJ += e
+		st.Weight = addSat(st.Weight, s.Weight)
 
 		p, ok := procs[s.TGID]
 		if !ok {
@@ -116,29 +133,33 @@ func Compute(samples []Sample, pkgUJ uint64, idleUJ float64, sym Symbolizer) Rep
 	}
 
 	r.Functions = sortedFunctions(funcs)
+	r.Stacks = sortedStacks(stacks)
 	r.Processes = sortedProcesses(procs)
 	r.Cgroups = sortedCgroups(cgs)
 	return r
 }
 
-// frames returns a sample's leaf function and the set of distinct functions on its stack.
+// frames returns a sample's stack as function names, root first and leaf last.
 // All kernel frames collapse into KernelFrame, which sits below the user frames, so it
-// is the leaf whenever the kernel stack is non-empty.
-func frames(s Sample, sym Symbolizer) (leaf string, onStack map[string]struct{}) {
-	onStack = make(map[string]struct{}, len(s.User)+1)
-	for i, addr := range s.User {
-		onStack[sym.Resolve(s.TGID, LookupAddr(addr, i))] = struct{}{}
+// is the leaf whenever the kernel stack is non-empty. A sample with no frames at all
+// is the one-frame path [UnknownFrame]. The path is never empty.
+func frames(s Sample, sym Symbolizer) []string {
+	path := make([]string, 0, len(s.User)+1)
+	for i := len(s.User) - 1; i >= 0; i-- {
+		path = append(path, sym.Resolve(s.TGID, LookupAddr(s.User[i], i)))
 	}
 	switch {
 	case len(s.Kernel) > 0:
-		leaf = KernelFrame
-	case len(s.User) > 0:
-		leaf = sym.Resolve(s.TGID, s.User[0])
-	default:
-		leaf = UnknownFrame
+		path = append(path, KernelFrame)
+	case len(s.User) == 0:
+		path = append(path, UnknownFrame)
 	}
-	onStack[leaf] = struct{}{}
-	return leaf, onStack
+	return path
+}
+
+type stackKey struct {
+	tgid uint32
+	path string // frame names joined by NUL
 }
 
 // LookupAddr is the address to symbolize for frame i of a stack (i = 0 is the leaf).
@@ -178,6 +199,24 @@ func sortedFunctions(m map[funcKey]*FunctionEnergy) []FunctionEnergy {
 			return a.TGID < b.TGID
 		}
 		return a.Name < b.Name
+	})
+	return out
+}
+
+func sortedStacks(m map[stackKey]*StackEnergy) []StackEnergy {
+	out := make([]StackEnergy, 0, len(m))
+	for _, st := range m {
+		out = append(out, *st)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.EnergyUJ != b.EnergyUJ {
+			return a.EnergyUJ > b.EnergyUJ
+		}
+		if a.TGID != b.TGID {
+			return a.TGID < b.TGID
+		}
+		return strings.Join(a.Frames, "\x00") < strings.Join(b.Frames, "\x00")
 	})
 	return out
 }

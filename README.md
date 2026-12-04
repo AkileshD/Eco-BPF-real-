@@ -30,7 +30,8 @@ Running the agent will need Linux 5.15+ with RAPL and a hardware PMU, as root. D
 | `internal/symbol/` | Address to function name (ELF, Go pclntab) |
 | `internal/doctor/` | Hardware and permission checks behind `ecobpf doctor` |
 | `internal/attrib/` | Pure attribution engine |
-| `internal/export/` | Table, JSON API |
+| `internal/export/` | Ring buffer of intervals, window sums, `/api/v1` HTTP handler (`ecobpf serve`) |
+| `internal/api/` | `/api/v1` wire types and a read-only Go client (standard library only) |
 | `demo/` | Demo web service and load generator |
 | `web/` | Dashboard |
 | `scripts/` | `doctor.sh`: runs `ecobpf doctor` plus raw machine context (`make doctor`) |

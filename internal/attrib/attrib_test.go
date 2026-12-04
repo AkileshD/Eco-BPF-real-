@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"strings"
 	"testing"
 	"time"
 )
@@ -204,8 +205,10 @@ func TestCompute(t *testing.T) {
 // self ≤ total ≤ active for every function.
 func checkInvariant(t *testing.T, r Report) {
 	t.Helper()
-	var self, procs, cgs float64
+	var self, procs, cgs, stacks float64
+	selfOf := map[string]float64{}
 	for _, f := range r.Functions {
+		selfOf[fmt.Sprintf("%d/%s", f.TGID, f.Name)] = f.SelfUJ
 		self += f.SelfUJ
 		if f.SelfUJ > f.TotalUJ*(1+1e-12) || f.TotalUJ > r.ActiveUJ*(1+1e-12) {
 			t.Errorf("function %d/%s: self %v total %v active %v", f.TGID, f.Name, f.SelfUJ, f.TotalUJ, r.ActiveUJ)
@@ -217,8 +220,22 @@ func checkInvariant(t *testing.T, r Report) {
 	for _, c := range r.Cgroups {
 		cgs += c.EnergyUJ
 	}
+	// Folded stacks: the energy of all stacks ending in a leaf is that leaf's self.
+	leafSum := map[string]float64{}
+	for _, st := range r.Stacks {
+		stacks += st.EnergyUJ
+		if len(st.Frames) == 0 {
+			t.Fatalf("empty stack %+v", st)
+		}
+		leafSum[fmt.Sprintf("%d/%s", st.TGID, st.Frames[len(st.Frames)-1])] += st.EnergyUJ
+	}
+	for k, e := range leafSum {
+		if !near(e, selfOf[k]) {
+			t.Errorf("stacks ending in %s sum to %v, self is %v", k, e, selfOf[k])
+		}
+	}
 	tol := math.Min(1, 1e-9*r.ActiveUJ)
-	for name, sum := range map[string]float64{"self": self, "process": procs, "cgroup": cgs} {
+	for name, sum := range map[string]float64{"self": self, "process": procs, "cgroup": cgs, "stacks": stacks} {
 		if d := math.Abs(sum + r.UnattributedUJ - r.ActiveUJ); d > tol {
 			t.Errorf("invariant (%s): Σ %v + unattributed %v != active %v (diff %g µJ)",
 				name, sum, r.UnattributedUJ, r.ActiveUJ, d)
@@ -416,5 +433,56 @@ func TestCallerFramesUseReturnAddressMinusOne(t *testing.T) {
 	r = Compute([]Sample{{TGID: 1, User: []uint64{0x500}, Weight: 1}}, 100, 0, sym)
 	if r.Functions[0].Name != "next" {
 		t.Errorf("leaf = %q, want next", r.Functions[0].Name)
+	}
+}
+
+func TestStacks(t *testing.T) {
+	r := Compute([]Sample{
+		{TGID: 1, User: []uint64{aF, aG, aMain}, Weight: 3},
+		{TGID: 1, PID: 2, User: []uint64{aF, aG, aMain}, Weight: 1}, // same path, other thread: merged
+		{TGID: 1, User: []uint64{aG, aMain}, Kernel: []uint64{k1, k2}, Weight: 2},
+		{TGID: 1, User: []uint64{aF, aF, aMain}, Weight: 2}, // recursion keeps both frames
+		{TGID: 2, User: []uint64{aF, aG, aMain}, Weight: 1}, // same path, other process
+		{TGID: 3, Kernel: []uint64{k1}, Weight: 1},
+		{TGID: 4, Weight: 1},
+	}, 1100, 0, sym) // Σw = 11: 100 µJ per unit of weight
+	want := []struct {
+		tgid   uint32
+		frames string
+		e      float64
+	}{
+		{1, "main;g;f", 400},
+		{1, "main;f;f", 200}, // ties: by path
+		{1, "main;g;[kernel]", 200},
+		{2, "main;g;f", 100},
+		{3, "[kernel]", 100},
+		{4, "[unknown]", 100},
+	}
+	if len(r.Stacks) != len(want) {
+		t.Fatalf("stacks = %+v", r.Stacks)
+	}
+	for i, w := range want {
+		g := r.Stacks[i]
+		if g.TGID != w.tgid || strings.Join(g.Frames, ";") != w.frames || !near(g.EnergyUJ, w.e) {
+			t.Errorf("stack %d = %d %v %v, want %d %s %v", i, g.TGID, g.Frames, g.EnergyUJ, w.tgid, w.frames, w.e)
+		}
+	}
+	if r.Stacks[0].Weight != 4 {
+		t.Errorf("merged weight = %d, want 4", r.Stacks[0].Weight)
+	}
+	checkInvariant(t, r)
+
+	// Ties sort by TGID, then path.
+	r = Compute([]Sample{
+		{TGID: 2, User: []uint64{aG}, Weight: 1},
+		{TGID: 1, User: []uint64{aG}, Weight: 1},
+		{TGID: 1, User: []uint64{aF}, Weight: 1},
+	}, 300, 0, sym)
+	var got []string
+	for _, st := range r.Stacks {
+		got = append(got, fmt.Sprintf("%d:%s", st.TGID, strings.Join(st.Frames, ";")))
+	}
+	if strings.Join(got, " ") != "1:f 1:g 2:g" {
+		t.Errorf("tie order = %v", got)
 	}
 }

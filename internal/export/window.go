@@ -1,0 +1,281 @@
+package export
+
+import (
+	"math"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/AkileshD/Eco-BPF-real-/internal/api"
+	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
+)
+
+// Interval is one attributed interval as the ring buffer keeps it: the /intervals
+// summary plus every function and folded stack (unfiltered, in joules), so any window
+// and filter can be summed later.
+type Interval struct {
+	api.Interval
+	Start  time.Time
+	Funcs  []Func
+	Stacks []api.Stack
+}
+
+// Func is one function of one process in one interval.
+type Func struct {
+	PID           uint32
+	Comm          string
+	Name, Module  string
+	SelfJ, TotalJ float64
+}
+
+// Meta is what the collector knows about an interval besides energy.Compute's result.
+type Meta struct {
+	Seq       uint64
+	End       time.Time
+	Dt        time.Duration
+	Event     string
+	Source    string
+	CPUs      int
+	IdleWatts float64
+	Health    api.Health
+}
+
+// NewInterval builds the kept form of one interval. res must come from
+// energy.Compute with zero Options (no filter, no row cut), so every function is kept.
+func NewInterval(m Meta, res energy.Result) Interval {
+	iv := Interval{
+		Interval: api.Interval{
+			Seq: m.Seq, Time: m.End, IntervalMS: m.Dt.Milliseconds(),
+			Event: m.Event, Source: m.Source, CPUs: m.CPUs, IdleWatts: m.IdleWatts, Health: m.Health,
+			PackageJ: res.PackageJ, IdleJ: res.IdleJ, ActiveJ: res.ActiveJ, UnattributedJ: res.UnattributedJ,
+			IdleExceedsPackage: res.IdleExceedsPackage,
+			InvariantErrUJ:     res.InvariantErrUJ, InvariantOK: res.InvariantOK,
+			Functions: res.Functions,
+			Processes: make([]api.ProcessEnergy, 0, len(res.Processes)),
+		},
+		Start:  m.End.Add(-m.Dt),
+		Funcs:  make([]Func, 0, len(res.Rows)),
+		Stacks: make([]api.Stack, 0, len(res.Report.Stacks)),
+	}
+	comms := make(map[uint32]string, len(res.Processes))
+	for _, p := range res.Processes {
+		comms[p.PID] = p.Comm
+		pe := api.ProcessEnergy{PID: p.PID, Comm: p.Comm, EnergyJ: p.EnergyJ}
+		if res.ShownJ > 0 {
+			pe.Pct = 100 * p.EnergyJ / res.ShownJ
+		}
+		iv.Processes = append(iv.Processes, pe)
+	}
+	for _, r := range res.Rows {
+		iv.Funcs = append(iv.Funcs, Func{PID: r.PID, Comm: r.Comm, Name: r.Function, Module: r.Module, SelfJ: r.SelfJ, TotalJ: r.TotalJ})
+	}
+	for _, s := range res.Report.Stacks {
+		iv.Stacks = append(iv.Stacks, api.Stack{PID: s.TGID, Comm: comms[s.TGID], Frames: s.Frames, EnergyJ: s.EnergyUJ / 1e6})
+	}
+	return iv
+}
+
+// Select returns the intervals (oldest first, as Ring.Snapshot gives them) whose
+// midpoint lies within window of the end of the newest one. The midpoint rule makes
+// a 10 s window hold ten 1 s intervals even when interval lengths jitter.
+func Select(ivs []Interval, window time.Duration) []Interval {
+	if len(ivs) == 0 {
+		return nil
+	}
+	cut := ivs[len(ivs)-1].Time.Add(-window)
+	i := len(ivs)
+	for i > 0 {
+		iv := ivs[i-1]
+		mid := iv.Start.Add(iv.Time.Sub(iv.Start) / 2)
+		if !mid.After(cut) {
+			break
+		}
+		i--
+	}
+	return ivs[i:]
+}
+
+// keep reports whether a process passes the filter.
+func keep(f api.Filter, pid uint32, comm string) bool {
+	return (f.PID == 0 || pid == f.PID) && (f.Comm == "" || comm == f.Comm)
+}
+
+// windowOf sums the window header over sel (already Select-ed). The invariant is
+// checked over all functions, whatever the filter.
+func windowOf(sel []Interval, window time.Duration, f api.Filter) api.Window {
+	w := api.Window{Seconds: window.Seconds(), Intervals: len(sel), Filter: f}
+	if len(sel) == 0 {
+		w.InvariantOK = true
+		return w
+	}
+	w.FirstSeq, w.LastSeq = sel[0].Seq, sel[len(sel)-1].Seq
+	w.From, w.To = sel[0].Start, sel[len(sel)-1].Time
+	var selfs []float64
+	for _, iv := range sel {
+		w.PackageJ += iv.PackageJ
+		w.IdleJ += iv.IdleJ
+		w.ActiveJ += iv.ActiveJ
+		w.UnattributedJ += iv.UnattributedJ
+		for _, p := range iv.Processes {
+			if keep(f, p.PID, p.Comm) {
+				w.ShownJ += p.EnergyJ
+			}
+		}
+		for _, fn := range iv.Funcs {
+			selfs = append(selfs, fn.SelfJ)
+		}
+	}
+	errJ, ok := invariant(selfs, w.UnattributedJ, w.ActiveJ)
+	w.InvariantErrUJ, w.InvariantOK = errJ*1e6, ok
+	return w
+}
+
+// invariant checks Σ selfs + unattributed = active within 1e-9 relative (at least
+// 1e-12 J, so float noise at active = 0 passes), summing the smallest first. It
+// returns the difference in joules.
+func invariant(selfs []float64, unattributedJ, activeJ float64) (diffJ float64, ok bool) {
+	sort.Float64s(selfs)
+	sum := unattributedJ
+	for _, s := range selfs {
+		sum += s
+	}
+	diffJ = sum - activeJ
+	return diffJ, math.Abs(diffJ) <= math.Max(1e-9*activeJ, 1e-12) && !math.IsNaN(diffJ)
+}
+
+// Functions sums self and total joules per (pid, function) over the window and
+// returns them by self, then total, descending; n > 0 keeps the first n rows.
+// Percentages are of the window's shown energy. Comm and module are the newest seen.
+func Functions(ivs []Interval, window time.Duration, f api.Filter, n int) api.FunctionsResponse {
+	sel := Select(ivs, window)
+	resp := api.FunctionsResponse{Window: windowOf(sel, window, f), Functions: []api.Function{}}
+	type key struct {
+		pid  uint32
+		name string
+	}
+	idx := map[key]int{}
+	for _, iv := range sel {
+		for _, fn := range iv.Funcs {
+			if !keep(f, fn.PID, fn.Comm) {
+				continue
+			}
+			k := key{fn.PID, fn.Name}
+			i, ok := idx[k]
+			if !ok {
+				i = len(resp.Functions)
+				idx[k] = i
+				resp.Functions = append(resp.Functions, api.Function{Function: fn.Name, PID: fn.PID})
+			}
+			r := &resp.Functions[i]
+			r.SelfJ += fn.SelfJ
+			r.TotalJ += fn.TotalJ
+			r.Comm, r.Module = fn.Comm, fn.Module
+		}
+	}
+	sort.Slice(resp.Functions, func(i, j int) bool {
+		a, b := resp.Functions[i], resp.Functions[j]
+		if a.SelfJ != b.SelfJ {
+			return a.SelfJ > b.SelfJ
+		}
+		if a.TotalJ != b.TotalJ {
+			return a.TotalJ > b.TotalJ
+		}
+		if a.PID != b.PID {
+			return a.PID < b.PID
+		}
+		return a.Function < b.Function
+	})
+	resp.Count = len(resp.Functions)
+	if n > 0 && len(resp.Functions) > n {
+		resp.Functions = resp.Functions[:n]
+	}
+	shown := resp.Window.ShownJ
+	for i := range resp.Functions {
+		r := &resp.Functions[i]
+		r.Rank = i + 1
+		if shown > 0 {
+			r.SelfPct, r.TotalPct = 100*r.SelfJ/shown, 100*r.TotalJ/shown
+		}
+	}
+	return resp
+}
+
+// Processes sums joules per process over the window, by energy descending; n > 0
+// keeps the first n. Percentages are of the window's shown energy.
+func Processes(ivs []Interval, window time.Duration, f api.Filter, n int) api.ProcessesResponse {
+	sel := Select(ivs, window)
+	resp := api.ProcessesResponse{Window: windowOf(sel, window, f), Processes: []api.ProcessEnergy{}}
+	idx := map[uint32]int{}
+	for _, iv := range sel {
+		for _, p := range iv.Processes {
+			if !keep(f, p.PID, p.Comm) {
+				continue
+			}
+			i, ok := idx[p.PID]
+			if !ok {
+				i = len(resp.Processes)
+				idx[p.PID] = i
+				resp.Processes = append(resp.Processes, api.ProcessEnergy{PID: p.PID})
+			}
+			resp.Processes[i].EnergyJ += p.EnergyJ
+			resp.Processes[i].Comm = p.Comm
+		}
+	}
+	sort.Slice(resp.Processes, func(i, j int) bool {
+		a, b := resp.Processes[i], resp.Processes[j]
+		if a.EnergyJ != b.EnergyJ {
+			return a.EnergyJ > b.EnergyJ
+		}
+		return a.PID < b.PID
+	})
+	resp.Count = len(resp.Processes)
+	if n > 0 && len(resp.Processes) > n {
+		resp.Processes = resp.Processes[:n]
+	}
+	for i := range resp.Processes {
+		if resp.Window.ShownJ > 0 {
+			resp.Processes[i].Pct = 100 * resp.Processes[i].EnergyJ / resp.Window.ShownJ
+		}
+	}
+	return resp
+}
+
+// Flame sums joules per folded stack (pid + frames root→leaf) over the window, by
+// energy descending. Over all processes Σ energy_j = Σ self = active − unattributed.
+func Flame(ivs []Interval, window time.Duration, f api.Filter) api.FlameResponse {
+	sel := Select(ivs, window)
+	resp := api.FlameResponse{Window: windowOf(sel, window, f), Stacks: []api.Stack{}}
+	type key struct {
+		pid  uint32
+		path string
+	}
+	idx := map[key]int{}
+	for _, iv := range sel {
+		for _, s := range iv.Stacks {
+			if !keep(f, s.PID, s.Comm) {
+				continue
+			}
+			k := key{s.PID, strings.Join(s.Frames, "\x00")}
+			i, ok := idx[k]
+			if !ok {
+				i = len(resp.Stacks)
+				idx[k] = i
+				resp.Stacks = append(resp.Stacks, api.Stack{PID: s.PID, Frames: s.Frames})
+			}
+			resp.Stacks[i].EnergyJ += s.EnergyJ
+			resp.Stacks[i].Comm = s.Comm
+		}
+	}
+	sort.Slice(resp.Stacks, func(i, j int) bool {
+		a, b := resp.Stacks[i], resp.Stacks[j]
+		if a.EnergyJ != b.EnergyJ {
+			return a.EnergyJ > b.EnergyJ
+		}
+		if a.PID != b.PID {
+			return a.PID < b.PID
+		}
+		return strings.Join(a.Frames, "\x00") < strings.Join(b.Frames, "\x00")
+	})
+	resp.Count = len(resp.Stacks)
+	return resp
+}

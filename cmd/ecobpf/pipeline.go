@@ -1,0 +1,121 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+
+	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
+	"github.com/AkileshD/Eco-BPF-real-/internal/rapl"
+	"github.com/AkileshD/Eco-BPF-real-/internal/sampler"
+	"github.com/AkileshD/Eco-BPF-real-/internal/top"
+)
+
+// pipelineFlags are the flags shared by `energy` and `serve`: the energy source
+// (-interval, -max-watts, -mock-watts), the sampler (-freq, -event) and the idle
+// baseline (-idle-watts).
+type pipelineFlags struct {
+	sf        sourceFlags
+	freq      int
+	event     sampler.Event
+	eventName string
+	idleWatts float64 // < 0: not given
+}
+
+func (p *pipelineFlags) register(fl *flag.FlagSet) {
+	p.sf.register(fl)
+	fl.IntVar(&p.freq, "freq", sampler.DefaultFreqHz, "samples per second per CPU")
+	fl.StringVar(&p.eventName, "event", "auto", "perf event: auto (cycles, fall back to cpu-clock), cycles or cpu-clock")
+	fl.Float64Var(&p.idleWatts, "idle-watts", -1, "idle power in watts (default: from calibration.json, see ecobpf calibrate)")
+}
+
+func (p *pipelineFlags) validate() error {
+	if err := p.sf.validate(); err != nil {
+		return err
+	}
+	if p.freq < 1 {
+		return errors.New("-freq must be >= 1")
+	}
+	var err error
+	p.event, err = sampler.ParseEvent(p.eventName)
+	return err
+}
+
+// pipeline is one running RAPL meter + sampler + symbolizer: the per-interval part of
+// `ecobpf energy`, shared with `ecobpf serve` so both compute exactly the same thing.
+type pipeline struct {
+	m          *rapl.Meter
+	s          sampler.Sampler
+	sym        energySymbolizer
+	comm       top.CommFunc
+	source     string  // energy source name
+	idleWatts  float64 // idle baseline in use
+	idleSource string  // where it came from: -idle-watts, a file path, or none
+	warn       warner
+	stderr     io.Writer
+}
+
+// openPipeline opens the sampler and the meter, and drains what the sampler collected
+// before the meter's first reading, so the first interval's samples and energy cover
+// the same window. Close it when done.
+func openPipeline(f pipelineFlags, stderr io.Writer) (*pipeline, error) {
+	p := &pipeline{warn: newWarner(stderr), stderr: stderr}
+	p.idleWatts, p.idleSource = idleWatts(f.idleWatts, p.warn)
+	var err error
+	p.s, p.sym, p.comm, err = openEnergySampler(f, stderr)
+	if err != nil {
+		return nil, err
+	}
+	p.m, p.source, err = openEnergyMeter(&f.sf)
+	if err == nil {
+		_, err = p.s.Read()
+	}
+	if err != nil {
+		p.s.Close()
+		return nil, err
+	}
+	return p, nil
+}
+
+// Close stops the sampler.
+func (p *pipeline) Close() error { return p.s.Close() }
+
+// next reads one interval (meter and sampler back to back, so both cover almost the
+// same window) and attributes it with energy.Compute. An error that wraps
+// rapl.ErrImplausible (e.g. a counter reset) means the interval was skipped: the
+// meter moved its baseline on, the interval's samples are dropped too, and a warning
+// was printed; the caller goes on. Any other error is fatal. Warnings about sampler
+// health, the invariant and the idle baseline are printed once each.
+func (p *pipeline) next(opt energy.Options) (energyInterval, error) {
+	r, merr := p.m.Next()
+	b, err := p.s.Read()
+	if err != nil {
+		return energyInterval{}, err
+	}
+	if errors.Is(merr, rapl.ErrImplausible) {
+		fmt.Fprintf(p.stderr, "warn: interval skipped: %v\n", merr)
+		return energyInterval{}, merr
+	}
+	if merr != nil {
+		return energyInterval{}, merr
+	}
+	p.sym.Refresh()
+	res := energy.Compute(energy.Input{
+		Start: r.At.Add(-r.Dt), End: r.At, PackageUJ: r.DeltaUJ,
+		IdleWatts: p.idleWatts, Samples: b.Samples(),
+	}, p.sym, p.comm, opt)
+
+	h := healthOf(b)
+	p.warn.warnHealth(h)
+	if !res.InvariantOK {
+		p.warn.warnOnce("invariant", fmt.Sprintf("invariant violated: Σ self + unattributed differs from active (%.6f J) by %.3g µJ (shown once)", res.ActiveJ, res.InvariantErrUJ))
+	}
+	if res.IdleExceedsPackage {
+		p.warn.warnOnce("idle-exceeds", fmt.Sprintf("idle baseline (%.2f W) is above package power; active energy clamped to 0. Re-run ecobpf calibrate (shown once)", p.idleWatts))
+	}
+	return energyInterval{
+		Time: r.At, IntervalMS: r.Dt.Milliseconds(), Event: p.s.Event().String(), CPUs: len(p.s.CPUs()),
+		Source: p.source, IdleWatts: p.idleWatts, health: h, Result: res,
+	}, nil
+}

@@ -1,0 +1,338 @@
+package export
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/AkileshD/Eco-BPF-real-/internal/api"
+)
+
+var testInfo = Info{
+	Event: "cycles", Source: "script", IdleWatts: 2, IdleSource: "-idle-watts",
+	FreqHz: 99, CPUs: 2, Interval: time.Second,
+}
+
+// newTestServer serves a ring (capacity keep) holding the first n scripted intervals.
+func newTestServer(t *testing.T, keep, n int) (*httptest.Server, *Ring[Interval]) {
+	t.Helper()
+	ring := NewRing[Interval](keep)
+	for _, iv := range scriptedRun(n) {
+		ring.Push(iv)
+	}
+	srv := httptest.NewServer(NewServer(ring, testInfo, func() Status { return Status{Skipped: 3, LastError: "reset"} }))
+	t.Cleanup(srv.Close)
+	return srv, ring
+}
+
+// get fetches path and decodes the JSON body into out (if not nil) and into a
+// generic value, which it returns.
+func get(t *testing.T, srv *httptest.Server, path string, wantCode int, out any) any {
+	t.Helper()
+	resp, err := http.Get(srv.URL + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != wantCode {
+		t.Fatalf("GET %s: %d, want %d: %s", path, resp.StatusCode, wantCode, body)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "application/json" {
+		t.Errorf("GET %s: Content-Type %q", path, ct)
+	}
+	if out != nil {
+		if err := json.Unmarshal(body, out); err != nil {
+			t.Fatalf("GET %s: %v: %s", path, err, body)
+		}
+	}
+	var generic any
+	if err := json.Unmarshal(body, &generic); err != nil {
+		t.Fatalf("GET %s: %v", path, err)
+	}
+	return generic
+}
+
+func TestIntervalsEndpoint(t *testing.T) {
+	srv, _ := newTestServer(t, 5, 8) // the ring wrapped: holds 4..8
+	var r api.IntervalsResponse
+	get(t, srv, api.PathIntervals, 200, &r)
+	if r.LatestSeq != 8 || len(r.Intervals) != 5 || r.Intervals[0].Seq != 4 || r.Intervals[4].Seq != 8 {
+		t.Fatalf("intervals: latest %d, %d held, first %+v", r.LatestSeq, len(r.Intervals), r.Intervals[0])
+	}
+	iv := r.Intervals[4]
+	if !near(iv.PackageJ, 18) || !near(iv.ActiveJ, 16) || !iv.InvariantOK || iv.Event != "cycles" || len(iv.Processes) != 2 || iv.Health.CPUSamples != 99 {
+		t.Errorf("newest: %+v", iv)
+	}
+	get(t, srv, api.PathIntervals+"?since=6", 200, &r)
+	if len(r.Intervals) != 2 || r.Intervals[0].Seq != 7 || r.LatestSeq != 8 {
+		t.Errorf("since=6: %+v", r)
+	}
+	get(t, srv, api.PathIntervals+"?since=8", 200, &r)
+	if len(r.Intervals) != 0 || r.LatestSeq != 8 {
+		t.Errorf("since=8: %+v", r)
+	}
+	get(t, srv, api.PathIntervals+"?since=x", 400, nil)
+	get(t, srv, api.PathIntervals+"?since=-1", 400, nil)
+}
+
+func TestFunctionsEndpoint(t *testing.T) {
+	srv, ring := newTestServer(t, 300, 30)
+	var r api.FunctionsResponse
+	get(t, srv, api.PathFunctions, 200, &r) // default window 10 s, n 100
+	if r.Window.Intervals != 10 || r.Window.FirstSeq != 21 || r.Window.Seconds != 10 || r.Count != 8 || len(r.Functions) != 8 {
+		t.Fatalf("default: %+v", r.Window)
+	}
+	want := Functions(ring.Snapshot(), 10*time.Second, api.Filter{}, api.DefaultN)
+	if r.Functions[0] != want.Functions[0] || !near(r.Window.ActiveJ, want.Window.ActiveJ) || !r.Window.InvariantOK {
+		t.Errorf("served %+v, direct %+v", r.Functions[0], want.Functions[0])
+	}
+	get(t, srv, api.PathFunctions+"?window=3s&pid=43&n=2", 200, &r)
+	if r.Window.Intervals != 3 || r.Window.Filter.PID != 43 || r.Count != 4 || len(r.Functions) != 2 || r.Functions[0].PID != 43 {
+		t.Errorf("filtered: %+v %+v", r.Window, r.Functions)
+	}
+	get(t, srv, api.PathFunctions+"?window=all&comm=busyloop&n=0", 200, &r)
+	if r.Window.Intervals != 30 || r.Count != 4 || len(r.Functions) != 4 || r.Functions[0].Function != "main.hot" {
+		t.Errorf("all/busyloop: %+v", r)
+	}
+	for _, q := range []string{"window=0s", "window=-1s", "window=x", "pid=-2", "pid=99999999999", "n=-1", "n=x"} {
+		var e api.Error
+		get(t, srv, api.PathFunctions+"?"+q, 400, &e)
+		if e.Error == "" {
+			t.Errorf("%s: empty error", q)
+		}
+	}
+}
+
+func TestProcessesEndpoint(t *testing.T) {
+	srv, _ := newTestServer(t, 300, 4)
+	var r api.ProcessesResponse
+	get(t, srv, api.PathProcesses+"?window=all", 200, &r)
+	if r.Count != 2 || r.Processes[0].Comm != "busyloop" || r.Window.Intervals != 4 {
+		t.Errorf("processes: %+v", r)
+	}
+	get(t, srv, api.PathProcesses+"?comm=webapp", 200, &r)
+	if r.Count != 1 || r.Processes[0].PID != 43 || !near(r.Processes[0].Pct, 100) {
+		t.Errorf("webapp: %+v", r)
+	}
+	get(t, srv, api.PathProcesses+"?n=x", 400, nil)
+}
+
+func TestFlameEndpoint(t *testing.T) {
+	srv, _ := newTestServer(t, 300, 4)
+	var r api.FlameResponse
+	get(t, srv, api.PathFlame+"?window=all", 200, &r)
+	if r.Count != 4 || strings.Join(r.Stacks[0].Frames, ";") != "main.main;main.round;main.hot" {
+		t.Fatalf("flame: %+v", r.Stacks)
+	}
+	var sum float64
+	for _, s := range r.Stacks {
+		sum += s.EnergyJ
+	}
+	if !near(sum+r.Window.UnattributedJ, r.Window.ActiveJ) {
+		t.Errorf("Σ stacks %v + unattributed != active %v", sum, r.Window.ActiveJ)
+	}
+	get(t, srv, api.PathFlame+"?pid=43", 200, &r)
+	if r.Count != 2 {
+		t.Errorf("pid 43: %+v", r.Stacks)
+	}
+	get(t, srv, api.PathFlame+"?n=5", 400, nil)
+	get(t, srv, api.PathFlame+"?window=nope", 400, nil)
+}
+
+func TestEndpointsEndpoint(t *testing.T) {
+	srv, _ := newTestServer(t, 10, 1)
+	var r api.EndpointsResponse
+	g := get(t, srv, api.PathEndpoints, 200, &r)
+	if len(r.Endpoints) != 0 || r.Note != EndpointsNote {
+		t.Errorf("endpoints: %+v", r)
+	}
+	// [] not null, so clients can iterate without a nil check.
+	if eps, ok := g.(map[string]any)["endpoints"].([]any); !ok || len(eps) != 0 {
+		t.Errorf("endpoints is not []: %v", g)
+	}
+}
+
+func TestHealthEndpoint(t *testing.T) {
+	srv, _ := newTestServer(t, 300, 0)
+	var h api.HealthResponse
+	get(t, srv, api.PathHealth, 200, &h)
+	if h.Status != "waiting" || h.LastInterval != nil || h.Held != 0 || h.Keep != 300 || h.Version != "v1" {
+		t.Errorf("before the first interval: %+v", h)
+	}
+	srv, _ = newTestServer(t, 300, 3)
+	get(t, srv, api.PathHealth, 200, &h)
+	want := api.HealthResponse{
+		Status: "ok", Version: "v1", Event: "cycles", Source: "script", IdleWatts: 2, IdleSource: "-idle-watts",
+		FreqHz: 99, CPUs: 2, IntervalMS: 1000, Keep: 300, Held: 3, LastSeq: 3,
+		Sampler: api.Health{CPUSamples: 99, Idle: 1}, Skipped: 3, LastError: "reset",
+	}
+	if h.LastInterval == nil || !h.LastInterval.Equal(t0.Add(3*time.Second)) {
+		t.Errorf("last_interval = %v", h.LastInterval)
+	}
+	h.LastInterval = nil
+	if h != want {
+		t.Errorf("health\n got %+v\nwant %+v", h, want)
+	}
+
+	// No status func: zero skipped.
+	ring := NewRing[Interval](1)
+	s2 := httptest.NewServer(NewServer(ring, testInfo, nil))
+	defer s2.Close()
+	get(t, s2, api.PathHealth, 200, &h)
+	if h.Skipped != 0 {
+		t.Errorf("nil status: %+v", h)
+	}
+}
+
+func TestUnknownPathAndMethod(t *testing.T) {
+	srv, _ := newTestServer(t, 10, 1)
+	var e api.Error
+	get(t, srv, "/api/v1/nope", 404, &e)
+	if !strings.Contains(e.Error, "/api/v1/nope") {
+		t.Errorf("404 body: %+v", e)
+	}
+	get(t, srv, "/api/intervals", 404, nil) // unversioned paths are not served
+	resp, err := http.Post(srv.URL+api.PathFunctions, "text/plain", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("POST: %d", resp.StatusCode)
+	}
+}
+
+// keyPaths lists every object key in a decoded JSON value as a dotted path, with []
+// for array elements, sorted and without duplicates.
+func keyPaths(v any) []string {
+	set := map[string]bool{}
+	var walk func(prefix string, v any)
+	walk = func(prefix string, v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, e := range x {
+				p := k
+				if prefix != "" {
+					p = prefix + "." + k
+				}
+				set[p] = true
+				walk(p, e)
+			}
+		case []any:
+			for _, e := range x {
+				walk(prefix+"[]", e)
+			}
+		}
+	}
+	walk("", v)
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+var windowKeys = []string{
+	"window", "window.active_j", "window.filter", "window.filter.comm", "window.filter.pid", "window.first_seq",
+	"window.from", "window.idle_j", "window.intervals", "window.invariant_err_uj", "window.invariant_ok",
+	"window.last_seq", "window.package_j", "window.seconds", "window.shown_j", "window.to", "window.unattributed_j",
+}
+
+// TestJSONKeysPinned pins every key of every endpoint. A failure here means the
+// /api/v1 contract changed: add a new key on purpose (and update the dashboard),
+// never rename or drop one inside v1.
+func TestJSONKeysPinned(t *testing.T) {
+	srv, _ := newTestServer(t, 300, 3)
+	cases := map[string][]string{
+		api.PathIntervals: {
+			"intervals", "intervals[].active_j", "intervals[].cpus", "intervals[].event", "intervals[].functions",
+			"intervals[].health", "intervals[].health.cpu_samples", "intervals[].health.dropped", "intervals[].health.idle",
+			"intervals[].health.missing_stacks", "intervals[].health.stack_errors", "intervals[].idle_exceeds_package",
+			"intervals[].idle_j", "intervals[].idle_watts", "intervals[].interval_ms", "intervals[].invariant_err_uj",
+			"intervals[].invariant_ok", "intervals[].package_j", "intervals[].processes", "intervals[].processes[].comm",
+			"intervals[].processes[].energy_j", "intervals[].processes[].pct", "intervals[].processes[].pid",
+			"intervals[].seq", "intervals[].source", "intervals[].time", "intervals[].unattributed_j", "latest_seq",
+		},
+		api.PathFunctions: append([]string{
+			"count", "functions", "functions[].comm", "functions[].function", "functions[].module", "functions[].pid",
+			"functions[].rank", "functions[].self_j", "functions[].self_pct", "functions[].total_j", "functions[].total_pct",
+		}, windowKeys...),
+		api.PathProcesses: append([]string{
+			"count", "processes", "processes[].comm", "processes[].energy_j", "processes[].pct", "processes[].pid",
+		}, windowKeys...),
+		api.PathFlame: append([]string{
+			"count", "stacks", "stacks[].comm", "stacks[].energy_j", "stacks[].frames", "stacks[].pid",
+		}, windowKeys...),
+		api.PathEndpoints: {"endpoints", "note"},
+		api.PathHealth: {
+			"cpus", "event", "freq_hz", "held", "idle_source", "idle_watts", "interval_ms", "keep", "last_error",
+			"last_interval", "last_seq", "sampler", "sampler.cpu_samples", "sampler.dropped", "sampler.idle",
+			"sampler.missing_stacks", "sampler.stack_errors", "skipped", "source", "status", "version",
+		},
+	}
+	for path, want := range cases {
+		sort.Strings(want)
+		got := keyPaths(get(t, srv, path, 200, nil))
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("%s keys:\n got %v\nwant %v", path, got, want)
+		}
+	}
+	var e any
+	e = get(t, srv, api.PathFunctions+"?n=x", 400, nil)
+	if got := keyPaths(e); strings.Join(got, ",") != "error" {
+		t.Errorf("error keys: %v", got)
+	}
+}
+
+// TestConcurrentReads reads every endpoint from many goroutines while a collector
+// pushes into a small ring that keeps wrapping. Run with -race.
+func TestConcurrentReads(t *testing.T) {
+	ring := NewRing[Interval](8)
+	h := NewServer(ring, testInfo, nil)
+	ivs := scriptedRun(200)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for _, iv := range ivs {
+			ring.Push(iv)
+		}
+	}()
+	paths := []string{
+		api.PathIntervals + "?since=3", api.PathFunctions + "?window=5s", api.PathProcesses,
+		api.PathFlame + "?window=all", api.PathEndpoints, api.PathHealth,
+	}
+	for g := 0; g < 6; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := 0; i < 60; i++ {
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, httptest.NewRequest("GET", paths[(g+i)%len(paths)], nil))
+				if rec.Code != 200 {
+					t.Errorf("%s: %d", paths[(g+i)%len(paths)], rec.Code)
+					return
+				}
+				var w struct {
+					Window *api.Window `json:"window"`
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &w); err != nil {
+					t.Error(err)
+					return
+				}
+				if w.Window != nil && !w.Window.InvariantOK {
+					t.Errorf("invariant flagged under concurrency: %+v", w.Window)
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+}

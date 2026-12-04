@@ -70,6 +70,7 @@ type Report struct {
 	TotalWeight uint64 // Σ sample weight (cycles); saturates at MaxUint64
 
 	Functions []FunctionEnergy // sorted by SelfUJ, then TotalUJ, descending
+	Stacks    []StackEnergy    // folded stacks, sorted by EnergyUJ descending
 	Processes []ProcessEnergy  // sorted by EnergyUJ descending
 	Cgroups   []CgroupEnergy   // sorted by EnergyUJ descending
 }
@@ -85,6 +86,17 @@ type FunctionEnergy struct {
 	TotalUJ float64
 	// SelfWeight and TotalWeight are the matching cycle weights.
 	SelfWeight, TotalWeight uint64
+}
+
+// StackEnergy is one folded stack of one process: the energy of every sample whose
+// stack resolves to the same function names (flame graph input). Frames run from the
+// root to the leaf; the leaf is the function that gets this energy as self, so
+// Σ Stacks[i].EnergyUJ == Σ Functions[i].SelfUJ.
+type StackEnergy struct {
+	TGID     uint32
+	Frames   []string
+	EnergyUJ float64
+	Weight   uint64
 }
 
 // ProcessEnergy is the estimated energy of one process (all its threads).

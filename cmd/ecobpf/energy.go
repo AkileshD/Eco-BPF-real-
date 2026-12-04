@@ -39,16 +39,12 @@ var (
 
 // energyOptions are the parsed flags of `ecobpf energy`.
 type energyOptions struct {
-	sf         sourceFlags
-	json       bool
-	count      int
-	freq       int
-	n          int
-	pid        uint32
-	comm       string
-	event      sampler.Event
-	idleWatts  float64 // < 0: not given
-	idleSource string  // where the idle watts came from, for the header
+	pipelineFlags
+	json  bool
+	count int
+	n     int
+	pid   uint32
+	comm  string
 }
 
 // runEnergy is `ecobpf energy`: every interval it reads RAPL and drains the sampler,
@@ -57,24 +53,18 @@ type energyOptions struct {
 func runEnergy(args []string, stdout, stderr io.Writer) int {
 	fl := flag.NewFlagSet("energy", flag.ContinueOnError)
 	var o energyOptions
-	o.sf.register(fl) // -interval, -max-watts, -mock-watts
+	o.pipelineFlags.register(fl) // -interval, -max-watts, -mock-watts, -freq, -event, -idle-watts
 	fl.BoolVar(&o.json, "json", false, "print one JSON object per interval instead of a table")
 	fl.IntVar(&o.count, "count", 0, "stop after this many intervals (0 = run until interrupted)")
-	fl.IntVar(&o.freq, "freq", sampler.DefaultFreqHz, "samples per second per CPU")
-	eventName := fl.String("event", "auto", "perf event: auto (cycles, fall back to cpu-clock), cycles or cpu-clock")
 	fl.IntVar(&o.n, "n", 10, "rows to show per interval")
 	pid := fl.Int("pid", 0, "only show this process (pid = TGID); 0 = all")
 	fl.StringVar(&o.comm, "comm", "", "only show processes with this command name (as in /proc/<pid>/comm)")
-	fl.Float64Var(&o.idleWatts, "idle-watts", -1, "idle power in watts (default: from calibration.json, see ecobpf calibrate)")
 	if !parseFlags(fl, args, stderr, func() error {
-		if err := o.sf.validate(); err != nil {
+		if err := o.pipelineFlags.validate(); err != nil {
 			return err
 		}
 		if o.count < 0 {
 			return errors.New("-count must be >= 0")
-		}
-		if o.freq < 1 {
-			return errors.New("-freq must be >= 1")
 		}
 		if o.n < 1 {
 			return errors.New("-n must be >= 1")
@@ -83,41 +73,24 @@ func runEnergy(args []string, stdout, stderr io.Writer) int {
 			return fmt.Errorf("-pid %d is not a valid pid", *pid)
 		}
 		o.pid = uint32(*pid)
-		var err error
-		o.event, err = sampler.ParseEvent(*eventName)
-		return err
+		return nil
 	}) {
 		return 2
 	}
-	warn := newWarner(stderr)
-	o.idleWatts, o.idleSource = idleWatts(o.idleWatts, warn)
-
-	s, sym, comm, err := openEnergySampler(o, stderr)
+	p, err := openPipeline(o.pipelineFlags, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "ecobpf energy: %v\n", err)
 		return 1
 	}
-	defer s.Close()
-	m, srcName, err := openEnergyMeter(&o.sf)
-	if err != nil {
-		fmt.Fprintf(stderr, "ecobpf energy: %v\n", err)
-		return 1
-	}
-	// Drain what the sampler collected before the meter's first reading, so the first
-	// interval's samples and energy cover the same window.
-	if _, err := s.Read(); err != nil {
-		fmt.Fprintf(stderr, "ecobpf energy: %v\n", err)
-		return 1
-	}
+	defer p.Close()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	if !o.json {
 		fmt.Fprintf(stdout, "# energy source %s, idle %.2f W (%s); event %s @ %d Hz on %d CPUs, interval %v\n",
-			srcName, o.idleWatts, o.idleSource, s.Event(), o.freq, len(s.CPUs()), o.sf.interval)
+			p.source, p.idleWatts, p.idleSource, p.s.Event(), o.freq, len(p.s.CPUs()), o.sf.interval)
 		fmt.Fprintln(stdout, "# per-function joules are estimates (cycle share of active package energy)")
 	}
-	ev := s.Event().String()
 	tick := time.NewTicker(o.sf.interval)
 	defer tick.Stop()
 	for i := 0; o.count == 0 || i < o.count; i++ {
@@ -126,39 +99,13 @@ func runEnergy(args []string, stdout, stderr io.Writer) int {
 			return 0
 		case <-tick.C:
 		}
-		// Meter and sampler back to back, so both cover (almost) the same window.
-		r, merr := m.Next()
-		b, err := s.Read()
+		iv, err := p.next(energy.Options{PID: o.pid, Comm: o.comm, N: o.n})
+		if errors.Is(err, rapl.ErrImplausible) {
+			continue // skipped; next printed the warning
+		}
 		if err != nil {
 			fmt.Fprintf(stderr, "ecobpf energy: %v\n", err)
 			return 1
-		}
-		if errors.Is(merr, rapl.ErrImplausible) {
-			// The meter moved its baseline on; this interval's samples are dropped too.
-			fmt.Fprintf(stderr, "warn: interval skipped: %v\n", merr)
-			continue
-		}
-		if merr != nil {
-			fmt.Fprintf(stderr, "ecobpf energy: %v\n", merr)
-			return 1
-		}
-		sym.Refresh()
-		res := energy.Compute(energy.Input{
-			Start: r.At.Add(-r.Dt), End: r.At, PackageUJ: r.DeltaUJ,
-			IdleWatts: o.idleWatts, Samples: b.Samples(),
-		}, sym, comm, energy.Options{PID: o.pid, Comm: o.comm, N: o.n})
-
-		h := healthOf(b)
-		warn.warnHealth(h)
-		if !res.InvariantOK {
-			warn.warnOnce("invariant", fmt.Sprintf("invariant violated: Σ self + unattributed differs from active (%.6f J) by %.3g µJ (shown once)", res.ActiveJ, res.InvariantErrUJ))
-		}
-		if res.IdleExceedsPackage {
-			warn.warnOnce("idle-exceeds", fmt.Sprintf("idle baseline (%.2f W) is above package power; active energy clamped to 0. Re-run ecobpf calibrate (shown once)", o.idleWatts))
-		}
-		iv := energyInterval{
-			Time: r.At, IntervalMS: r.Dt.Milliseconds(), Event: ev, CPUs: len(s.CPUs()),
-			Source: srcName, IdleWatts: o.idleWatts, health: h, Result: res,
 		}
 		if o.json {
 			if err := json.NewEncoder(stdout).Encode(iv); err != nil {
@@ -204,7 +151,7 @@ func idleWatts(flagW float64, warn warner) (float64, string) {
 
 // openEnergySampler opens the eBPF sampler and the host symbolizer. With -mock-watts
 // on a system without eBPF (the Mac), it uses a built-in fake workload instead.
-func openEnergySampler(o energyOptions, stderr io.Writer) (sampler.Sampler, energySymbolizer, top.CommFunc, error) {
+func openEnergySampler(o pipelineFlags, stderr io.Writer) (sampler.Sampler, energySymbolizer, top.CommFunc, error) {
 	s, err := openSampler(sampler.Config{
 		FreqHz: o.freq,
 		Event:  o.event,

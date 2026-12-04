@@ -1,0 +1,185 @@
+// Package api holds the wire types of EcoBPF's versioned JSON API (/api/v1) and a
+// small read-only client for it. It only needs the standard library, so tools that
+// talk to the agent (the dashboard's tests, On Campus's Staff Room) can import it
+// without pulling in eBPF code.
+//
+// Every per-function, per-process and per-stack number is an estimate.
+// Energies are in joules unless a key ends in _uj.
+package api
+
+import "time"
+
+// Version is the path prefix of every endpoint.
+const Version = "/api/v1"
+
+// Endpoint paths.
+const (
+	PathIntervals = Version + "/intervals"
+	PathFunctions = Version + "/functions"
+	PathProcesses = Version + "/processes"
+	PathFlame     = Version + "/flame"
+	PathEndpoints = Version + "/endpoints"
+	PathHealth    = Version + "/health"
+)
+
+// Query defaults.
+const (
+	// DefaultWindow is the window of /functions, /processes and /flame when the
+	// request gives none.
+	DefaultWindow = 10 * time.Second
+	// DefaultN is how many rows /functions and /processes return when the request
+	// gives no n.
+	DefaultN = 100
+)
+
+// Health is sampler health for one interval, summed over CPUs.
+type Health struct {
+	CPUSamples    uint64 `json:"cpu_samples"` // non-idle samples
+	Idle          uint64 `json:"idle"`        // samples that hit the idle task
+	Dropped       uint64 `json:"dropped"`     // counts map full
+	StackErrors   uint64 `json:"stack_errors"`
+	MissingStacks int    `json:"missing_stacks"`
+}
+
+// ProcessEnergy is one process's estimated energy.
+type ProcessEnergy struct {
+	PID     uint32  `json:"pid"`
+	Comm    string  `json:"comm"`
+	EnergyJ float64 `json:"energy_j"`
+	Pct     float64 `json:"pct"` // of the shown energy (after filters)
+}
+
+// Interval is one attributed interval as /intervals returns it.
+type Interval struct {
+	Seq        uint64    `json:"seq"`  // 1, 2, 3, ... per agent run; use it as ?since=
+	Time       time.Time `json:"time"` // end of the interval
+	IntervalMS int64     `json:"interval_ms"`
+	Event      string    `json:"event"`
+	Source     string    `json:"source"`
+	CPUs       int       `json:"cpus"`
+	IdleWatts  float64   `json:"idle_watts"`
+	Health     Health    `json:"health"`
+
+	PackageJ           float64 `json:"package_j"`
+	IdleJ              float64 `json:"idle_j"`
+	ActiveJ            float64 `json:"active_j"`
+	UnattributedJ      float64 `json:"unattributed_j"`
+	IdleExceedsPackage bool    `json:"idle_exceeds_package"`
+	InvariantErrUJ     float64 `json:"invariant_err_uj"`
+	InvariantOK        bool    `json:"invariant_ok"`
+
+	Functions int             `json:"functions"` // functions attributed in this interval
+	Processes []ProcessEnergy `json:"processes"` // all processes, by energy descending
+}
+
+// IntervalsResponse is GET /intervals?since=.
+type IntervalsResponse struct {
+	LatestSeq uint64     `json:"latest_seq"` // 0 before the first interval
+	Intervals []Interval `json:"intervals"`  // oldest first
+}
+
+// Filter echoes the pid/comm filter of a request. Filters only choose what is shown:
+// energy is always split over all samples.
+type Filter struct {
+	PID  uint32 `json:"pid"`  // 0 = all
+	Comm string `json:"comm"` // "" = all
+}
+
+// Window describes the intervals a /functions, /processes or /flame answer sums over.
+// An interval belongs to the window when its midpoint is within Seconds of the end of
+// the newest interval.
+type Window struct {
+	Seconds   float64   `json:"seconds"`   // requested window length
+	Intervals int       `json:"intervals"` // intervals summed
+	FirstSeq  uint64    `json:"first_seq"`
+	LastSeq   uint64    `json:"last_seq"`
+	From      time.Time `json:"from"` // start of the oldest interval summed
+	To        time.Time `json:"to"`   // end of the newest
+	Filter    Filter    `json:"filter"`
+
+	PackageJ      float64 `json:"package_j"`
+	IdleJ         float64 `json:"idle_j"`
+	ActiveJ       float64 `json:"active_j"`
+	UnattributedJ float64 `json:"unattributed_j"`
+	ShownJ        float64 `json:"shown_j"` // energy of the processes that pass the filter
+
+	// InvariantErrUJ is Σ self (all functions, unfiltered) + unattributed − active
+	// over the window, in µJ. InvariantOK is false when it is outside 1e-9 relative.
+	InvariantErrUJ float64 `json:"invariant_err_uj"`
+	InvariantOK    bool    `json:"invariant_ok"`
+}
+
+// Function is one function of one process, summed over a window.
+type Function struct {
+	Rank     int     `json:"rank"`
+	SelfJ    float64 `json:"self_j"`
+	TotalJ   float64 `json:"total_j"`
+	SelfPct  float64 `json:"self_pct"` // of Window.ShownJ
+	TotalPct float64 `json:"total_pct"`
+	Function string  `json:"function"`
+	Module   string  `json:"module"`
+	PID      uint32  `json:"pid"`
+	Comm     string  `json:"comm"`
+}
+
+// FunctionsResponse is GET /functions?window=&pid=&comm=&n=.
+type FunctionsResponse struct {
+	Window    Window     `json:"window"`
+	Count     int        `json:"count"`     // functions before the n cut
+	Functions []Function `json:"functions"` // by self, then total, descending
+}
+
+// ProcessesResponse is GET /processes?window=&pid=&comm=&n=.
+type ProcessesResponse struct {
+	Window    Window          `json:"window"`
+	Count     int             `json:"count"` // processes before the n cut
+	Processes []ProcessEnergy `json:"processes"`
+}
+
+// Stack is one folded stack of one process, summed over a window.
+type Stack struct {
+	PID     uint32   `json:"pid"`
+	Comm    string   `json:"comm"`
+	Frames  []string `json:"frames"` // root first, leaf last; the leaf gets EnergyJ as self
+	EnergyJ float64  `json:"energy_j"`
+}
+
+// FlameResponse is GET /flame?window=&pid=&comm=. Σ stacks energy_j over all
+// processes = Σ self of all functions.
+type FlameResponse struct {
+	Window Window  `json:"window"`
+	Count  int     `json:"count"`
+	Stacks []Stack `json:"stacks"` // by energy descending
+}
+
+// EndpointsResponse is GET /endpoints. Empty until endpoint attribution (S12).
+type EndpointsResponse struct {
+	Endpoints []any  `json:"endpoints"`
+	Note      string `json:"note"`
+}
+
+// HealthResponse is GET /health.
+type HealthResponse struct {
+	Status     string  `json:"status"` // "ok", or "waiting" before the first interval
+	Version    string  `json:"version"`
+	Event      string  `json:"event"`
+	Source     string  `json:"source"`
+	IdleWatts  float64 `json:"idle_watts"`
+	IdleSource string  `json:"idle_source"` // -idle-watts, a calibration.json path, or none
+	FreqHz     int     `json:"freq_hz"`
+	CPUs       int     `json:"cpus"`
+	IntervalMS int64   `json:"interval_ms"` // configured
+	Keep       int     `json:"keep"`        // ring buffer capacity (intervals)
+	Held       int     `json:"held"`        // intervals in the ring now
+
+	LastSeq      uint64     `json:"last_seq"`
+	LastInterval *time.Time `json:"last_interval"` // null before the first interval
+	Sampler      Health     `json:"sampler"`       // of the newest interval
+	Skipped      uint64     `json:"skipped"`       // implausible RAPL intervals dropped
+	LastError    string     `json:"last_error"`
+}
+
+// Error is the body of every non-200 answer.
+type Error struct {
+	Error string `json:"error"`
+}
