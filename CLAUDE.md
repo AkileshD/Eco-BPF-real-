@@ -1,6 +1,6 @@
 # CLAUDE.md — EcoBPF
 
-Read this, then `STATE.md`, then `PLAN.md`, at the start of every session.
+Read this, then `STATE.md`, then `PLAN.md` (and `VICTUS.md` on the Victus), at the start of every session.
 
 ## What we are building
 EcoBPF: a privileged Linux agent that estimates **joules per native function** system-wide.
@@ -12,15 +12,21 @@ Final-year project + paper. First review: ~2 weeks from 2026-12-03. Final review
 - Start of session: restate the session goal and its "Done when" in 3 lines, then work.
 - End of session, always:
   1. `make check` passes (fmt, vet, tests, build for linux/amd64 and darwin).
-  2. Update `STATE.md`: move the session to Done, add notes and decisions, set "Next session".
-  3. If the session needs real hardware, write the exact **Victus check** commands into `STATE.md`.
-  4. Commit with the message `S<n>: <summary>`.
+  2. Update `STATE.md`: move the session to Done (say which machine did it), add notes and decisions, set "Next session".
+  3. If the session needs real hardware and did not run on the Victus, add a **Victus task** (exact commands + pass criteria) to `VICTUS.md` and list it in `STATE.md`.
+  4. Commit with the message `S<n>: <summary>` (Victus tasks: `V<n>: <summary>`), then push.
+- **Two machines (Mac and Victus), one repo.** Each runs its own Claude Code sessions.
+  - Pull before starting (`git pull`), and push at the end of every session.
+  - One session per machine at a time. Every `PLAN.md` session names its machine: `Mac`, `Victus` or `Either`.
+  - Never both machines on the same files. Claim your session and its files in `STATE.md` → "In progress" (commit + push) before starting; if the other machine holds files you need, pick other work.
+  - `STATE.md` is the handoff: notes, decisions, findings and "Next session" go there, not into chat.
+  - Every Done entry names the machine, e.g. `**S11 (2026-12-06, Mac):**`.
 - Ask before: adding a dependency, changing a locked decision, changing a data contract below.
 
 ## Machines
 - **Mac (dev):** all userspace code, tests and the mock energy source. eBPF cannot run here.
 - **GitHub CI (ubuntu, x86_64):** builds everything, including eBPF codegen. It is the source of truth for "it compiles on Linux".
-- **Victus (test only, available later):** bare-metal Linux 5.15+, real RAPL and PMU. Not reachable now. Hardware sessions are finished to "CI green + mocks pass", and their Victus checks are **queued** in `STATE.md` → "Victus queue". They will be run later in one batch, with the output pasted into "Victus log". Never assume a Victus result. How to run checks: see `VICTUS.md`.
+- **Victus:** bare-metal Linux 5.15+, real RAPL and PMU. Runs its own Claude Code sessions on this repo. It takes any `PLAN.md` session tagged `Victus` or `Either` and the Victus tasks in `VICTUS.md`, and fixes eBPF, sampler, RAPL and Linux-only bugs itself, verified on the hardware (`make check` + the real sampler, no mock watts). Never assume a Victus result: only results a Victus session recorded in `STATE.md` count. Setup and session guide: `VICTUS.md`.
 
 ## Locked decisions (don't change without asking)
 1. Userspace: **Go** + `github.com/cilium/ebpf` (`bpf2go`). The eBPF program is C (CO-RE, `vmlinux.h`).
@@ -71,8 +77,8 @@ scripts/doctor.sh    hardware/permission report
 
 ## Rules
 - Linux-only code behind `//go:build linux`. A stub keeps the Mac build green.
-- Generated eBPF artifacts are produced on Linux (CI job or Linux VM) and committed, so the Mac can build without clang.
+- Generated eBPF artifacts are produced on Linux (CI job, Linux VM or the Victus) and committed, so the Mac can build without clang.
 - Every per-function number is an **estimate**. Never write "measured" in output, docs or comments.
 - On Campus variants are compiled into the binary and picked by a registry at call time. Never load or run code at runtime (no admin-typed snippets, no plugins).
 - Prefer small, readable code. Students must be able to explain every file in a review.
-- Never touch RAPL or bpf code paths without a test or an explicit Victus check.
+- Never touch RAPL or bpf code paths without a test or a check on the Victus (run there, or added as a Victus task).

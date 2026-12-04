@@ -1,6 +1,8 @@
 # STATE.md — living project state (update at the end of every session)
 
-**Last updated:** 2026-12-04 · **Current milestone:** M5 · **Next session:** S11 (U): dashboard (live table, endpoint view, flamegraph; read-only panel with On Campus's active variant and its joules)
+**Last updated:** 2026-12-04 · **Current milestone:** M5 · **Next session:** Mac: S11 (Either): dashboard, per PLAN.md → "S11 dashboard design" · Victus: V1–V9 (VICTUS.md §4), fixing what fails
+
+**In progress** _(claim before starting, clear when done; see CLAUDE.md "Two machines")_: Mac: — · Victus: —
 
 ## Context (short)
 - Goal: function-level energy attribution on Linux via eBPF stack sampling + RAPL. Always-on, no app changes.
@@ -15,7 +17,7 @@ Run the demo app under load and show a live table + flamegraph of joules per fun
 - [ ] Victus CPU: Intel or AMD? (`lscpu | head -20`; answered by the S2 `make doctor` Victus check). AMD RAPL is less accurate, which changes how strong our claims can be.
 - [x] Mac: Apple Silicon (arm64, `uname -m`). Linux VM option, if needed: OrbStack/Lima arm64. Note: the Victus is x86_64, so VM tests won't cover x86 RAPL/PMU.
 - [x] GitHub repo created and pushed (owner/name: AkileshD/Eco-BPF-real-)
-- [ ] Dashboard v1 tech: proposed = static page embedded in the Go binary + d3-flame-graph; React later. Confirm.
+- [x] Dashboard v1 tech: static page embedded in the Go binary, no JS framework, our own SVG flamegraph (no d3-flame-graph). See PLAN.md → "S11 dashboard design".
 - [ ] Reference fixes for slides: [1] [2] [4] [5] [7] (see the Brief doc)
 
 ## Done
@@ -34,7 +36,7 @@ Run the demo app under load and show a live table + flamegraph of joules per fun
   - `ecobpf doctor [-root DIR]`, `scripts/doctor.sh` (Go checks plus uname, lscpu, governor, charger, temperature for Victus logs), `make doctor`.
   - No dependencies added.
 
-- **S3 (2026-12-03):** sysfs RAPL source, `ecobpf power`, `ecobpf calibrate`. Done to "mocks pass + make check on the Mac". CI green (8fbcad7). Victus checks are queued.
+- **S3 (2026-12-03):** sysfs RAPL source, `ecobpf power`, `ecobpf calibrate`. Done to "mocks pass + make check on the Mac". CI green (8fbcad7). Victus tasks V2, V3.
   - `rapl.Sysfs` (no build tag, works over an `fs.FS` rooted at `/`): lists `/sys/class/powercap` and keeps zones whose `name` matches `package-N`. Skips `intel-rapl-mmio:*` (it repeats package-0 on many Intel laptops) and duplicate names. With more than one package it sums them through a virtual counter: each read adds every zone's wrap-fixed `Delta`, and the result wraps at the sum of the zone ranges. A failed read leaves the state unchanged. Unreadable `energy_uj` → error that says "run as root".
   - `rapl.Open()`: `open_linux.go` = `NewSysfs(os.DirFS("/"))`. `open_other.go` returns `ErrUnsupported` ("no RAPL on darwin").
   - `rapl.Meter`: one reading → `Delta` → `CheckPlausible` on every interval. An implausible interval (reset, zero dt) returns `ErrImplausible` but moves the baseline on. A failed read keeps the baseline. `DefaultMaxWatts = 500`.
@@ -52,7 +54,7 @@ Run the demo app under load and show a live table + flamegraph of joules per fun
   - Tests: a table of 14 cases (single stack, self vs total, recursion, kernel frames, kernel thread, empty stacks, idle > pkg, Σw = 0, roll-ups, ...), plus 500 random intervals (seeded) for the invariant. The invariant check: Σ self + unattributed = active within min(1 µJ, 1e-9 relative). The process and cgroup sums are checked the same way, and self ≤ total ≤ active for every function.
   - No dependencies added. No Victus check needed (pure code).
 
-- **S5 (2026-12-03):** eBPF sampler, Linux loader + stub, bpf2go codegen in CI, `ecobpf top -raw`. Done to "make check on the Mac + loads in a Linux VM". CI has run on it since (the S6 fix below came from a CI failure on 78caf3e). Victus check queued (item 4).
+- **S5 (2026-12-03):** eBPF sampler, Linux loader + stub, bpf2go codegen in CI, `ecobpf top -raw`. Done to "make check on the Mac + loads in a Linux VM". CI has run on it since (the S6 fix below came from a CI failure on 78caf3e). Victus task V4.
   - `internal/bpf/sampler.bpf.c`: `SEC("perf_event") on_sample`. Key = `struct sample_key` exactly as in the data contract; value += `ctx->sample_period`. Maps: `counts` (HASH, 16384), `stacks` (STACK_TRACE, 16384 × 127 frames), `stats` (PERCPU_ARRAY: samples, weight, idle, dropped, stack_errors, as running totals). Idle (pid 0) is counted in `stats.idle` and skipped. License "GPL" (bpf_get_stackid is GPL-only).
   - `vmlinux.h` is vendored at `internal/bpf/include/vmlinux.h` (not directly in `internal/bpf/` as the CLAUDE.md layout shows), pinned from libbpf/vmlinux.h `x86/vmlinux_6.19.h` @ `c3291284` (see `include/README.md`). Its anonymous struct members need `-Wmissing-declarations` muted around the include.
   - **Generated files are committed** (`sampler_x86_bpfel.go` + `.o`), so the Mac builds without clang. Made with `make generate-docker` (ubuntu:24.04, clang 18.1.3, libbpf-dev, bpf2go v0.22.0). On Linux: `make generate`. bpf2go runs as a Go tool (`tool` line in go.mod, `go tool bpf2go`). Only `-target amd64`; the loader is `linux && amd64`, and the stub (`ErrUnsupported`) covers everything else.
@@ -76,7 +78,7 @@ Run the demo app under load and show a live table + flamegraph of joules per fun
   - **S6 fix (2026-12-03):** CI failed on 78caf3e. The tests passed on the Mac's Go 1.27.4 but failed on CI's Go 1.25.0 (the go.mod version): Go ≤ 1.25 PIE binaries have no `.gopclntab` section; the pclntab sits in `.data.rel.ro.gopclntab`. That matters on the Victus too (Ubuntu builds are often PIE). The pclntab is now found in this order: section name (`.gopclntab`, `.data.rel.ro.gopclntab`), then the `runtime.pclntab`/`runtime.epclntab` symbols, then a scan of alloc, non-exec PROGBITS sections for the header magic (Go 1.2/1.16/1.18/1.20+). Scan matches are checked before gosym sees them (pad bytes, quantum, ptrsize, nfunc ≤ len/8, offsets inside the data), because a random match with a huge nfunc made gosym allocate gigabytes. Every candidate must then parse (a gosym panic counts as a failure) and have its first and last function entries inside `.text`. `TestPclntabFinders` runs each finder alone on all 4 build variants, so every fallback is tested on any Go version. `TestPclntabCandidates` checks the scan with decoy headers. Coverage 95.1%.
   - `make check` now includes `test-min`: `GOTOOLCHAIN=go<go.mod version> go test -race ./...`. It is skipped when the host Go already is that version (CI), so tests don't run twice. The first run downloads that toolchain once. Both `make check` and `GOTOOLCHAIN=go1.25.0 make check` pass on the Mac.
 
-- **S7 (2026-12-03):** `ecobpf top` full view: sampler → symbolizer → top-N functions by cycle share (no energy; S9). Done to "make check + CLI end to end with a fake sampler and fake symbolizer + Docker VM run with cpu-clock". Victus check queued (item 5).
+- **S7 (2026-12-03):** `ecobpf top` full view: sampler → symbolizer → top-N functions by cycle share (no energy; S9). Done to "make check + CLI end to end with a fake sampler and fake symbolizer + Docker VM run with cpu-clock". Victus task V5.
   - New package `internal/top` (not in the CLAUDE.md layout): `Aggregate(samples, sym, comm, Options) Table` is pure (no I/O) and 100% covered. Same self/total rule as attrib (self = leaf, total once per stack; kernel part below the user part, so a non-empty kernel stack makes `[kernel]` the leaf). Rows are keyed by (pid, function, module), sorted by self, then total, then pid and name. Percentages are of the *shown* weight (after -pid/-comm), so `-pid X` matches `perf top -p X`. `Options`: `KernelDetail`, `PID` (TGID), `Comm`, `N`. `ProcComm(fsys)` reads `/proc/<pid>/comm` ("?" if gone); Aggregate caches it per call. S9/S10 can reuse `Table`/`Row` (they have JSON tags).
   - Why not attrib for this: attrib keys functions by name only and collapses kernel frames; `top` needs the module column and `-kernel-detail`. Both use `attrib.LookupAddr`, so frame naming cannot drift apart.
   - **addr−1 (S6 backlog, done):** `attrib.LookupAddr(addr, i)` returns `addr−1` for frames above the leaf (return addresses) and the exact address for frame 0. attrib's frame walk and `top` both use it, for user and kernel stacks. Frame 0 of the user stack stays exact even under a kernel stack (it is the interrupted user IP, not a return address). attrib's `Raw` symbolizer now names caller frames by `addr−1`. attrib's test symbolizer resolves small address ranges; new tests use an exact-only symbolizer where the return address is the next function's first byte. `TestBusyloopThroughResolver` does the same with the real busyloop ELF and the real `symbol.Resolver` (return address = entry of the function after `main.round`; as is it names the wrong function, minus one it names `main.round`).
@@ -88,7 +90,7 @@ Run the demo app under load and show a live table + flamegraph of joules per fun
   - **Finding: `main.round` (hot's and warm's direct caller) never appears.** Most likely cause: Go does not set up a frame pointer in leaf functions with no stack frame (hot and warm are such leaves), so at a sample inside them RBP still points at round's frame, and the first return address the kernel's frame-pointer walk reads is round's return into main.main. The direct caller of a frameless leaf is skipped. Self numbers are not affected (the leaf comes from the IP); only that caller's total is. perf's frame-pointer mode (`perf record -g`) has the same gap, so the Victus comparison should show it too. See the Backlog.
   - No dependencies added (`text/tabwriter`, `encoding/json` are standard library). Coverage: top 100%, attrib 100%, cmd 94.6%.
 
-- **S9 (2026-12-04):** `ecobpf energy`: RAPL + sampler + symbolizer → `attrib` per interval, joules per function. Done to "make check + `ecobpf energy -mock-watts 15` on the Mac with a fake workload + CLI end to end with a fake sampler, scripted RAPL and a fake symbolizer". Victus check queued (item 6).
+- **S9 (2026-12-04):** `ecobpf energy`: RAPL + sampler + symbolizer → `attrib` per interval, joules per function. Done to "make check + `ecobpf energy -mock-watts 15` on the Mac with a fake workload + CLI end to end with a fake sampler, scripted RAPL and a fake symbolizer". Victus task V6.
   - New package `internal/energy` (not in the CLAUDE.md layout): `Compute(Input, symbol.Symbolizer, top.CommFunc, Options) Result` is the pure per-interval pipeline (no I/O), 100% covered. S10's API should call it. `Input` = Start/End, PackageUJ (wrap-fixed delta from `rapl.Meter`), IdleWatts, samples. It calls `attrib.Attribute` unchanged, keeps the full `attrib.Report` (µJ, `json:"-"`) and adds the CLI view in joules: rows (rank, self/total J, self/total %, function, module, pid, comm), processes, `shown_j`, `functions`. `CheckInvariant(report)`: Σ self + unattributed − active within 1e-9 relative (floor 1e-6 µJ, summed smallest first).
   - Module column: attrib keys functions by (tgid, name) and has no module, so `energy` passes attrib a recording adapter that remembers the module of every name it resolves. If one process has the same name in two modules, the first module seen is shown (attrib merges their energy anyway). `[kernel]` → module `[kernel]`; `[unknown]` → `-`.
   - Filters (`-pid`, `-comm`) only pick rows. Energy is always split over all samples (the invariant is checked on the whole report). Percentages are of the shown energy (`shown_j`), like `top`'s % of shown weight.
@@ -101,7 +103,7 @@ Run the demo app under load and show a live table + flamegraph of joules per fun
   - CI `bpf` job: new informational step runs busyloop + `sudo ecobpf energy -event cpu-clock -mock-watts 20 -idle-watts 5 -comm busyloop` on the x86 runner (no RAPL there). It greps for `main.hot`/`main.warm` and fails on `invariant violated`.
   - No dependencies added. Coverage: energy 100%, sampler 100%, symbol 95.2%, cmd 94.7%.
 
-- **S8a (2026-12-04):** On Campus core in `demo/app` (`make demo` → `bin/oncampus`). Done to "make check + all 5 features checked by hand in the browser pane on the Mac". Victus check queued (item 7).
+- **S8a (2026-12-04):** On Campus core in `demo/app` (`make demo` → `bin/oncampus`). Done to "make check + all 5 features checked by hand in the browser pane on the Mac". Victus task V7.
   - **Dependencies (approved):** `modernc.org/sqlite v1.59.0` (pure Go, CGO stays off; brings modernc.org/libc, mathutil, memory, go-humanize, uuid, go-isatty, go-strftime, bigfft) and `golang.org/x/crypto v0.55.0` (bcrypt). Pinned: these are the newest versions whose go.mod says `go 1.25`. `@latest` (sqlite v1.64.0, crypto v0.59.0) would raise our `go` line to 1.26, which changes what CI, `test-min` and VICTUS.md install. `golang.org/x/sys` went from v0.43.0 to v0.47.0 as a side effect (the sampler uses it; `GOOS=linux go vet` and the tests pass).
   - Layout (CLAUDE.md shows only `demo/app/`): `main.go` (flags `-addr 127.0.0.1:8080`, `-db` = temp file removed on exit), `store` (schema, `Open`, deterministic `Seed`), one package per feature (`auth`, `search`, `attendance`, `report`, `notices`), `web` (routes, handlers, `html/template`, inline SVG charts, embedded `templates/` and `static/` (style.css, crest.svg)). No JavaScript at all.
   - **Hot functions** (one version each, all `//go:noinline` so they are always their own frame: the first build inlined the one-line `auth.CheckPassword` into `Login`): `auth.CheckPassword` (bcrypt cost 10, ~48 ms per login on the Mac), `search.Rank` (BM25 over all 400 docs, re-tokenized every call, ~3 ms), `attendance.Mark` (one write transaction, ~2 ms), `report.Build` (row-by-row: one query per student and per class day; course ~3.5 ms, college ~51 ms on the M-series Mac), `notices.Latest` (one indexed query, ~0.5 ms). On 500 students the college report costs about as much as a login. S8b's data size knob (5,000 / 50,000) is what makes reports clearly the heaviest.
@@ -113,7 +115,7 @@ Run the demo app under load and show a live table + flamegraph of joules per fun
   - Tests (httptest + temp SQLite, bcrypt at cost 4 in tests): all 5 features, including permissions (students get 403 on staff pages), the redirect-to-login-and-back flow, 404/400 paths, and search page order = `search.Rank` order. Also: seed determinism (same seed → same digest of every table, other seed → different), full-size counts, `ClassDates` skips weekends, `Open` never touches foreign files, search ranking order on a 4-document fixture (title boost, ties by id, stop words, limit), `report.Build` against direct SQL aggregates, `main` flag/db errors. Coverage: auth 100%, store 93%, report 87%, web 86%, search 82%, main 82%. `attendance` and `notices` are covered through the web tests (no own test files).
   - Checked in the browser pane: notice board, login as teacher → college report (charts, tilted axis labels), course report, roll-call sheet, search results. `go tool nm bin/oncampus` lists all 5 hot functions, `bcrypt.CompareHashAndPassword` and `modernc.org/sqlite/lib._sqlite3VdbeExec`. A linux/amd64 build with CGO off links (static ELF).
 
-- **S10 (2026-12-04):** `ecobpf serve`: collector loop + ring buffer + versioned JSON API under `/api/v1` + a read-only Go client. Done to "make check + `ecobpf serve -mock-watts 15` on the Mac answers every endpoint with data (curl, checked by hand) + end-to-end tests over HTTP with a fake sampler and scripted RAPL". Victus check queued (item 8).
+- **S10 (2026-12-04):** `ecobpf serve`: collector loop + ring buffer + versioned JSON API under `/api/v1` + a read-only Go client. Done to "make check + `ecobpf serve -mock-watts 15` on the Mac answers every endpoint with data (curl, checked by hand) + end-to-end tests over HTTP with a fake sampler and scripted RAPL". Victus task V8.
   - **Folded stacks (S4 backlog, done):** `attrib.Report.Stacks []StackEnergy` (TGID, frame names root→leaf, µJ, weight). Samples whose stacks resolve to the same names in one process are merged; recursion keeps every frame; kernel frames collapse into a `[kernel]` leaf; a frameless sample is `[unknown]`. Σ stacks = Σ self; the attrib invariant test now checks it too (and that every leaf's stacks sum to its self). Internally `frames()` now returns the path and both self/total and stacks come from it, so they cannot disagree. attrib stays 100% covered.
   - **Same pipeline as `energy`:** the per-interval step moved from `runEnergy` into `cmd/ecobpf/pipeline.go` (`pipelineFlags` for -interval -max-watts -mock-watts -freq -event -idle-watts, `openPipeline`, `pipeline.next`). `energy` and `serve` both call it, so they compute exactly the same thing. `next` returns an error wrapping `rapl.ErrImplausible` for a skipped interval. All existing `energy` tests pass unchanged.
   - New package `internal/api` (not in the CLAUDE.md layout): the `/api/v1` wire types and `Client` (`Intervals(since)`, `Functions/Processes/Flame(Query{Window, PID, Comm, N})`, `Endpoints`, `Health`). Standard library only, no eBPF imports, so S8b's Staff Room can import it. Errors carry the server's JSON `error` text.
@@ -127,7 +129,7 @@ Run the demo app under load and show a live table + flamegraph of joules per fun
   - Mac smoke run (`bin/ecobpf serve -mock-watts 15 -addr 127.0.0.1:7071`, curl): all six endpoints 200 with data; `/functions?window=3s` summed 3 intervals, 45.02 J active, main.hot 46.7%; `/flame?comm=busyloop` gave `main.main;main.round;main.hot` and `…;main.warm` at 7:3; bad `window` → 400 with the message; SIGINT exited cleanly.
   - No dependencies added (`net/http`, `encoding/json`). Coverage: attrib 100%, energy 100%, export 99.6%, api 98.0%, cmd 94.6%.
 
-- **S8b (2026-12-04):** Staff Room + variant registry + load generator. Done to "make check + on the Mac, with `ecobpf serve -mock-watts 15` running, a variant swap and a full Compare run in the browser pane". Victus check queued (item 9).
+- **S8b (2026-12-04):** Staff Room + variant registry + load generator. Done to "make check + on the Mac, with `ecobpf serve -mock-watts 15` running, a variant swap and a full Compare run in the browser pane". Victus task V9.
   - **Variant registry** (`demo/app/variant`, new): `Slot[F]` holds the compiled-in variants of one hot function and the active one in an `atomic.Pointer`, so `Get` (once per request) and `Set` are a single atomic load/store; a swap applies to the next request. `Switch` is the slot without its function type (for the Staff Room and Compare). `FuncName` reads a variant's symbol with `runtime.FuncForPC`, which is the pclntab name EcoBPF reports (`github.com/AkileshD/Eco-BPF-real-/demo/app/search.rankNaive`). `web.Registry{Search, Report}` replaces S8a's `web.Hot` (`web.New(db, reg, Options)`).
   - **Search variants** (one file each, all `//go:noinline`, sources shown via `go:embed`): `rankNaive` (S8a's BM25, re-tokenizes every document per call), `rankOptimized` (inverted index + length norms built once per `search.Corpus`), `rankCached` (Optimized + a 512-entry FIFO result cache keyed by query and limit, returns copies). `RankFunc` is now `func(*Corpus, query, limit)`; the server builds one `Corpus` at start and a new one on reseed, so the index is rebuilt and the cache emptied. The search handler no longer reads the notices table per request (the board does not change while the app runs).
   - **Bit-identical scores:** the first Optimized differed from Naive in the last bit on arm64: the compiler fused `f + k1*x` into an FMA in one variant and not the other. The BM25 arithmetic now lives in shared helpers (`idf`, `lenNorm`, `termScore`) and scores are summed term by term in query order in both, so `reflect.DeepEqual` holds on every test query.
@@ -142,7 +144,13 @@ Run the demo app under load and show a live table + flamegraph of joules per fun
   - No dependencies added. Coverage: search 97.3%, variant 94.4%, compare 92.5%, store 92.9%, web 91.1%, report 86.7%, auth 100%, load 94.5%, loadgen 95.3%. `demo/app` main fell to 57% (the listen-and-serve path is not tested).
   - **S8b CI fix (2026-12-04):** CI run #13 (d2e1cfd) failed in `make check` on ubuntu and macos (bpf job green). The job log needs a GitHub sign-in and `gh` is not installed on the Mac, so the failing test was found by stressing locally (`-race -count=8 -cpu 1,2`, Go 1.25.0), not read from the log. Two timing-dependent tests: (1) `TestStaffRoomCompare`: the fake EcoBPF charged per window *second* while Compare ranks per *request*, so the winner depended on each 1 s phase's throughput (8–97 searches under `-race`; Naive "won" once it got >4× Optimized's requests). The fake now samples the search counter every 2 ms and bills a price per search (Naive 2 J, Optimized 0.5 J), the test runs a search-only mix (college reports could stall all 4 users for a whole phase: 0 searches seen once), and it checks J/request against the price (±1.5×) plus the exact energy ÷ window-requests math. (2) `TestSwapUnderLoad`: on 1 CPU the writer did all 2000 swaps before any reader ran ("readers never ran"); readers now each do one `Get` before the swaps start. Run #14 (9501216): ubuntu green, macos still red. Three concurrent `go test -race -count=3 -cpu 1,2 ./...` runs (to imitate the slow 3-vCPU macOS runner) found two more: (3) `TestStaffRoomEcoBPFDown` compared report variants over 1 s phases with the default mix (1 report in 10, college scope): "report phases served nothing" in 10 of 18 runs. It now runs a course-report-only mix. (4) `TestStaffRoomReseed` seeded 500 students (~5.5 s under `-race` on the M-series Mac, against `waitFor`'s 15 s). The test now sets `dataSizes` to {60, 5000, 50000} (same pattern as `minRun`) and takes ~1.1 s. Afterwards, three more concurrent stress runs were clean (22/22 packages each). No production code changed, no timeouts raised. Each fixed test passed 20× on `-cpu 1,2` under `-race`. Lesson for later sessions: tests that drive real load over short windows must pin a mix/size that makes the measured endpoint frequent and cheap, and should be stressed with `-cpu 1` and concurrent runs before the commit.
 
+- **Docs (2026-12-04, Mac):** two machines + S11 dashboard design. No code.
+  - The Victus now runs its own Claude Code sessions on this repo (pull → work → `make check` → commit → push). It fixes eBPF, sampler, RAPL and Linux-only bugs itself, verified on the hardware with the real sampler and no mock watts. Nothing goes back to the Mac for fixing. CLAUDE.md: new "Two machines" rule (pull first, one session per machine, never both on the same files, claim work under "In progress", STATE.md is the handoff, Done entries name the machine); the Machines section and end-of-session steps changed to match.
+  - VICTUS.md rewritten as a session guide: setup (Go, clang, libbpf, bpftool/perf, kernel headers, RAPL permissions, sudo with Claude Code, Docker optional), how a Victus session starts and finishes, the old queue as Victus tasks V1–V9 with pass criteria and where a fix goes, and how to fix on the Victus.
+  - PLAN.md: a Machine column on every session; S11 Either, S12 Victus, Advisor Either (new row, with its kept decisions), S13 Victus, V1–V9 Victus. "S11 dashboard design" replaces the old "Design direction" note.
+
 ## Decisions log
+- 2026-12-04 (docs): **Two machines.** The Victus is a full dev machine for Linux/hardware work, not a check runner: it fixes and verifies hardware bugs itself, and can take any session tagged Victus or Either. Real-joule results (Compare winner, RAPL checks, the fallback recording) only count when a Victus session recorded them. **S11 dashboard:** Hotspot-style single-view UI with a tab bar (Live · Flamegraph · Functions · Processes · Variants · Advisor), minimal by default with detail on demand, dark default + light/projector toggle, amber accent, own SVG flamegraph, no JS framework. **Advisor** decisions kept: local Ollama default, optional server-side API key, preview of what gets sent, explain-only before the review.
 - 2026-12-04 (S8b): Compare counts only the variant's own function (its inclusive `total_j` in On Campus's pid), not the whole process, so work every variant shares (HTTP, templates, logins from the same load) does not dilute the difference. Requests are counted inside EcoBPF's own window (`from`/`to`, interpolated counter samples), and the variant stays active until the agent has published past the run, so energy and requests cover the same seconds. `web.Hot` became `web.Registry` (slots read once per request) instead of closures over a registry. Search variants share a `Corpus` (docs + index + cache) built at start and on reseed; the per-request DB read of the notices table is gone because the board never changes at runtime. Live Staff Room parts are self-reloading iframes, so the site's only script is the 5-click crest. A reseed gates the rest of the site (503 + RWMutex) instead of swapping databases. On the Mac, Compare shows 0 J with a note (the mock agent never sees On Campus); no fake joules are made up for it.
 - 2026-12-04 (S10): API types live in their own stdlib-only package (`internal/api`), so clients never import the agent's eBPF code. The ring keeps every interval unfiltered and filters per request, so one agent serves every view. Windows count back from the newest interval (midpoint rule), not from the wall clock. `since` takes the interval seq, not a time (no clock-format questions, no gaps). The stored interval carries functions and stacks in joules (converted once), and the window invariant is rechecked in joules over the window. `/flame` returns a flat list of folded stacks (root→leaf + J); building the tree is the dashboard's job (S11). The S9 backlog item "store sampler health and the invariant per interval" is done for the ring (each `/intervals` entry has `health`, `invariant_ok`, `invariant_err_uj`); the attrib Report itself still has no health.
 - 2026-12-04 (S8a): `modernc.org/sqlite` over `ncruces/go-sqlite3` (WASM: SQLite would run as JIT code and show as `[unknown] [anon]` in EcoBPF). Module versions are pinned to ones that keep go.mod at `go 1.25.0`. Hot functions carry `//go:noinline` (convention for S8b's variants too) because EcoBPF names an inlined function by its caller. S8a ships the straightforward versions (re-tokenizing BM25, row-by-row report): S8b registers them as Naive / Row-by-row and adds the faster ones. Students "mark attendance" as a self check-in for today; teachers take the full roll call. Every start reseeds from a fixed seed, so every demo run and every Compare starts from the same data.
@@ -158,127 +166,15 @@ Run the demo app under load and show a live table + flamegraph of joules per fun
 - 2026-12-03 (S1): CI runs the same `make check` as the Mac, so a local pass predicts a CI pass. `go vet` also runs with GOOS=linux, so Linux-tagged code gets checked on the Mac.
 - 2026-12-03: Locked decisions 1–6 (see CLAUDE.md). Go + cilium/ebpf; cycles @99 Hz weighted by sample_period; 1 s interval; kernel frames to caller + shown; frame-pointer binaries only; calibrate command for idle.
 
-## Victus queue
-_(checks waiting for hardware access; run in order, top to bottom)_
+## Victus tasks
+_(commands and pass criteria: `VICTUS.md` §4. A Victus session runs a task, fixes what fails, and ticks it here. Vn = the former "Victus queue" item n.)_
+- [ ] V1 S2 doctor · [ ] V2 S3 power · [ ] V3 S3 calibrate · [ ] V4 S5 sampler · [ ] V5 S7 top vs perf
+- [ ] V6 S9 energy · [ ] V7 S8a On Campus frames · [ ] V8 S10 serve · [ ] V9 S8b Compare (real-joule winner)
 
-1. **S2 doctor** (needs Go installed, or copy `bin/ecobpf-linux-amd64` to `bin/ecobpf`):
-   ```sh
-   git pull && make doctor            # as your user: expect rapl WARN "not readable", root WARN
-   sudo scripts/doctor.sh             # as root: expect every line OK (cpu vendor WARN if AMD)
-   ```
-   Paste both outputs. The `lscpu` part answers the Intel/AMD open item.
-2. **S3 power** (machine idle, charger plugged in, then under load; `sudo apt install stress-ng` if missing):
-   ```sh
-   make build
-   ls /sys/class/powercap/; cat /sys/class/powercap/*/name   # which zones exist
-   sudo bin/ecobpf power -count 15                           # idle: expect a few W, steady
-   stress-ng --cpu 0 --timeout 40s &                         # all CPUs busy
-   sleep 5; sudo bin/ecobpf power -count 15                  # expect much higher W
-   wait
-   ```
-   Paste the zone list and both power outputs. Note any `warn: reading skipped` lines.
-3. **S3 calibrate** (close apps, wait ~1 min for the machine to settle):
-   ```sh
-   sudo bin/ecobpf calibrate
-   sudo cat /root/.config/ecobpf/calibration.json
-   ```
-   Paste the JSON. `watts` should be close to the idle numbers from step 2, and `rejected` should be 0.
-
-4. **S5 sampler** (`sudo apt install stress-ng` if missing):
-   ```sh
-   git pull && make build
-   uname -r; ls -l /sys/kernel/btf/vmlinux; cat /proc/sys/kernel/perf_event_paranoid
-   stress-ng --cpu 0 --timeout 25s &
-   sleep 2; sudo bin/ecobpf top -raw -count 5 -n 5           # expect "event cycles", ~99 samples on EVERY cpu, dropped 0
-   wait
-   sudo bin/ecobpf top -raw -count 3 -n 5                    # idle machine: few samples, most counted as idle
-   sudo bin/ecobpf top -raw -event cpu-clock -count 3        # forced fallback: "event cpu-clock", weight ~10101010 ns per sample
-   sudo bin/ecobpf top -raw -event cycles -count 1           # must NOT fail on bare metal
-   sudo go test -count=1 -run TestPrivilegedSmoke -v ./internal/sampler
-   ```
-   Paste everything. Note any `warn:` line (a fallback under `auto` on bare metal is a bug) and any non-zero `dropped`, `stack-errors` or `missing-stacks`.
-
-5. **S7 top** (compare with perf; `perf` comes from `linux-tools-$(uname -r)`, installed in VICTUS.md setup):
-   ```sh
-   git pull && make build busyloop
-   bin/busyloop &                                             # prints "busyloop pid N"
-   sleep 2; sudo bin/ecobpf top -comm busyloop -count 5       # expect event cycles; main.hot ~70%, main.warm ~30% self
-   sudo timeout -s INT 12 perf top -p $(pgrep -x busyloop) --stdio -d 5 -E 10 2>&1 | tail -40   # stops by itself
-   sudo perf record -F 99 -p $(pgrep -x busyloop) -o /tmp/bl.data -- sleep 5 && sudo perf report -i /tmp/bl.data --stdio --no-children 2>/dev/null | grep -v '^#' | head -15
-   sudo bin/ecobpf top -comm busyloop -count 1 -kernel-detail -n 15           # kernel names, not [unknown]
-   sudo bin/ecobpf top -count 2 -n 15                         # whole system: busyloop at the top
-   sudo bin/ecobpf top -comm busyloop -count 2 -json | head -c 1500; echo
-   kill %1
-   ```
-   Paste everything. Check: the same two top functions in ecobpf and perf, ratio roughly 70/30 in both, no `warn:` lines (a kallsyms or missing-stacks warning is worth noting, not a failure).
-
-6. **S9 energy** (do item 3 first, so `/root/.config/ecobpf/calibration.json` exists):
-   ```sh
-   git pull && make build busyloop
-   bin/busyloop &                                             # prints "busyloop pid N"
-   sleep 2; sudo bin/ecobpf energy -comm busyloop -count 5    # expect event cycles, idle W from calibration.json; main.hot ~70%, main.warm ~30% of self J
-   sudo bin/ecobpf energy -count 5 -n 15                      # whole system: busyloop at the top; active J clearly above 0
-   sudo bin/ecobpf energy -count 5 -json > /tmp/energy.json
-   python3 -c 'import json; [print("package %.2f J  idle %.2f J  active %.3f J  sum %.3f J  invariant_ok %s" % (d["package_j"], d["idle_j"], d["active_j"], sum(p["energy_j"] for p in d["processes"]) + d["unattributed_j"], d["invariant_ok"])) for d in map(json.loads, open("/tmp/energy.json"))]'
-   kill %1
-   ```
-   Paste everything. Check: the 70/30 split, `sum` equal to `active` on every line, `invariant_ok True`, and no `warn:` lines (`interval skipped` or `idle baseline ... above package power` are worth noting, not failures).
-
-7. **S8a On Campus frames** (no loadgen yet: a curl loop is the load; needs `curl`):
-   ```sh
-   git pull && make build demo
-   bin/oncampus &                                             # "listening on http://127.0.0.1:8080 (pid N)"
-   sleep 3
-   curl -s -c /tmp/oc.jar -o /dev/null -d username=teacher -d password=teacher http://127.0.0.1:8080/login
-   ( for i in $(seq 150); do curl -s -b /tmp/oc.jar -o /dev/null http://127.0.0.1:8080/reports/college; curl -s -b /tmp/oc.jar -o /dev/null "http://127.0.0.1:8080/search?q=binary+trees"; curl -s -o /dev/null -d username=teacher -d password=teacher http://127.0.0.1:8080/login; done ) &
-   sleep 2; sudo bin/ecobpf top -comm oncampus -count 3 -n 15     # expect named frames, not [unknown]
-   sudo bin/ecobpf energy -comm oncampus -count 3 -n 15
-   wait %2; kill %1
-   ```
-   Paste everything. Check: `report.Build`, `search.Rank` and `auth.CheckPassword` (or bcrypt functions under it) show up by name, with high total %. SQLite work shows as `modernc.org/sqlite/lib.*` names. Note any `[unknown]` rows from the oncampus binary.
-
-8. **S10 serve** (do item 3 first; `curl` and `python3` needed):
-   ```sh
-   git pull && make build busyloop
-   bin/busyloop &                                             # prints "busyloop pid N"
-   sudo -v                                                    # ask for the password now, so the next line can run in the background
-   sudo bin/ecobpf serve > /tmp/serve.out 2>&1 &
-   sleep 12
-   curl -s http://127.0.0.1:7070/api/v1/health; echo                                   # status ok, event cycles, idle_source = the calibration.json path
-   curl -s 'http://127.0.0.1:7070/api/v1/functions?window=10s&comm=busyloop&n=5'; echo # main.hot ~70%, main.warm ~30% self_pct
-   curl -s 'http://127.0.0.1:7070/api/v1/flame?window=10s&comm=busyloop' | head -c 1500; echo
-   curl -s 'http://127.0.0.1:7070/api/v1/functions?window=10s&n=0' | python3 -c 'import json,sys; d=json.load(sys.stdin); w=d["window"]; s=sum(f["self_j"] for f in d["functions"]); print("intervals %d  package %.2f J  active %.3f J  sum %.3f J  invariant_ok %s" % (w["intervals"], w["package_j"], w["active_j"], s + w["unattributed_j"], w["invariant_ok"]))'
-   curl -s 'http://127.0.0.1:7070/api/v1/processes?window=10s&n=5'; echo           # busyloop near the top
-   sudo pkill -INT -f 'bin/ecobpf serve'; sleep 1; cat /tmp/serve.out
-   kill %1
-   ```
-   Paste everything. Check: 10 intervals in the window, the 70/30 split in `/functions`, `main.main;…;main.hot` stacks in `/flame` (note: `main.round` may be missing above `main.hot`, see the S7 finding), `sum` equal to `active` and `invariant_ok True`, and no `warn:` lines in `serve.out` (a missing-stacks warning is worth noting, not a failure).
-
-9. **S8b Staff Room Compare** (do item 3 first; `curl` needed). Runs On Campus, the agent and two Compares through the Staff Room's own forms (the same requests the browser sends), then the CLI load generator:
-   ```sh
-   git pull && make build demo loadgen
-   sudo -v                                                    # ask for the password now, so the next line can run in the background
-   sudo bin/ecobpf serve > /tmp/serve.out 2>&1 &
-   bin/oncampus > /tmp/oncampus.out 2>&1 &
-   sleep 8
-   J=/tmp/oc-admin.jar; U=http://127.0.0.1:8080
-   curl -s -c $J -o /dev/null -d username=admin -d password=admin $U/login
-   curl -s -b $J -o /dev/null -d users=4 -d login=0 -d search=8 -d attendance=1 -d report=1 -d rate=0 -d action=save $U/staff-room/traffic
-   curl -s -b $J -o /dev/null -d pair=search:naive:optimized -d settle=3 -d run=20 $U/staff-room/compare
-   sleep 60; curl -s -b $J "$U/staff-room/live?part=compare" | sed -e 's/<[^>]*>/ /g' | tr -s ' \n' ' '; echo
-   curl -s -b $J -o /dev/null -d pair=report:rowbyrow:batched -d settle=3 -d run=20 $U/staff-room/compare
-   sleep 60; curl -s -b $J "$U/staff-room/live?part=compare" | sed -e 's/<[^>]*>/ /g' | tr -s ' \n' ' '; echo
-   bin/loadgen -duration 20s -every 5s &
-   sleep 5; sudo bin/ecobpf energy -comm oncampus -count 3 -n 15
-   wait %3
-   kill %2; sudo pkill -INT -f 'bin/ecobpf serve'; sleep 1; cat /tmp/serve.out /tmp/oncampus.out
-   ```
-   Paste everything. Check: each Compare line shows both variants with a J / request value (not `–`) and a `Winner:` line: Optimized over Naive for search and Batched over Row-by-row for reports, each with a clear % (the expected size is large: Naive re-tokenizes 400 documents per search). Note any `EcoBPF saw no samples of ...` or `EcoBPF not running` note. In the `energy` table, `search.rankNaive` and `report.buildRowByRow` (the defaults, active again after Compare) should show up by name. The loadgen table should show 0 errors.
-
-## Victus log
-_(the teammate pastes command output here, newest first, with date + commit hash)_
+## Victus results
+_(written by Victus sessions, newest first: date, commit, conditions from doctor.sh, key numbers. Evidence for the paper, not a send-back queue.)_
 
 ## Known risks
-- Only one machine has RAPL/PMU, so the hardware feedback loop is slow. Batch Victus checks.
+- Only one machine has RAPL/PMU. Hardware bugs are fixed on the Victus itself, so keep its sessions moving in parallel with the Mac's, and keep the two off the same files.
 - A laptop near idle sits in RAPL's least accurate regime. Validation workloads must load the CPU.
 - Thermals/charger/governor change readings. Log them with every Victus run.

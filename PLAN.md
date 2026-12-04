@@ -1,32 +1,44 @@
 # PLAN.md — sessioned build plan
 
-Two tracks run side by side:
-- **U = userspace** (Mac-only, fully testable with mocks)
-- **K = kernel/hardware** (needs CI + a Victus check)
+Two tracks, two machines:
+- **U = userspace** (fully testable with mocks) · **K = kernel/hardware** (needs real RAPL/PMU to finish)
+- **Machine** says where a session runs: `Mac`, `Victus` or `Either`. Anything that needs real joules (Compare winner, RAPL checks, the fallback recording) is `Victus`. Both machines run their own Claude Code sessions in parallel under CLAUDE.md's "Two machines" rule.
 
-The Victus isn't reachable yet. K sessions are finished to "CI green + mocks pass", and their Victus checks go into `STATE.md` → "Victus queue". They will run later in one batch, and any bugs found become fix sessions.
+The Victus fixes the hardware bugs it finds itself (VICTUS.md §5); nothing is sent back to the Mac for fixing. Hardware checks for sessions done on the Mac are Victus tasks (V1–V9 in `VICTUS.md`).
 
-| S | Track | Milestone | Scope | Done when | Victus check |
-|---|---|---|---|---|---|
-| S1 | U | M0 | go.mod, layout, Makefile (`check`, `build`, `test`), CI workflow (linux+darwin build, tests), README stub | CI green on first push | — |
-| S2 | U | M0 | `rapl` package: EnergySource interface, mock (configurable watts + forced wraparound), wraparound math + tests; `scripts/doctor.sh` + `ecobpf doctor` | Tests cover wrap, zero delta, reset; doctor runs on Mac (reports "no RAPL") | `make doctor` → paste |
-| S3 | K | M1 | sysfs EnergySource (package domain, discovered at runtime); `ecobpf power` (W every 1 s); `ecobpf calibrate` | Mock-backed tests pass | `sudo ecobpf power` idle vs `stress-ng --cpu 0`; `sudo ecobpf calibrate` |
-| S4 | U | M3 | `attrib` engine (pure) + table-driven tests: sum invariant, idle > pkg, Σw=0, single stack, kernel frames, self vs total | Invariant test passes; ≥90% coverage on `attrib` | — |
-| S5 | K | M2 | `sampler.bpf.c` (cycles, per CPU, sample_period weight, cgroup id, user+kernel stacks); CI job runs bpf2go and commits/uploads artifacts; Linux loader + darwin stub | CI builds the bpf object; Mac builds with the stub | `sudo ecobpf top --raw` shows non-zero counts on all CPUs; also try the cpu-clock fallback |
-| S6 | U | M2 | `symbol` package: ELF symtab + Go pclntab, per-binary cache, `/proc/<pid>/maps` handling; tests on a built Go test binary | Known function names resolve in tests | — |
-| S7 | K | M2 | `ecobpf top`: wire sampler + symbolizer, top-N functions by cycles | Runs end-to-end against mocks on Linux CI | `sudo ecobpf top` vs `sudo perf top` on a busy-loop test binary: same top functions |
-| S8a | U | M4 | Demo app **On Campus** (college portal), core: one Go binary, SQLite (**ask before adding the driver**), server-rendered HTML (no React/QR/PDF/extras). Classic college look: white pages, navy header, crest logo, serif headings, bordered tables, blue links (not the EcoBPF tool look). Seeds ~500 students, 20 courses, a few hundred notices/notes on startup. Five thin features: login with bcrypt (spike); ranked search over notices/notes (medium); manual roll-call attendance (light); attendance reports with on-screen charts (heavy); notice board (idle baseline) | Runs on the Mac with all 5 features working | — |
-| S8b | U | M4 | **Staff Room** (hidden admin page in On Campus; crest clicked 5×; local demo only): variant registry (key functions ship as 2–3 compiled-in versions, picked at call time; search ranking Naive / Optimized / Cached, report builder Row-by-row / Batched; live swap, no restart); knobs (bcrypt cost 8–14, search result count, report size class/college); traffic control (start/stop built-in load, number of fake users, action mix); data size (reseed 500 / 5,000 / 50,000 students); Compare (two variants, ~20 s each under identical load, after a settling window, joules per request side by side + winner). Joules read-only from the EcoBPF API (behind a client interface; mock until S10). Load generator `demo/loadgen`: fake students log in, search, mark attendance; a teacher pulls reports; adjustable intensity; CLI + Staff Room. If time is short: cut data size first, then knobs | A variant swap and a Compare run work on the Mac with mock joules | Compare shows a clear joules difference Naive vs Optimized |
-| S9 | K | M3 | `ecobpf energy`: sampler + RAPL + attrib per interval; table + `--json` | Invariant checked at runtime (warn if violated) | Run demo + loadgen, then `sudo ecobpf energy --pid <demo>`: distinct joules per handler; sums ≈ active energy |
-| S10 | U | M5 | `serve`: JSON API under `/api/v1` (`intervals`, `functions`, `processes`, `flame`, `endpoints`, `health`) + ring buffer of last N intervals; mock-driven mode for Mac; read-only Go client (`internal/api`) | API returns mock data on Mac | `sudo ecobpf serve` + busyloop, curl `/functions` and `/flame` (Victus queue item 8) |
-| S11 | U | M5 | Dashboard: live table, endpoint view, flamegraph (embedded static page); read-only panel showing On Campus's active variant and its joules | Works against the mock API on Mac | `sudo ecobpf serve` + loadgen, open the dashboard |
-| S12 | K | M4 | Endpoint attribution: find the handler frame in sampled stacks (no thread tagging) | Unit tests with synthetic stacks | Per-endpoint joules visible in the dashboard |
-| S13 | — | Review | README quickstart, demo script, fallback screen recording, slide numbers | Demo runs twice in a row on the Victus | Full demo run |
+| S | Track | Machine | Milestone | Scope | Done when | Victus task |
+|---|---|---|---|---|---|---|
+| S1 | U | Mac (done) | M0 | go.mod, layout, Makefile (`check`, `build`, `test`), CI workflow (linux+darwin build, tests), README stub | CI green on first push | — |
+| S2 | U | Mac (done) | M0 | `rapl` package: EnergySource interface, mock (configurable watts + forced wraparound), wraparound math + tests; `scripts/doctor.sh` + `ecobpf doctor` | Tests cover wrap, zero delta, reset; doctor runs on Mac (reports "no RAPL") | V1 |
+| S3 | K | Mac (done) | M1 | sysfs EnergySource (package domain, discovered at runtime); `ecobpf power` (W every 1 s); `ecobpf calibrate` | Mock-backed tests pass | V2, V3 |
+| S4 | U | Mac (done) | M3 | `attrib` engine (pure) + table-driven tests: sum invariant, idle > pkg, Σw=0, single stack, kernel frames, self vs total | Invariant test passes; ≥90% coverage on `attrib` | — |
+| S5 | K | Mac (done) | M2 | `sampler.bpf.c` (cycles, per CPU, sample_period weight, cgroup id, user+kernel stacks); CI job runs bpf2go and commits/uploads artifacts; Linux loader + darwin stub | CI builds the bpf object; Mac builds with the stub | V4 |
+| S6 | U | Mac (done) | M2 | `symbol` package: ELF symtab + Go pclntab, per-binary cache, `/proc/<pid>/maps` handling; tests on a built Go test binary | Known function names resolve in tests | — |
+| S7 | K | Mac (done) | M2 | `ecobpf top`: wire sampler + symbolizer, top-N functions by cycles | Runs end-to-end against mocks on Linux CI | V5 |
+| S8a | U | Mac (done) | M4 | Demo app **On Campus** (college portal), core: one Go binary, SQLite (**ask before adding the driver**), server-rendered HTML (no React/QR/PDF/extras). Classic college look: white pages, navy header, crest logo, serif headings, bordered tables, blue links (not the EcoBPF tool look). Seeds ~500 students, 20 courses, a few hundred notices/notes on startup. Five thin features: login with bcrypt (spike); ranked search over notices/notes (medium); manual roll-call attendance (light); attendance reports with on-screen charts (heavy); notice board (idle baseline) | Runs on the Mac with all 5 features working | V7 |
+| S8b | U | Mac (done) | M4 | **Staff Room** (hidden admin page in On Campus; crest clicked 5×; local demo only): variant registry (key functions ship as 2–3 compiled-in versions, picked at call time; search ranking Naive / Optimized / Cached, report builder Row-by-row / Batched; live swap, no restart); knobs (bcrypt cost 8–14, search result count, report size class/college); traffic control (start/stop built-in load, number of fake users, action mix); data size (reseed 500 / 5,000 / 50,000 students); Compare (two variants, ~20 s each under identical load, after a settling window, joules per request side by side + winner). Joules read-only from the EcoBPF API (behind a client interface; mock until S10). Load generator `demo/loadgen`: fake students log in, search, mark attendance; a teacher pulls reports; adjustable intensity; CLI + Staff Room. If time is short: cut data size first, then knobs | A variant swap and a Compare run work on the Mac with mock joules | V9 (Compare winner on real joules) |
+| S9 | K | Mac (done) | M3 | `ecobpf energy`: sampler + RAPL + attrib per interval; table + `--json` | Invariant checked at runtime (warn if violated) | V6 |
+| S10 | U | Mac (done) | M5 | `serve`: JSON API under `/api/v1` (`intervals`, `functions`, `processes`, `flame`, `endpoints`, `health`) + ring buffer of last N intervals; mock-driven mode for Mac; read-only Go client (`internal/api`) | API returns mock data on Mac | V8 |
+| V1–V9 | K | **Victus** | M1–M5 | The Victus tasks in `VICTUS.md` §4: run each on the hardware, fix what fails (RAPL, sampler, symbolizer, Compare), verify | Every task passes on the Victus with no mock watts; results in STATE.md → "Victus results" | (are the tasks) |
+| S11 | U | **Either** | M5 | Dashboard, as in "S11 dashboard design" below (replaces all older layout notes) | All six tabs work against `ecobpf serve -mock-watts 15` (or the real agent); theme toggle; 1 s refresh; flamegraph zoom/hover/search; Functions bottom pane; embedded in the binary, no JS framework | If run on the Mac: a Victus task "`sudo ecobpf serve` + loadgen, open the dashboard, real watts and joules shown" |
+| S12 | K | **Victus** | M4 | Endpoint attribution: find the handler frame in sampled stacks (no thread tagging); fill `/api/v1/endpoints` | Unit tests with synthetic stacks + per-endpoint joules from real On Campus stacks visible in the dashboard | done on the Victus |
+| Advisor | U | **Either** | M5 | Advisor: plain-words explanation of a function's estimated joules, from `/api/v1` data only. **Decisions (keep):** local Ollama by default; optional cloud API key kept server-side (never sent to the browser); a preview of exactly what gets sent before sending; explain-only before the review (no code changes, no patches). Runs outside the root agent (CLAUDE.md). Ask before adding any dependency | "Ask Advisor" from a function row shows the preview, then an explanation from local Ollama; history in the Advisor tab; works with no API key set | — |
+| S13 | — | **Victus** | Review | README quickstart, demo script, fallback screen recording, slide numbers (real joules) | Demo runs twice in a row on the Victus; recording saved | done on the Victus |
 
-**Suggested order:** S1 → S2 → (S3 ∥ S4) → (S5 ∥ S6) → S7 → (S8a ∥ S9) → (S8b ∥ S10) → S11 → S12 → S13
-(∥ = do the U session while the K session waits on Victus results. S8b reads joules through a client interface with a mock until S10's `/api/v1` exists. Variant switch and Compare are the core of the demo; if time runs short before the review, cut S8b's data size first, then knobs.)
+**Suggested order (two machines in parallel):** Mac: S11 → Advisor. Victus: V1–V9 → S12 (after S11 lands) → S13. S12 and the Advisor both touch `web/`: claim files in STATE.md → "In progress" and don't overlap. If time runs short before the review: cut the Advisor before S12.
 
-**Design direction (discuss before S11):** minimal, tool-like and professional, in the spirit of perf, htop and Grafana panels. Dense tables, monospace numbers, one accent color, light and dark themes. No card boxes, glassmorphism, gradients, heavy shadows or generic AI-dashboard look.
+## S11 dashboard design
+Replaces every older dashboard layout note. Model: a Hotspot-style tool UI.
+
+- **Top bar** (one row): tabs as clear text buttons **Live · Flamegraph · Functions · Processes · Variants · Advisor**. On the right: live watts, active/idle, and a theme toggle. Only one view at a time (no stacked panels).
+- **Rule: minimal by default, detail on demand.** Each view shows only what answers its one question; everything else sits behind a "Details" toggle, a row expand, or hover.
+  - **Live:** watts line (active vs idle, variant-swap markers), top 10 functions (name, J, share bar), active On Campus variant. Behind expand: stack, sparkline, PID, samples.
+  - **Flamegraph:** full width, our own SVG (no d3), click to zoom, hover for joules, search box. Nothing else.
+  - **Functions:** full sortable table, filter by process. Clicking a row opens a bottom detail pane (as in Hotspot): callers/callees, joules over time, "Ask Advisor".
+  - **Processes:** joules per process; clicking one filters the other tabs.
+  - **Variants:** read-only view of the active On Campus variant and Compare results.
+  - **Advisor:** history of explanations; also opens as a side panel from any function row. Until the Advisor session lands, the tab and panel say "not set up".
+- **Look:** dark by default with a light/projector toggle; amber accent; monospace numbers with sans labels; thin borders, dense rows; no cards, no rounded "AI dashboard" look. Charts and the flamegraph use the same palette. 1 s refresh. No JS framework; static files embedded in the binary (`web/`). Reads only `/api/v1`. Every number is labelled an estimate.
 
 ## After the first review (not now)
 Prometheus/OTel export · per-cgroup/service view · multi-counter model (SmartWatts-style) · overhead study (rate-independence) · controlled-workload validation vs perf/turbostat · lab mode + sandbox · AI suggest→verify loop · paper.
@@ -91,4 +103,4 @@ _(add things discovered mid-session here instead of building them)_
 - (from S8b) The Staff Room has no CSRF token; the SameSite=Lax session cookie is the only guard against cross-site POSTs. Fine for a loopback demo; add a token if it ever listens beyond localhost. Plugs into `web`.
 
 ## Session prompt template (paste into Claude Code)
-> Read CLAUDE.md, STATE.md, PLAN.md. Run session S<n> only. Restate the goal and Done-when, then proceed. At the end, run `make check`, update STATE.md (Done, notes, Victus check, next session), and commit `S<n>: ...`.
+> `git pull` first. Read CLAUDE.md, STATE.md, PLAN.md (and VICTUS.md on the Victus). Run session S<n> only (its machine must be this one or Either; claim it under "In progress"). Restate the goal and Done-when, then proceed. At the end, run `make check`, update STATE.md (Done with the machine, notes, Victus task if needed, next session), commit `S<n>: ...` and push.
