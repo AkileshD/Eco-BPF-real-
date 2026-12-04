@@ -180,12 +180,17 @@ func TestStaffRoomTraffic(t *testing.T) {
 }
 
 func TestStaffRoomReseed(t *testing.T) {
+	// A small size keeps the test about the reseed flow: seeding 500 students (48,000
+	// attendance rows) takes ~5 s under -race on an M-series Mac, too close to
+	// waitFor's 15 s on a busy 3-CPU CI runner.
+	dataSizes = []int{60, 5000, 50000}
+	defer func() { dataSizes = []int{500, 5000, 50000} }()
 	c, srv := adminClient(t, Options{})
 	old := srv.corpus.Load()
 	if code, _, _ := c.post("/staff-room/reseed", url.Values{"students": {"123"}}); code != http.StatusBadRequest {
 		t.Errorf("odd size: %d", code)
 	}
-	if code, loc, _ := c.post("/staff-room/reseed", url.Values{"students": {"500"}}); code != http.StatusSeeOther || !strings.Contains(loc, "Reseeding") {
+	if code, loc, _ := c.post("/staff-room/reseed", url.Values{"students": {"60"}}); code != http.StatusSeeOther || !strings.Contains(loc, "Reseeding") {
 		t.Fatalf("reseed: %d %q", code, loc)
 	}
 	waitFor(t, "the reseed", func() bool {
@@ -195,13 +200,13 @@ func TestStaffRoomReseed(t *testing.T) {
 	})
 	var n int
 	srv.db.QueryRow(`SELECT COUNT(*) FROM students`).Scan(&n)
-	if n != 500 || srv.students.Load() != 500 || srv.corpus.Load() == old {
+	if n != 60 || srv.students.Load() != 60 || srv.corpus.Load() == old {
 		t.Errorf("after reseed: %d students, counter %d, corpus replaced %v", n, srv.students.Load(), srv.corpus.Load() != old)
 	}
 	_, _, live := c.get("/staff-room/live?part=data")
-	mustContain(t, "data frame", live, "holds 500 students", "last reseed took")
+	mustContain(t, "data frame", live, "holds 60 students", "last reseed took")
 	_, _, login := c.get("/login")
-	mustContain(t, "login page accounts", login, "s0500")
+	mustContain(t, "login page accounts", login, "s0060")
 	// The admin stays logged in; a student session for a student that still exists stays too.
 	if code, _, _ := c.get("/staff-room"); code != 200 {
 		t.Errorf("admin logged out by the reseed: %d", code)
@@ -416,6 +421,12 @@ func TestStaffRoomEcoBPFDown(t *testing.T) {
 	c, srv := adminClient(t, Options{Energy: eco})
 	_, _, page := c.get("/staff-room")
 	mustContain(t, "down", page, "EcoBPF not running", "everything else here still works")
+	// Course reports only: with the default mix (1 report in 10, college scope) a 1 s
+	// phase on a slow CI runner could end before any report finished.
+	srv.courseOnly.Store(true)
+	srv.staff.mu.Lock()
+	srv.staff.traffic.Mix = load.Mix{Report: 1}
+	srv.staff.mu.Unlock()
 	c.post("/staff-room/compare", url.Values{"pair": {"report:rowbyrow:batched"}, "settle": {"0"}, "run": {"1"}})
 	waitFor(t, "the compare", func() bool {
 		srv.staff.mu.Lock()
