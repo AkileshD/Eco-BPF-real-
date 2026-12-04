@@ -41,6 +41,10 @@ Every future idea must name the interface it plugs into. If it needs a new one, 
 | Multi-counter model (cycles, instructions, LLC misses) | `AttributionModel` | SmartWatts-style |
 | Prometheus / OpenTelemetry | `Exporter` | Needed for the fleet view |
 | Fleet view (many nodes) | `Exporter` + `node` label | Aggregate in Prometheus/Grafana or our dashboard |
+| Fleet rollout (install + run on many servers) | Packaging only, outside the agent code | No installer yet: add a systemd unit, a `.deb`, a container image and a Kubernetes DaemonSet so the agent starts and restarts by itself on every node |
+| Container/service names for cgroups | `Symbolizer`-style resolver for labels (new small interface; propose first) | We store only `cgroup_id`. Map it to a container, pod or service name (cgroup path → runtime metadata) so fleet numbers are readable |
+| Label cardinality in the fleet exporter | `Exporter` | One series per node × process × function would overload Prometheus. Export per-process/cgroup totals (+ top-N functions) as metrics; fetch full flamegraphs from each node's `/api/v1/flame` on demand (Parca-style) |
+| Idle baseline on busy production servers | `calibrate` / idle source (config) | `calibrate` needs 30 s of idle, and production is never idle. Options: spec-sheet `-idle-watts`, calibrate during a maintenance window, or a model estimate |
 | Per-service / container joules | labels (`cgroup`) | Already in the sample key |
 | Run comparison / before-after diff | reads `Report` | Ring buffer + saved runs |
 | Energy CI gate | reads `Report` via CLI | Fail a build above a joule threshold |
