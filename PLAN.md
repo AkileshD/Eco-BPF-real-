@@ -69,6 +69,9 @@ _(add things discovered mid-session here instead of building them)_
 - (from S6) Symbols for `[vdso]` (read the vdso image from `/proc/<pid>/mem`) and Go inlining detail (`runtime.FuncForPC`-style inline tree). Plugs into `Symbolizer`. Low priority.
 - (from S7) Comm comes from `/proc/<pid>/comm` at read time, so a process that exited during the interval shows `?` and `-comm` misses it. Capture comm in the sampler (`bpf_get_current_comm` in the value, or on exec). Plugs into `Sampler` (+ the data contract: ask first).
 - (from S7) Frame-pointer walks skip the direct caller of a frameless leaf (Go leaf functions with no stack frame; seen in CI: `main.round` missing above `main.hot`). Only inclusive (total) energy of that caller is affected. A fix needs the leaf's frame size (from pclntab/`.eh_frame`) to read the return address at [RSP] instead, which means user regs/stack copies in the sample. Matters for S12 (the handler frame must be on the stack; handlers are rarely frameless leaves). Plugs into `Sampler` + `Symbolizer`.
+- (from S9) `energy -kernel-detail` (per-kernel-function joules). Same item as the S4 one above: attrib collapses kernel frames. Plugs into `attrib` (or an `AttributionModel` option).
+- (from S9) attrib keys functions by (tgid, name), so the same name in two modules of one process (e.g. two libraries' `init`) is merged and `energy` shows the first module. Key by (tgid, name, module) if it ever matters. Plugs into `attrib` (Report shape; ask first).
+- (from S9) Store sampler health (event, dropped, missing stacks) and the invariant result in each interval kept by S10's ring buffer, so the API can flag lossy intervals (overlaps the S5 item). Plugs into `energy.Result` / `Exporter`.
 - (from S7) `top -sort total` (rank by inclusive share, like `perf top --children`). Plugs into `internal/top` Options.
 
 ## Session prompt template (paste into Claude Code)

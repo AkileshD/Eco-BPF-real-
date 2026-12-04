@@ -446,3 +446,24 @@ func TestResolverWithoutReaderAt(t *testing.T) {
 		t.Errorf("Resolve = %q %v", fn, ok)
 	}
 }
+
+func TestStatic(t *testing.T) {
+	s := NewStatic([]StaticSym{
+		{Addr: 0x2000, Size: 0x10, Name: "b", Module: "/m"},
+		{Addr: 0x1000, Size: 0x10, Name: "a", Module: "/m"},
+	})
+	s.Refresh()
+	for _, tc := range []struct {
+		addr uint64
+		fn   string
+		ok   bool
+	}{
+		{0x1000, "a", true}, {0x100f, "a", true}, {0x1010, "[unknown] 0x1010", false},
+		{0x2005, "b", true}, {0x0fff, "[unknown] 0xfff", false}, {0x3000, "[unknown] 0x3000", false},
+	} {
+		fn, mod, ok := s.Resolve(1, tc.addr)
+		if fn != tc.fn || ok != tc.ok || (ok && mod != "/m") {
+			t.Errorf("Resolve(0x%x) = %q %q %v", tc.addr, fn, mod, ok)
+		}
+	}
+}

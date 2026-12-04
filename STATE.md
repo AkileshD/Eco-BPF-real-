@@ -1,6 +1,6 @@
 # STATE.md — living project state (update at the end of every session)
 
-**Last updated:** 2026-12-04 · **Current milestone:** M2 · **Next session:** S8a (U): On Campus core, in parallel with S9 (K): `ecobpf energy`
+**Last updated:** 2026-12-04 · **Current milestone:** M3 · **Next session:** S8a (U): On Campus core (S9's Victus check waits in the queue); then S8b ∥ S10
 
 ## Context (short)
 - Goal: function-level energy attribution on Linux via eBPF stack sampling + RAPL. Always-on, no app changes.
@@ -88,7 +88,21 @@ Run the demo app under load and show a live table + flamegraph of joules per fun
   - **Finding: `main.round` (hot's and warm's direct caller) never appears.** Most likely cause: Go does not set up a frame pointer in leaf functions with no stack frame (hot and warm are such leaves), so at a sample inside them RBP still points at round's frame, and the first return address the kernel's frame-pointer walk reads is round's return into main.main. The direct caller of a frameless leaf is skipped. Self numbers are not affected (the leaf comes from the IP); only that caller's total is. perf's frame-pointer mode (`perf record -g`) has the same gap, so the Victus comparison should show it too. See the Backlog.
   - No dependencies added (`text/tabwriter`, `encoding/json` are standard library). Coverage: top 100%, attrib 100%, cmd 94.6%.
 
+- **S9 (2026-12-04):** `ecobpf energy`: RAPL + sampler + symbolizer → `attrib` per interval, joules per function. Done to "make check + `ecobpf energy -mock-watts 15` on the Mac with a fake workload + CLI end to end with a fake sampler, scripted RAPL and a fake symbolizer". Victus check queued (item 6).
+  - New package `internal/energy` (not in the CLAUDE.md layout): `Compute(Input, symbol.Symbolizer, top.CommFunc, Options) Result` is the pure per-interval pipeline (no I/O), 100% covered. S10's API should call it. `Input` = Start/End, PackageUJ (wrap-fixed delta from `rapl.Meter`), IdleWatts, samples. It calls `attrib.Attribute` unchanged, keeps the full `attrib.Report` (µJ, `json:"-"`) and adds the CLI view in joules: rows (rank, self/total J, self/total %, function, module, pid, comm), processes, `shown_j`, `functions`. `CheckInvariant(report)`: Σ self + unattributed − active within 1e-9 relative (floor 1e-6 µJ, summed smallest first).
+  - Module column: attrib keys functions by (tgid, name) and has no module, so `energy` passes attrib a recording adapter that remembers the module of every name it resolves. If one process has the same name in two modules, the first module seen is shown (attrib merges their energy anyway). `[kernel]` → module `[kernel]`; `[unknown]` → `-`.
+  - Filters (`-pid`, `-comm`) only pick rows. Energy is always split over all samples (the invariant is checked on the whole report). Percentages are of the shown energy (`shown_j`), like `top`'s % of shown weight.
+  - CLI: `energy [-interval 1s] [-count N] [-n 10] [-pid P] [-comm NAME] [-event auto|cycles|cpu-clock] [-freq 99] [-json] [-idle-watts W] [-mock-watts W] [-max-watts 500]`. Header: package, idle, active, unattributed J (plus the filter's J). Each interval: `Meter.Next()` and `Sampler.Read()` back to back → `Refresh()` → `energy.Compute`. One `Read()` right after the meter opens drops the samples from before the first reading, so energy and samples cover the same window. JSON: one object per line (time, interval_ms (measured), event, cpus, source, idle_watts, the sampler health fields, package/idle/active/unattributed J, idle_exceeds_package, invariant_err_uj, invariant_ok, shown_j, functions, rows, processes). The key set is pinned by a test.
+  - Idle: `-idle-watts` wins, else `calibrate.Load(DefaultPath)`, else a warning and 0 W (all package energy counts as active). The header says which (`-idle-watts`, the file path, or `none`).
+  - Warnings, each printed once: no idle baseline, idle above package (active clamped to 0, so re-calibrate), invariant violated, and the sampler health warnings shared with `top` (`cmd/ecobpf/health.go`). An implausible RAPL interval (`rapl.ErrImplausible`, e.g. a counter reset) prints `warn: interval skipped` every time. The interval's samples are dropped too, and the run goes on. Any other RAPL or sampler error exits 1.
+  - `-mock-watts` = mock RAPL. On a system without eBPF (`sampler.ErrUnsupported`, the Mac) it also switches to a built-in fake workload (`cmd/ecobpf/mockworkload.go`: a busyloop at 7:3 and a web service with some kernel time; made-up stacks, a note on stderr). On Linux, `-mock-watts` keeps the real sampler, so CI and VMs without RAPL can run the real pipeline.
+  - New fakes, usable outside tests: `sampler.Mock` (the same batch on every Read) and `symbol.Static` (a fixed address table, range lookup). The two `-mock-watts` lines on the Mac print 46.7% / 30.0% / 20.0% / 3.3%, with Σ self = package J at idle 0.
+  - Refactor: `top`'s health sum and once-only warnings moved to `cmd/ecobpf/health.go` (`warner`, `health`, `healthOf`). `top`'s JSON is unchanged (embedded struct, same keys).
+  - CI `bpf` job: new informational step runs busyloop + `sudo ecobpf energy -event cpu-clock -mock-watts 20 -idle-watts 5 -comm busyloop` on the x86 runner (no RAPL there). It greps for `main.hot`/`main.warm` and fails on `invariant violated`.
+  - No dependencies added. Coverage: energy 100%, sampler 100%, symbol 95.2%, cmd 94.7%.
+
 ## Decisions log
+- 2026-12-04 (S9): `energy` keeps attrib unchanged and gets the module column through a recording Symbolizer adapter, not a new attrib key, so the data contract and attrib's tests stay as they are. Filters never change the split; they only choose what is shown. A skipped (implausible) RAPL interval also drops its samples, so samples never get matched to the wrong energy. `-mock-watts` falls back to a fake workload only when eBPF is unsupported, so the same flag gives "real stacks + mock joules" on Linux without RAPL.
 - 2026-12-04 (docs): Demo app = **On Campus** (replaces S8's /hash /sort /resize demo). A college portal: one Go binary, SQLite (ask before adding the driver), server-rendered HTML, classic college look (navy header, crest, serif headings, bordered tables, blue links). Five thin features with different loads: login with bcrypt (spike), ranked search (medium), roll-call attendance (light), attendance reports with charts (heavy), notice board (idle baseline). **Staff Room** (hidden admin page, crest clicked 5×): compiled-in variants picked through a registry at call time (search: Naive / Optimized / Cached; report builder: Row-by-row / Batched), knobs, traffic control, data size, and Compare (joules per request for two variants under the same load). Joules are read-only from the EcoBPF API; EcoBPF never controls the app. Admin-typed code was rejected (security, muddy readings). The load generator is usable from the CLI and from Staff Room. If time runs short: cut data size first, then knobs. S8 is split into S8a (core) and S8b (Staff Room + loadgen); see PLAN.md.
 - 2026-12-03 (S7): `top` percentages are of the filtered weight, not the whole system, so `-pid`/`-comm` match `perf top -p`. The header shows the filter's share of total weight. `-n` cuts after sorting by self; functions with self 0 but a high total (main, callers) still appear when they fit. Kernel-only threads (kworkers) show up as `[kernel]` under their own pid. Module paths print as basenames in the table and in full in JSON.
 - 2026-12-03 (S6 fix): `make check` tests with both the host Go and the go.mod Go (`test-min`), because a newer local Go hid a CI failure. Raising go.mod's `go` line would also have fixed CI, but it would only hide the bug: real target binaries can be built with any Go version.
@@ -153,6 +167,18 @@ _(checks waiting for hardware access; run in order, top to bottom)_
    kill %1
    ```
    Paste everything. Check: the same two top functions in ecobpf and perf, ratio roughly 70/30 in both, no `warn:` lines (a kallsyms or missing-stacks warning is worth noting, not a failure).
+
+6. **S9 energy** (do item 3 first, so `/root/.config/ecobpf/calibration.json` exists):
+   ```sh
+   git pull && make build busyloop
+   bin/busyloop &                                             # prints "busyloop pid N"
+   sleep 2; sudo bin/ecobpf energy -comm busyloop -count 5    # expect event cycles, idle W from calibration.json; main.hot ~70%, main.warm ~30% of self J
+   sudo bin/ecobpf energy -count 5 -n 15                      # whole system: busyloop at the top; active J clearly above 0
+   sudo bin/ecobpf energy -count 5 -json > /tmp/energy.json
+   python3 -c 'import json; [print("package %.2f J  idle %.2f J  active %.3f J  sum %.3f J  invariant_ok %s" % (d["package_j"], d["idle_j"], d["active_j"], sum(p["energy_j"] for p in d["processes"]) + d["unattributed_j"], d["invariant_ok"])) for d in map(json.loads, open("/tmp/energy.json"))]'
+   kill %1
+   ```
+   Paste everything. Check: the 70/30 split, `sum` equal to `active` on every line, `invariant_ok True`, and no `warn:` lines (`interval skipped` or `idle baseline ... above package power` are worth noting, not failures).
 
 ## Victus log
 _(the teammate pastes command output here, newest first, with date + commit hash)_

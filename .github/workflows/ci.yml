@@ -66,6 +66,18 @@ jobs:
           sudo bin/ecobpf top -event cpu-clock -comm busyloop -count 1 -n 8 -kernel-detail
           wait
           grep -q 'main.hot' top.txt && grep -q 'main.warm' top.txt
+      # S9: `ecobpf energy` on real x86 stacks. The runner has no RAPL, so the joules come
+      # from a mock 20 W source; this checks the pipeline (and the runtime invariant), not
+      # the energy numbers. Informational.
+      - name: energy end-to-end on the busyloop (mock watts)
+        continue-on-error: true
+        run: |
+          bin/busyloop -duration 15s &
+          sleep 1
+          sudo bin/ecobpf energy -event cpu-clock -mock-watts 20 -idle-watts 5 -comm busyloop -count 3 -n 6 2>&1 | tee energy.txt
+          sudo bin/ecobpf energy -event cpu-clock -mock-watts 20 -idle-watts 5 -comm busyloop -count 1 -json | head -c 1500; echo
+          wait
+          grep -q 'main.hot' energy.txt && grep -q 'main.warm' energy.txt && ! grep -q 'invariant violated' energy.txt
       - uses: actions/upload-artifact@v4
         with:
           name: bpf-object

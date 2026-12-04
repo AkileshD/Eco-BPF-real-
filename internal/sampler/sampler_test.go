@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"runtime"
 	"testing"
+
+	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
 )
 
 func TestEventStringParse(t *testing.T) {
@@ -142,5 +144,25 @@ func TestOpenStub(t *testing.T) {
 	}
 	if _, err := Open(Config{}); !errors.Is(err, ErrUnsupported) {
 		t.Errorf("Open() error = %v, want ErrUnsupported", err)
+	}
+}
+
+func TestMock(t *testing.T) {
+	b := Batch{Records: []Record{{Sample: attrib.Sample{TGID: 1, Weight: 5}}}, CPUs: []CPUStats{{CPU: 0, Samples: 1}}}
+	m := NewMock(b, EventAuto, []int{0})
+	if m.Event() != EventCycles || len(m.CPUs()) != 1 || m.Close() != nil {
+		t.Fatalf("mock = %+v", m)
+	}
+	got, err := m.Read()
+	if err != nil || len(got.Records) != 1 || got.Records[0].Sample.Weight != 5 {
+		t.Fatalf("Read = %+v, %v", got, err)
+	}
+	got.Records[0].Sample.Weight = 99 // a caller's change must not leak into the next Read
+	again, _ := m.Read()
+	if again.Records[0].Sample.Weight != 5 {
+		t.Error("Read returned shared records")
+	}
+	if NewMock(b, EventCPUClock, nil).Event() != EventCPUClock {
+		t.Error("event not kept")
 	}
 }

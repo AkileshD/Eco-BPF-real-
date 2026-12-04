@@ -20,7 +20,7 @@ var commands = map[string]command{
 	"power":     {session: "S3", run: runPower},
 	"calibrate": {session: "S3", run: runCalibrate},
 	"top":       {session: "S7", run: runTop},
-	"energy":    {session: "S9"},
+	"energy":    {session: "S9", run: runEnergy},
 	"serve":     {session: "S10"},
 	"doctor":    {session: "S2", run: runDoctor},
 }

@@ -290,7 +290,7 @@ func TestTopFullView(t *testing.T) {
 }
 
 func TestTopJSONWriteError(t *testing.T) {
-	v := &topView{o: topOptions{json: true}, sym: busySym(nil), stdout: failWriter{}, stderr: &bytes.Buffer{}, warned: map[string]bool{}}
+	v := &topView{o: topOptions{json: true}, sym: busySym(nil), stdout: failWriter{}, stderr: &bytes.Buffer{}, warner: newWarner(&bytes.Buffer{})}
 	if err := v.interval(time.Unix(0, 0), busyBatch()); err == nil {
 		t.Error("write error not returned")
 	}

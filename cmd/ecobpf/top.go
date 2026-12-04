@@ -141,13 +141,13 @@ type topView struct {
 	sym            topSymbolizer
 	comm           top.CommFunc
 	stdout, stderr io.Writer
-	warned         map[string]bool // warnings already printed (each is printed once)
+	warner
 }
 
 func newTopView(o topOptions, s sampler.Sampler, sym topSymbolizer, stdout, stderr io.Writer) *topView {
 	v := &topView{
 		o: o, event: s.Event().String(), cpus: len(s.CPUs()), sym: sym,
-		comm: top.ProcComm(procFS), stdout: stdout, stderr: stderr, warned: map[string]bool{},
+		comm: top.ProcComm(procFS), stdout: stdout, stderr: stderr, warner: newWarner(stderr),
 	}
 	if _, err := sym.Kernel(); err != nil {
 		what := "kernel frames still count as [kernel]"
@@ -159,26 +159,15 @@ func newTopView(o topOptions, s sampler.Sampler, sym topSymbolizer, stdout, stde
 	return v
 }
 
-func (v *topView) warnOnce(key, msg string) {
-	if !v.warned[key] {
-		v.warned[key] = true
-		fmt.Fprintf(v.stderr, "warn: %s\n", msg)
-	}
-}
-
 // topInterval is the -json output: the sampler's health for the interval plus the
 // table. Percentages are shares of shown_weight, so they are estimates of cycle share.
 type topInterval struct {
-	Time          time.Time `json:"time"`
-	IntervalMS    int64     `json:"interval_ms"`
-	Event         string    `json:"event"`
-	CPUs          int       `json:"cpus"`
-	CPUSamples    uint64    `json:"cpu_samples"` // non-idle samples, all CPUs
-	Idle          uint64    `json:"idle"`
-	Dropped       uint64    `json:"dropped"`
-	StackErrors   uint64    `json:"stack_errors"`
-	MissingStacks int       `json:"missing_stacks"`
-	KernelDetail  bool      `json:"kernel_detail"`
+	Time       time.Time `json:"time"`
+	IntervalMS int64     `json:"interval_ms"`
+	Event      string    `json:"event"`
+	CPUs       int       `json:"cpus"`
+	health
+	KernelDetail bool `json:"kernel_detail"`
 	top.Table
 }
 
@@ -190,23 +179,9 @@ func (v *topView) interval(at time.Time, b sampler.Batch) error {
 	})
 	iv := topInterval{
 		Time: at, IntervalMS: v.o.interval.Milliseconds(), Event: v.event, CPUs: v.cpus,
-		MissingStacks: b.MissingStacks, KernelDetail: v.o.kernelDetail, Table: tb,
+		health: healthOf(b), KernelDetail: v.o.kernelDetail, Table: tb,
 	}
-	for _, c := range b.CPUs {
-		iv.CPUSamples += c.Samples
-		iv.Idle += c.Idle
-		iv.Dropped += c.Dropped
-		iv.StackErrors += c.StackErrors
-	}
-	if iv.MissingStacks > 0 {
-		v.warnOnce("missing", fmt.Sprintf("%d stacks were gone from the stack table when read; those samples count as [unknown] (shown once)", iv.MissingStacks))
-	}
-	if iv.StackErrors > 0 {
-		v.warnOnce("stackerr", fmt.Sprintf("%d stack-table collisions (stack_errors); those samples lost a stack (shown once)", iv.StackErrors))
-	}
-	if iv.Dropped > 0 {
-		v.warnOnce("dropped", fmt.Sprintf("%d samples dropped: the counts map was full (shown once)", iv.Dropped))
-	}
+	v.warnHealth(iv.health)
 	if v.o.json {
 		return json.NewEncoder(v.stdout).Encode(iv)
 	}
