@@ -1,6 +1,6 @@
 # STATE.md — living project state (update at the end of every session)
 
-**Last updated:** 2026-12-04 · **Current milestone:** M5 · **Next session:** Mac: Advisor (Either) · Victus: V1–V10 (VICTUS.md §4), fixing what fails, then S12
+**Last updated:** 2026-12-04 · **Current milestone:** M5 · **Next session:** Mac: M1 fix batch (PLAN.md → "M1: Mac fix batch") or the Advisor · Victus: V1–V10 (VICTUS.md §4), fixing what fails, then S12
 
 **In progress** _(claim before starting, clear when done; see CLAUDE.md "Two machines")_: Mac: — · Victus: —
 

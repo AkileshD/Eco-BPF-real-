@@ -22,10 +22,11 @@ The Victus fixes the hardware bugs it finds itself (VICTUS.md §5); nothing is s
 | V1–V10 | K | **Victus** | M1–M5 | The Victus tasks in `VICTUS.md` §4: run each on the hardware, fix what fails (RAPL, sampler, symbolizer, Compare), verify | Every task passes on the Victus with no mock watts; results in STATE.md → "Victus results" | (are the tasks) |
 | S11 | U | Mac (done) | M5 | Dashboard, as in "S11 dashboard design" below (replaces all older layout notes) | All six tabs work against `ecobpf serve -mock-watts 15` (or the real agent); theme toggle; 1 s refresh; flamegraph zoom/hover/search; Functions bottom pane; embedded in the binary, no JS framework | V10 |
 | S12 | K | **Victus** | M4 | Endpoint attribution: find the handler frame in sampled stacks (no thread tagging); fill `/api/v1/endpoints` | Unit tests with synthetic stacks + per-endpoint joules from real On Campus stacks visible in the dashboard | done on the Victus |
+| M1 | U | **Mac** | M5 | Mac fix batch (from the post-S11 review; details under "M1: Mac fix batch" below): CI check for S11, `doctor` RAPL discovery, Staff Room stale page, per-function samples in the API, dashboard console noise + theme flash, `//go:noinline` guard test, On Campus `main` coverage, config file, dashboard stress test with a heavy fake workload | Every item below done or moved back to the Backlog with a reason; `make check` and CI green | — |
 | Advisor | U | **Either** | M5 | Advisor: plain-words explanation of a function's estimated joules, from `/api/v1` data only. **Decisions (keep):** local Ollama by default; optional cloud API key kept server-side (never sent to the browser); a preview of exactly what gets sent before sending; explain-only before the review (no code changes, no patches). Runs outside the root agent (CLAUDE.md). Ask before adding any dependency | "Ask Advisor" from a function row shows the preview, then an explanation from local Ollama; history in the Advisor tab; works with no API key set | — |
 | S13 | — | **Victus** | Review | README quickstart, demo script, fallback screen recording, slide numbers (real joules) | Demo runs twice in a row on the Victus; recording saved | done on the Victus |
 
-**Suggested order (two machines in parallel):** Mac: S11 (done) → Advisor. Victus: V1–V10 → S12 (after S11 lands) → S13. S12 and the Advisor both touch `web/`: claim files in STATE.md → "In progress" and don't overlap. If time runs short before the review: cut the Advisor before S12.
+**Suggested order (two machines in parallel):** Mac: S11 (done) → M1 → Advisor (M1 and the Advisor are independent; either can go first). Victus: V1–V10 → S12 (after S11 lands) → S13. S12 and the Advisor both touch `web/`: claim files in STATE.md → "In progress" and don't overlap. If time runs short before the review: cut the Advisor before S12.
 
 ## S11 dashboard design
 Replaces every older dashboard layout note. Model: a Hotspot-style tool UI.
@@ -68,6 +69,22 @@ Every future idea must name the interface it plugs into. If it needs a new one, 
 | Staff Room / variant switcher | API client (read-only) + On Campus variant registry | **Done (S8b).** Variants are compiled in and picked at call time; EcoBPF only observes |
 | More On Campus variants (e.g. bcrypt vs argon2 login, attendance batch insert) | `variant.Slot` in `web.Registry` | One file + one line in a `Variants()` list each; Compare and the Staff Room pick them up |
 | Admin-typed code snippets | — | **Rejected:** a security hole (code execution in the demo) and muddy readings (compile/JIT noise in the joules) |
+
+## M1: Mac fix batch
+Found in the review after S11 (2026-12-04). These are bugs and gaps that exist now, not future features. Each can be fixed and tested on the Mac. Items marked * already have an older Backlog line; this list is the one to work from.
+1. **CI for `cecf44e` (S11) not confirmed.** `gh` is not installed and the logs need a sign-in. Check that CI is green, especially `TestLogicJS` (node) on the ubuntu and macos runners.
+2. **`doctor` checks the fixed path `intel-rapl:0`*,** while `power` finds zones with `rapl.NewSysfs`, so doctor can report a problem `power` doesn't have. Switch doctor to the same discovery; test with the fake sysfs trees.
+3. **Staff Room page goes stale*** after a reseed or Compare: only the iframes update, so the "busy" banner and the data-size radio stay wrong until a reload.
+4. **Dashboard "samples" in the Live row expand is the whole interval's count,** not the function's. Add per-function sample counts/weights to `/api/v1/functions`* (attrib already has `SelfWeight`/`TotalWeight`; `energy.Row` and `export.Func` drop them), then show them.
+5. **Dashboard console noise:** when On Campus is down, the status fetch fails and logs an error every second. Back off (e.g. retry every 10 s) and only poll it on Live/Variants.
+6. **Light theme flashes dark on load:** the theme is applied in `app.js` after the page renders. Apply it before first paint.
+7. **No test for the `//go:noinline` convention*.** An inlined hot function or variant makes EcoBPF name the caller, and Compare silently finds nothing. Build `demo/app` and check `go tool nm` for every `variant.Info.Func`.
+8. **`demo/app` `main` coverage is 57%** (the listen-and-serve path), below the bar of the other packages.
+9. **No config file*:** CLAUDE.md asks for config file + flags; everything is still flags (interval, max watts, `-addr`, `-keep`, calibration path).
+10. **Dashboard tested only with tiny data** (2 processes, 8 functions, ~10 flame frames). Add a heavier fake workload (hundreds of functions, thousands of stacks) and check the 1 s refresh, the Functions table with `n=0`, and flame rendering on the Mac before V10.
+
+Not in M1 (need the Victus or a data-contract approval): comm captured at exit (`?` names), the frameless-leaf caller gap, Compare A/B drift (only real joules show whether it matters), 0 J Compare on the Mac (expected).
+Other Mac-side work that doesn't need hardware: S13 drafts (README quickstart, demo script, slide reference fixes [1][2][4][5][7]) and the paper's method + experiment plan (overhead vs sampling rate, cross-checks against perf/turbostat).
 
 ## Backlog
 _(add things discovered mid-session here instead of building them)_
