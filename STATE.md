@@ -1,6 +1,6 @@
 # STATE.md — living project state (update at the end of every session)
 
-**Last updated:** 2026-12-03 · **Current milestone:** M2 · **Next session:** S8 (U): demo app + loadgen, in parallel with S9 (K): `ecobpf energy`
+**Last updated:** 2026-12-04 · **Current milestone:** M2 · **Next session:** S8a (U): On Campus core, in parallel with S9 (K): `ecobpf energy`
 
 ## Context (short)
 - Goal: function-level energy attribution on Linux via eBPF stack sampling + RAPL. Always-on, no app changes.
@@ -89,6 +89,7 @@ Run the demo app under load and show a live table + flamegraph of joules per fun
   - No dependencies added (`text/tabwriter`, `encoding/json` are standard library). Coverage: top 100%, attrib 100%, cmd 94.6%.
 
 ## Decisions log
+- 2026-12-04 (docs): Demo app = **On Campus** (replaces S8's /hash /sort /resize demo). A college portal: one Go binary, SQLite (ask before adding the driver), server-rendered HTML, classic college look (navy header, crest, serif headings, bordered tables, blue links). Five thin features with different loads: login with bcrypt (spike), ranked search (medium), roll-call attendance (light), attendance reports with charts (heavy), notice board (idle baseline). **Staff Room** (hidden admin page, crest clicked 5×): compiled-in variants picked through a registry at call time (search: Naive / Optimized / Cached; report builder: Row-by-row / Batched), knobs, traffic control, data size, and Compare (joules per request for two variants under the same load). Joules are read-only from the EcoBPF API; EcoBPF never controls the app. Admin-typed code was rejected (security, muddy readings). The load generator is usable from the CLI and from Staff Room. If time runs short: cut data size first, then knobs. S8 is split into S8a (core) and S8b (Staff Room + loadgen); see PLAN.md.
 - 2026-12-03 (S7): `top` percentages are of the filtered weight, not the whole system, so `-pid`/`-comm` match `perf top -p`. The header shows the filter's share of total weight. `-n` cuts after sorting by self; functions with self 0 but a high total (main, callers) still appear when they fit. Kernel-only threads (kworkers) show up as `[kernel]` under their own pid. Module paths print as basenames in the table and in full in JSON.
 - 2026-12-03 (S6 fix): `make check` tests with both the host Go and the go.mod Go (`test-min`), because a newer local Go hid a CI failure. Raising go.mod's `go` line would also have fixed CI, but it would only hide the bug: real target binaries can be built with any Go version.
 - 2026-12-03 (S6): `Resolve` returns a printable `fn` even on a miss, so the attrib adapter is one line and tables never show empty names. Kernel vs user is decided by the address's top bit (64-bit Linux), so attrib's kernel stacks can later go through the same interface. Inlined Go functions are named by their outer function (gosym `PCToFunc`); that is what perf shows without DWARF too. Frames above the leaf are return addresses and are resolved as given; the `addr−1` fix is in the Backlog for S7.

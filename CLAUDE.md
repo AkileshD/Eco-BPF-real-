@@ -63,7 +63,8 @@ internal/sampler/    loader (linux build tag) + stub (other OSes)
 internal/symbol/     ELF symtab + Go pclntab, cached per binary
 internal/attrib/     attribution engine (pure)
 internal/export/     table, JSON API, (later) Prometheus
-demo/app/            Go demo web service    demo/loadgen/  load generator
+demo/app/            On Campus: demo college portal (Go, SQLite, server-rendered HTML; Staff Room inside)
+demo/loadgen/        load generator (fake students + teacher; CLI and Staff Room)
 web/                 dashboard (embedded into the binary)
 scripts/doctor.sh    hardware/permission report
 ```
@@ -72,5 +73,6 @@ scripts/doctor.sh    hardware/permission report
 - Linux-only code behind `//go:build linux`. A stub keeps the Mac build green.
 - Generated eBPF artifacts are produced on Linux (CI job or Linux VM) and committed, so the Mac can build without clang.
 - Every per-function number is an **estimate**. Never write "measured" in output, docs or comments.
+- On Campus variants are compiled into the binary and picked by a registry at call time. Never load or run code at runtime (no admin-typed snippets, no plugins).
 - Prefer small, readable code. Students must be able to explain every file in a review.
 - Never touch RAPL or bpf code paths without a test or an explicit Victus check.

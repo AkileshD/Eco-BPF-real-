@@ -15,15 +15,16 @@ The Victus isn't reachable yet. K sessions are finished to "CI green + mocks pas
 | S5 | K | M2 | `sampler.bpf.c` (cycles, per CPU, sample_period weight, cgroup id, user+kernel stacks); CI job runs bpf2go and commits/uploads artifacts; Linux loader + darwin stub | CI builds the bpf object; Mac builds with the stub | `sudo ecobpf top --raw` shows non-zero counts on all CPUs; also try the cpu-clock fallback |
 | S6 | U | M2 | `symbol` package: ELF symtab + Go pclntab, per-binary cache, `/proc/<pid>/maps` handling; tests on a built Go test binary | Known function names resolve in tests | — |
 | S7 | K | M2 | `ecobpf top`: wire sampler + symbolizer, top-N functions by cycles | Runs end-to-end against mocks on Linux CI | `sudo ecobpf top` vs `sudo perf top` on a busy-loop test binary: same top functions |
-| S8 | U | M4 | Demo app: Go HTTP, endpoints `/hash` `/sort` `/resize` (+ `/report`, `/io` later); loadgen: N users, "hit endpoint X N times" | Runs on Mac; loadgen prints req/s | — |
+| S8a | U | M4 | Demo app **On Campus** (college portal), core: one Go binary, SQLite (**ask before adding the driver**), server-rendered HTML (no React/QR/PDF/extras). Classic college look: white pages, navy header, crest logo, serif headings, bordered tables, blue links (not the EcoBPF tool look). Seeds ~500 students, 20 courses, a few hundred notices/notes on startup. Five thin features: login with bcrypt (spike); ranked search over notices/notes (medium); manual roll-call attendance (light); attendance reports with on-screen charts (heavy); notice board (idle baseline) | Runs on the Mac with all 5 features working | — |
+| S8b | U | M4 | **Staff Room** (hidden admin page in On Campus; crest clicked 5×; local demo only): variant registry (key functions ship as 2–3 compiled-in versions, picked at call time; search ranking Naive / Optimized / Cached, report builder Row-by-row / Batched; live swap, no restart); knobs (bcrypt cost 8–14, search result count, report size class/college); traffic control (start/stop built-in load, number of fake users, action mix); data size (reseed 500 / 5,000 / 50,000 students); Compare (two variants, ~20 s each under identical load, after a settling window, joules per request side by side + winner). Joules read-only from the EcoBPF API (behind a client interface; mock until S10). Load generator `demo/loadgen`: fake students log in, search, mark attendance; a teacher pulls reports; adjustable intensity; CLI + Staff Room. If time is short: cut data size first, then knobs | A variant swap and a Compare run work on the Mac with mock joules | Compare shows a clear joules difference Naive vs Optimized |
 | S9 | K | M3 | `ecobpf energy`: sampler + RAPL + attrib per interval; table + `--json` | Invariant checked at runtime (warn if violated) | Run demo + loadgen, then `sudo ecobpf energy --pid <demo>`: distinct joules per handler; sums ≈ active energy |
 | S10 | U | M5 | `serve`: JSON API (`/api/intervals`, `/api/functions`, `/api/endpoints`, `/api/flame`) + ring buffer of last N intervals; mock-driven mode for Mac | API returns mock data on Mac | — |
-| S11 | U | M5 | Dashboard: live table, endpoint view, flamegraph (embedded static page) | Works against the mock API on Mac | `sudo ecobpf serve` + loadgen, open the dashboard |
+| S11 | U | M5 | Dashboard: live table, endpoint view, flamegraph (embedded static page); read-only panel showing On Campus's active variant and its joules | Works against the mock API on Mac | `sudo ecobpf serve` + loadgen, open the dashboard |
 | S12 | K | M4 | Endpoint attribution: find the handler frame in sampled stacks (no thread tagging) | Unit tests with synthetic stacks | Per-endpoint joules visible in the dashboard |
 | S13 | — | Review | README quickstart, demo script, fallback screen recording, slide numbers | Demo runs twice in a row on the Victus | Full demo run |
 
-**Suggested order:** S1 → S2 → (S3 ∥ S4) → (S5 ∥ S6) → S7 → (S8 ∥ S9) → S10 → S11 → S12 → S13
-(∥ = do the U session while the K session waits on Victus results.)
+**Suggested order:** S1 → S2 → (S3 ∥ S4) → (S5 ∥ S6) → S7 → (S8a ∥ S9) → (S8b ∥ S10) → S11 → S12 → S13
+(∥ = do the U session while the K session waits on Victus results. S8b reads joules through a client interface with a mock until S10's `/api/v1` exists. Variant switch and Compare are the core of the demo; if time runs short before the review, cut S8b's data size first, then knobs.)
 
 **Design direction (discuss before S11):** minimal, tool-like and professional, in the spirit of perf, htop and Grafana panels. Dense tables, monospace numbers, one accent color, light and dark themes. No card boxes, glassmorphism, gradients, heavy shadows or generic AI-dashboard look.
 
@@ -48,6 +49,8 @@ Every future idea must name the interface it plugs into. If it needs a new one, 
 | Python/Java support | `Symbolizer` | Interpreter unwinding; big |
 | Lab mode (sandboxed templates) | API client, unprivileged | nsjail/containers |
 | AI suggest → verify loop | API client + lab mode | Patch → re-measure → real joule delta |
+| Staff Room / variant switcher | API client (read-only) + On Campus variant registry | **Planned (S8b).** Variants are compiled in and picked at call time; EcoBPF only observes |
+| Admin-typed code snippets | — | **Rejected:** a security hole (code execution in the demo) and muddy readings (compile/JIT noise in the joules) |
 
 ## Backlog
 _(add things discovered mid-session here instead of building them)_
