@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-12-04 · **Current milestone:** M5 · **Next session:** Mac: S11 (Either): dashboard, per PLAN.md → "S11 dashboard design" · Victus: V1–V9 (VICTUS.md §4), fixing what fails
 
-**In progress** _(claim before starting, clear when done; see CLAUDE.md "Two machines")_: Mac: — · Victus: —
+**In progress** _(claim before starting, clear when done; see CLAUDE.md "Two machines")_: Mac: S11 dashboard (since 2026-12-04; files: web/, cmd/ecobpf/serve.go, internal/export/, demo/app/web/ status endpoint only, PLAN/STATE/VICTUS docs) · Victus: —
 
 ## Context (short)
 - Goal: function-level energy attribution on Linux via eBPF stack sampling + RAPL. Always-on, no app changes.
