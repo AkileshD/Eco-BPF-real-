@@ -15,6 +15,7 @@ import (
 
 	"github.com/AkileshD/Eco-BPF-real-/demo/app/search"
 	"github.com/AkileshD/Eco-BPF-real-/demo/app/store"
+	"github.com/AkileshD/Eco-BPF-real-/demo/loadgen/load"
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
 )
 
@@ -236,12 +237,56 @@ func TestReseedGate(t *testing.T) {
 	}
 }
 
-// fakeEcoBPF answers like the agent for On Campus's pid: Naive costs 2 J per window
-// second and Optimized 0.5 J, wherever the window falls.
+// fakeEcoBPF answers like the agent for On Campus's pid: each search costs Naive
+// 2 J and Optimized 0.5 J, so a variant's joules follow its searches, as they do
+// for the real agent. Charging per window second instead made the winner depend on
+// how many requests each 1 s phase got, which swings 5x under -race on CI runners.
 type fakeEcoBPF struct {
 	mu      sync.Mutex
 	down    bool
 	queries []api.Query
+	series  []countSample        // the app's search counter, sampled by watch
+	billed  []map[string]float64 // joules returned per function, one map per query
+}
+
+type countSample struct {
+	t time.Time
+	n uint64
+}
+
+var fakePrice = map[string]float64{"naive": 2, "optimized": 0.5}
+
+// watch samples the app's search counter every 2 ms until the test ends.
+func (f *fakeEcoBPF) watch(t *testing.T, count func() uint64) {
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(2 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			f.mu.Lock()
+			f.series = append(f.series, countSample{time.Now(), count()})
+			f.mu.Unlock()
+			select {
+			case <-stop:
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+	t.Cleanup(func() { close(stop); <-done })
+}
+
+// searchesAt is the counter's last sample at or before t (0 before the first). f.mu held.
+func (f *fakeEcoBPF) searchesAt(t time.Time) float64 {
+	var n uint64
+	for _, s := range f.series {
+		if s.t.After(t) {
+			break
+		}
+		n = s.n
+	}
+	return float64(n)
 }
 
 func (f *fakeEcoBPF) Health(ctx context.Context) (api.HealthResponse, error) {
@@ -256,15 +301,18 @@ func (f *fakeEcoBPF) Health(ctx context.Context) (api.HealthResponse, error) {
 
 func (f *fakeEcoBPF) Functions(ctx context.Context, q api.Query) (api.FunctionsResponse, error) {
 	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.queries = append(f.queries, q)
-	f.mu.Unlock()
 	now := time.Now()
-	secs := q.Window.Seconds()
 	var r api.FunctionsResponse
-	r.Window = api.Window{Intervals: int(secs + 0.5), From: now.Add(-q.Window), To: now}
+	r.Window = api.Window{Intervals: int(q.Window.Seconds() + 0.5), From: now.Add(-q.Window), To: now}
+	searches := f.searchesAt(now) - f.searchesAt(r.Window.From)
+	bill := map[string]float64{}
+	f.billed = append(f.billed, bill)
 	for _, v := range search.Variants()[:2] {
-		j := map[string]float64{"naive": 2, "optimized": 0.5}[v.Name]
-		r.Functions = append(r.Functions, api.Function{Function: "github.com/AkileshD/Eco-BPF-real-/demo/app/search." + map[string]string{"naive": "rankNaive", "optimized": "rankOptimized"}[v.Name], PID: q.PID, TotalJ: j * secs})
+		fn := "github.com/AkileshD/Eco-BPF-real-/demo/app/search." + map[string]string{"naive": "rankNaive", "optimized": "rankOptimized"}[v.Name]
+		bill[fn] = fakePrice[v.Name] * searches
+		r.Functions = append(r.Functions, api.Function{Function: fn, PID: q.PID, TotalJ: bill[fn]})
 	}
 	return r, nil
 }
@@ -274,6 +322,12 @@ func TestStaffRoomCompare(t *testing.T) {
 	defer func() { minRun = 5 }()
 	eco := &fakeEcoBPF{}
 	c, srv := adminClient(t, Options{Energy: eco, EnergyURL: "http://fake"})
+	eco.watch(t, srv.served(EndpointSearch))
+	// Searches only: with the default mix, college reports and check-ins under -race on
+	// one CPU could keep every fake user busy for a whole 1 s phase (0 searches seen).
+	srv.staff.mu.Lock()
+	srv.staff.traffic.Mix = load.Mix{Search: 1}
+	srv.staff.mu.Unlock()
 	_, _, page := c.get("/staff-room")
 	mustContain(t, "status", page, "EcoBPF ok: mock energy, cpu-clock sampling")
 
@@ -314,10 +368,18 @@ func TestStaffRoomCompare(t *testing.T) {
 		if p.Requests == 0 || !p.HaveEnergy || p.JPerRequest <= 0 {
 			t.Errorf("phase %d: %+v", i, p)
 		}
-		// J/request is the fake's energy over the window ÷ the app's requests in it.
-		want := map[string]float64{"naive": 2, "optimized": 0.5}[p.Variant.Name] * (p.Window.To.Sub(p.Window.From)).Seconds()
-		if p.EnergyJ != want {
-			t.Errorf("%s: %v J, want %v", p.Variant.Name, p.EnergyJ, want)
+		// J/request is the fake's energy over the window ÷ the app's searches in it.
+		// Each phase asks EcoBPF once, so query i is phase i.
+		eco.mu.Lock()
+		billed := eco.billed[i][p.Variant.Func]
+		eco.mu.Unlock()
+		if p.EnergyJ != billed || p.JPerRequest != p.EnergyJ/p.WindowRequests {
+			t.Errorf("%s: %v J over %v searches = %v J/request, fake billed %v J", p.Variant.Name, p.EnergyJ, p.WindowRequests, p.JPerRequest, billed)
+		}
+		// The fake counts searches every 2 ms, Compare every 100 ms, so the price comes
+		// back close to, not exactly, the fake's.
+		if price := fakePrice[p.Variant.Name]; p.JPerRequest < price/1.5 || p.JPerRequest > price*1.5 {
+			t.Errorf("%s: %v J/request, fake price %v", p.Variant.Name, p.JPerRequest, price)
 		}
 	}
 	if res.Winner != "Optimized" {

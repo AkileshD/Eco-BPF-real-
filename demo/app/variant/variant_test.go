@@ -69,12 +69,13 @@ func TestSwapUnderLoad(t *testing.T) {
 	s := newTestSlot()
 	var stop atomic.Bool
 	var calls [2]atomic.Int64
-	var wg sync.WaitGroup
+	var wg, ready sync.WaitGroup
 	for g := 0; g < 8; g++ {
 		wg.Add(1)
+		ready.Add(1)
 		go func() {
 			defer wg.Done()
-			for !stop.Load() {
+			for first := true; first || !stop.Load(); first = false {
 				switch s.Get()() {
 				case "one":
 					calls[0].Add(1)
@@ -84,9 +85,15 @@ func TestSwapUnderLoad(t *testing.T) {
 					t.Error("torn read")
 				}
 				_ = s.Active()
+				if first {
+					ready.Done()
+				}
 			}
 		}()
 	}
+	// Every reader is running before the swaps start; with one CPU (GOMAXPROCS=1) the
+	// writer could otherwise finish all 2000 swaps before any reader was scheduled.
+	ready.Wait()
 	for i := 0; i < 2000; i++ {
 		if err := s.Set([]string{"one", "two"}[i%2]); err != nil {
 			t.Fatal(err)
