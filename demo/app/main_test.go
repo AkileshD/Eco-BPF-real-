@@ -13,6 +13,9 @@ func TestRunFlagsAndDB(t *testing.T) {
 	if code := run([]string{"-nope"}, &errOut); code != 2 {
 		t.Errorf("bad flag: exit %d", code)
 	}
+	if code := run([]string{"-students", "0"}, &errOut); code != 2 {
+		t.Errorf("-students 0: exit %d", code)
+	}
 	// A -db file that is not ours is refused, and left as it was.
 	foreign := filepath.Join(t.TempDir(), "thesis.txt")
 	os.WriteFile(foreign, []byte("keep me"), 0o644)

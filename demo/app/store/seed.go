@@ -22,12 +22,16 @@ func StudentUser(n int) string { return fmt.Sprintf("s%04d", n) }
 
 // SeedConfig sizes the demo data. The zero value of Seed is a valid seed.
 type SeedConfig struct {
-	Students int    // 500 by default (S8b reseeds with 5,000 / 50,000)
+	Students int    // 500 by default (the Staff Room reseeds with 5,000 / 50,000)
 	Seed     uint64 // fixed: the same seed always gives the same rows
 	// Hash turns a password into a stored hash (auth.Hash). It is called once per
 	// role, and the hash is shared by every account of that role, so seeding 500
 	// students does not run bcrypt 500 times.
 	Hash func(password string) (string, error)
+	// Progress, if set, is told how far seeding got: done out of total steps (one
+	// step per student, one per course of attendance history, and a last one when
+	// everything is saved, which on 50,000 students takes several seconds).
+	Progress func(done, total int)
 }
 
 // DefaultStudents is the S8a data size.
@@ -118,6 +122,11 @@ func Seed(db *sql.DB, cfg SeedConfig) error {
 		hashes[role] = h
 	}
 	rng := rand.New(rand.NewPCG(cfg.Seed, 0x0c0ffee))
+	progress := func(done int) {
+		if cfg.Progress != nil {
+			cfg.Progress(done, cfg.Students+CourseCount+1)
+		}
+	}
 
 	tx, err := db.Begin()
 	if err != nil {
@@ -168,12 +177,17 @@ func Seed(db *sql.DB, cfg SeedConfig) error {
 			}
 		}
 		rate[n] = 0.55 + 0.43*s.rng.Float64()
+		if n%500 == 0 {
+			progress(n)
+		}
 	}
+	progress(cfg.Students)
 
 	// Attendance history: ClassDays weekdays up to LastClassDay for every course.
 	days := ClassDates(ClassDays)
 	insAtt := s.prepare(`INSERT INTO attendance (course_id, date, student_id, present) VALUES (?, ?, ?, ?)`)
-	for _, c := range courses {
+	for ci, c := range courses {
+		progress(cfg.Students + ci)
 		for _, day := range days {
 			for _, sid := range enrolled[c.id] {
 				present := 0
@@ -214,7 +228,11 @@ func Seed(db *sql.DB, cfg SeedConfig) error {
 	if s.err != nil {
 		return s.err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	progress(cfg.Students + CourseCount + 1)
+	return nil
 }
 
 // ClassDates returns the last n weekdays up to LastClassDay, oldest first, as

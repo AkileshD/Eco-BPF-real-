@@ -4,6 +4,10 @@
 // Every start reseeds the database with the same made-up data (fixed seed). Build it
 // with `make demo`: a normal build keeps frame pointers and symbols, so EcoBPF can
 // name its functions.
+//
+// The Staff Room (/staff-room, admin only; click the crest five times) switches the
+// compiled-in variants of the hot functions, runs the built-in load, and compares
+// variants by joules per request, read from EcoBPF's API at -ecobpf.
 package main
 
 import (
@@ -13,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -22,6 +27,7 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/demo/app/auth"
 	"github.com/AkileshD/Eco-BPF-real-/demo/app/store"
 	"github.com/AkileshD/Eco-BPF-real-/demo/app/web"
+	"github.com/AkileshD/Eco-BPF-real-/internal/api"
 )
 
 // seed is the fixed data seed: every run starts from the same rows.
@@ -36,7 +42,13 @@ func run(args []string, stderr io.Writer) int {
 	fl.SetOutput(stderr)
 	addr := fl.String("addr", "127.0.0.1:8080", "listen address")
 	dbPath := fl.String("db", "", "SQLite file, reseeded at every start (default: a temp file, removed on exit)")
+	ecobpf := fl.String("ecobpf", "http://127.0.0.1:7070", "EcoBPF API (read-only; the Staff Room reads joules from it)")
+	students := fl.Int("students", store.DefaultStudents, "students to seed (the Staff Room can reseed with 500, 5,000 or 50,000)")
 	if err := fl.Parse(args); err != nil {
+		return 2
+	}
+	if *students <= 0 {
+		fmt.Fprintln(stderr, "oncampus: -students must be > 0")
 		return 2
 	}
 	logger := log.New(stderr, "oncampus: ", log.LstdFlags)
@@ -60,7 +72,7 @@ func run(args []string, stderr io.Writer) int {
 
 	start := time.Now()
 	err = store.Seed(db, store.SeedConfig{
-		Students: store.DefaultStudents, Seed: seed,
+		Students: *students, Seed: seed,
 		Hash: func(pw string) (string, error) { return auth.Hash(pw, auth.DefaultCost) },
 	})
 	if err != nil {
@@ -68,14 +80,24 @@ func run(args []string, stderr io.Writer) int {
 		return 1
 	}
 	logger.Printf("seeded %d students, %d courses, %d notices/notes into %s in %v",
-		store.DefaultStudents, store.CourseCount, store.NoticeCount+store.NoteCount, path, time.Since(start).Round(time.Millisecond))
+		*students, store.CourseCount, store.NoticeCount+store.NoteCount, path, time.Since(start).Round(time.Millisecond))
 
-	srv, err := web.New(db, web.DefaultHot())
+	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		logger.Print(err)
 		return 1
 	}
-	hs := &http.Server{Addr: *addr, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	srv, err := web.New(db, web.NewRegistry(), web.Options{
+		Energy: api.NewClient(*ecobpf), EnergyURL: *ecobpf,
+		BaseURL: "http://" + ln.Addr().String(), Students: *students, Cost: auth.DefaultCost, Seed: seed,
+	})
+	if err != nil {
+		ln.Close()
+		logger.Print(err)
+		return 1
+	}
+	defer srv.Close()
+	hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	go func() {
@@ -84,8 +106,8 @@ func run(args []string, stderr io.Writer) int {
 		defer cancel()
 		hs.Shutdown(shut)
 	}()
-	fmt.Fprintf(stderr, "oncampus: listening on http://%s (pid %d); Ctrl+C to stop\n", *addr, os.Getpid())
-	if err := hs.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	fmt.Fprintf(stderr, "oncampus: listening on http://%s (pid %d); Ctrl+C to stop\n", ln.Addr(), os.Getpid())
+	if err := hs.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Print(err)
 		return 1
 	}

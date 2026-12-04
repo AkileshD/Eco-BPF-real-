@@ -64,3 +64,16 @@ func TestSessions(t *testing.T) {
 		t.Error("other session lost")
 	}
 }
+
+func TestSessionsRetain(t *testing.T) {
+	s := NewSessions()
+	keep := s.Start(User{ID: 1, Role: "admin"})
+	drop := s.Start(User{ID: 9, Role: "student", StudentID: 7})
+	s.Retain(func(u User) bool { return u.StudentID <= 5 })
+	if _, ok := s.Get(keep); !ok {
+		t.Error("admin session dropped")
+	}
+	if _, ok := s.Get(drop); ok {
+		t.Error("student 7 kept after a reseed to 5")
+	}
+}

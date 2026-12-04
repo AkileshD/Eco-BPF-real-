@@ -1,0 +1,290 @@
+package compare
+
+import (
+	"context"
+	"errors"
+	"math"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/AkileshD/Eco-BPF-real-/demo/app/variant"
+	"github.com/AkileshD/Eco-BPF-real-/internal/api"
+)
+
+type fn func()
+
+//go:noinline
+func slow() {}
+
+//go:noinline
+func fast() {}
+
+//go:noinline
+func other() {}
+
+const pid = 4242
+
+// world is a fake On Campus + EcoBPF: a clock that jumps instead of sleeping, an app
+// that serves reqPerSec[variant] requests a second, and an agent that publishes one
+// interval per whole second with joulesPerReq[variant] joules per request on the
+// active variant's function (plus some shared handler energy that must not count).
+type world struct {
+	now          time.Time
+	slot         *variant.Slot[fn]
+	reqPerSec    map[string]float64
+	joulesPerReq map[string]float64
+	requests     float64
+	perSecond    map[int64]map[string]float64 // interval end (unix s) → function → joules
+	healthErr    error
+	funcsErr     error
+	lag          time.Duration // the agent publishes an interval this long after it ends
+	statuses     []Status
+}
+
+func newWorld() *world {
+	slot := variant.NewSlot("demo", "Demo", "demo",
+		variant.Variant[fn]{Name: "slow", Label: "Slow", Fn: slow},
+		variant.Variant[fn]{Name: "fast", Label: "Fast", Fn: fast},
+		variant.Variant[fn]{Name: "other", Label: "Other", Fn: other})
+	return &world{
+		now:          time.Unix(1_000_000, 0),
+		slot:         slot,
+		reqPerSec:    map[string]float64{"slow": 40, "fast": 160, "other": 10},
+		joulesPerReq: map[string]float64{"slow": 0.02, "fast": 0.004, "other": 0.5},
+		perSecond:    map[int64]map[string]float64{},
+		lag:          300 * time.Millisecond,
+	}
+}
+
+func (w *world) Now() time.Time { return w.now }
+
+// Sleep advances time in 10 ms ticks, serving requests and booking their energy to
+// the second they happen in.
+func (w *world) Sleep(ctx context.Context, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	const tick = 25 * time.Millisecond // whole requests per tick at 40 and 160 req/s
+	for left := d; left > 0; left -= tick {
+		step := min(tick, left)
+		active := w.slot.Active()
+		n := w.reqPerSec[active.Name] * step.Seconds()
+		w.requests += n
+		sec := w.now.Add(step).Add(-time.Nanosecond).Unix() + 1 // the interval this tick ends in
+		if w.perSecond[sec] == nil {
+			w.perSecond[sec] = map[string]float64{}
+		}
+		w.perSecond[sec][active.Func] += n * w.joulesPerReq[active.Name]
+		w.perSecond[sec]["main.handler"] += n * 0.1 // shared work, never counted
+		w.now = w.now.Add(step)
+	}
+	return nil
+}
+
+func (w *world) count() uint64 { return uint64(w.requests) }
+
+// newest is the end of the newest published interval.
+func (w *world) newest() time.Time { return w.now.Add(-w.lag).Truncate(time.Second) }
+
+func (w *world) Health(ctx context.Context) (api.HealthResponse, error) {
+	if w.healthErr != nil {
+		return api.HealthResponse{}, w.healthErr
+	}
+	t := w.newest()
+	return api.HealthResponse{Status: "ok", IntervalMS: 1000, LastInterval: &t}, nil
+}
+
+// Functions applies the agent's midpoint window rule to whole-second intervals.
+func (w *world) Functions(ctx context.Context, q api.Query) (api.FunctionsResponse, error) {
+	if w.funcsErr != nil {
+		return api.FunctionsResponse{}, w.funcsErr
+	}
+	if q.PID != pid || q.N < 100000 {
+		return api.FunctionsResponse{}, errors.New("wrong query")
+	}
+	end := w.newest()
+	var r api.FunctionsResponse
+	totals := map[string]float64{}
+	for sec := end.Unix(); ; sec-- {
+		mid := time.Unix(sec, 0).Add(-500 * time.Millisecond)
+		if end.Sub(mid) > q.Window {
+			break
+		}
+		for f, j := range w.perSecond[sec] {
+			totals[f] += j
+		}
+		r.Window.Intervals++
+		r.Window.From = time.Unix(sec-1, 0)
+	}
+	r.Window.To = end
+	for f, j := range totals {
+		r.Functions = append(r.Functions, api.Function{Function: f, PID: pid, TotalJ: j})
+	}
+	r.Functions = append(r.Functions, api.Function{Function: w.slot.Variants()[0].Func, PID: pid + 1, TotalJ: 99}) // another process
+	return r, nil
+}
+
+func (w *world) config(a, b string) Config {
+	return Config{Switch: w.slot, A: a, B: b, Count: w.count, API: w, PID: pid, Clock: w,
+		Progress: func(s Status) { w.statuses = append(w.statuses, s) }}
+}
+
+func near(a, b float64) bool { return math.Abs(a-b) <= 1e-6*math.Max(1, math.Abs(b)) }
+
+// The headline: J/request comes out as the true per-request energy of each variant's
+// function, the cheaper one wins, and the slot goes back to what it was.
+func TestCompareMath(t *testing.T) {
+	w := newWorld()
+	w.slot.Set("other")
+	res, err := Run(context.Background(), w.config("slow", "fast"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range []string{"slow", "fast"} {
+		p := res.Phases[i]
+		if p.Variant.Name != name || !p.HaveEnergy || p.Note != "" {
+			t.Fatalf("phase %d: %+v", i+1, p)
+		}
+		if !near(p.JPerRequest, w.joulesPerReq[name]) {
+			t.Errorf("%s: %.6f J/request, want %.6f", name, p.JPerRequest, w.joulesPerReq[name])
+		}
+		if p.Seconds != DefaultRun.Seconds() || math.Abs(p.ReqPerSec-w.reqPerSec[name]) > 0.1 {
+			t.Errorf("%s: %v s, %.2f req/s", name, p.Seconds, p.ReqPerSec)
+		}
+		// The window covers the measured run (rounded out to whole intervals).
+		if p.Window.Intervals < 20 || p.Window.Intervals > 22 || !near(p.EnergyJ, p.WindowRequests*w.joulesPerReq[name]) {
+			t.Errorf("%s: window %+v, %.3f J for %.1f requests", name, p.Window, p.EnergyJ, p.WindowRequests)
+		}
+	}
+	if res.Winner != "Fast" || !near(res.Saving, 80) || res.Note != "" {
+		t.Errorf("winner %q saving %.2f%% note %q", res.Winner, res.Saving, res.Note)
+	}
+	if w.slot.Active().Name != "other" {
+		t.Errorf("slot left on %s", w.slot.Active().Name)
+	}
+	if res.Slot != "demo" || res.SlotLabel != "Demo" || !res.Finished.After(res.Started) {
+		t.Errorf("result header %+v", res)
+	}
+	stages := map[string]bool{}
+	for _, s := range w.statuses {
+		stages[s.Stage] = true
+	}
+	if !stages["settling"] || !stages["measuring"] || !stages["waiting for EcoBPF"] {
+		t.Errorf("stages seen: %v", stages)
+	}
+
+	// The order does not matter: B first gives the same answer.
+	w2 := newWorld()
+	res2, _ := Run(context.Background(), w2.config("fast", "slow"))
+	if res2.Winner != "Fast" || !near(res2.Saving, 80) {
+		t.Errorf("reversed: %q %.2f", res2.Winner, res2.Saving)
+	}
+}
+
+func TestCompareWithoutEcoBPF(t *testing.T) {
+	w := newWorld()
+	cfg := w.config("slow", "fast")
+	cfg.API = nil
+	res, err := Run(context.Background(), cfg)
+	if err != nil || res.Phases[0].Requests == 0 || res.Phases[0].HaveEnergy || !strings.Contains(res.Phases[0].Note, "not configured") || res.Winner != "" {
+		t.Errorf("no API: %v %+v", err, res)
+	}
+
+	w = newWorld()
+	w.healthErr = errors.New("connection refused")
+	res, err = Run(context.Background(), w.config("slow", "fast"))
+	if err != nil || !strings.Contains(res.Phases[1].Note, "EcoBPF not running: connection refused") || !strings.Contains(res.Note, "No winner") {
+		t.Errorf("agent down: %v %+v", err, res)
+	}
+
+	w = newWorld()
+	w.funcsErr = errors.New("500")
+	res, _ = Run(context.Background(), w.config("slow", "fast"))
+	if !strings.Contains(res.Phases[0].Note, "EcoBPF not running: 500") {
+		t.Errorf("functions error: %+v", res.Phases[0])
+	}
+}
+
+// The Mac case: the agent answers, but has no samples from On Campus.
+func TestCompareNoSamples(t *testing.T) {
+	w := newWorld()
+	w.joulesPerReq["fast"] = 0
+	res, err := Run(context.Background(), w.config("slow", "fast"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := res.Phases[1]; !p.HaveEnergy || p.JPerRequest != 0 || !strings.Contains(p.Note, "saw no samples of compare.fast in On Campus (pid 4242)") {
+		t.Errorf("phase 2: %+v", p)
+	}
+	if res.Winner != "" || res.Note == "" {
+		t.Errorf("winner without joules: %+v", res)
+	}
+}
+
+// An agent that stops publishing: Compare gives up waiting and says so.
+func TestCompareStaleAgent(t *testing.T) {
+	w := newWorld()
+	w.lag = time.Hour
+	res, err := Run(context.Background(), w.config("slow", "fast"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Phases[0].Note, "no interval after the run") {
+		t.Errorf("stale agent: %+v", res.Phases[0])
+	}
+}
+
+func TestCompareBadConfig(t *testing.T) {
+	w := newWorld()
+	for name, cfg := range map[string]Config{
+		"same":    w.config("slow", "slow"),
+		"unknown": w.config("slow", "nope"),
+		"no slot": {A: "a", B: "b", Count: w.count},
+	} {
+		if _, err := Run(context.Background(), cfg); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	w.slot.Set("other")
+	if _, err := Run(ctx, w.config("slow", "fast")); !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled: %v", err)
+	}
+	if w.slot.Active().Name != "other" {
+		t.Error("cancelled run left the slot switched")
+	}
+}
+
+func TestCountAt(t *testing.T) {
+	t0 := time.Unix(100, 0)
+	s := []point{{t0, 10}, {t0.Add(time.Second), 20}, {t0.Add(time.Second), 20}, {t0.Add(3 * time.Second), 40}}
+	for _, c := range []struct {
+		at   time.Duration
+		want float64
+	}{{-time.Second, 10}, {0, 10}, {500 * time.Millisecond, 15}, {time.Second, 20}, {2 * time.Second, 30}, {9 * time.Second, 40}} {
+		if got := countAt(s, t0.Add(c.at)); got != c.want {
+			t.Errorf("countAt(+%v) = %v, want %v", c.at, got, c.want)
+		}
+	}
+	if countAt(nil, t0) != 0 {
+		t.Error("empty series")
+	}
+	if got := countAt([]point{{t0, 1}, {t0, 5}}, t0.Add(time.Nanosecond)); got != 5 {
+		t.Errorf("zero-length span: %v", got)
+	}
+}
+
+func TestRealClock(t *testing.T) {
+	c := realClock{}
+	start := c.Now()
+	if err := c.Sleep(context.Background(), 5*time.Millisecond); err != nil || c.Now().Sub(start) < 5*time.Millisecond {
+		t.Error("sleep")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := c.Sleep(ctx, time.Hour); err == nil {
+		t.Error("cancelled sleep returned nil")
+	}
+}

@@ -36,8 +36,21 @@
 {{template "content" .}}
 </div>
 <div class="footer">
-  <div class="wrap">&copy; 2026 Halden College of Engineering, a fictional college. On Campus is a demo portal; every name and number in it is made up.</div>
+  <div class="wrap">&copy; 2026 Halden College of Engineering, a fictional college. On Campus is a demo portal; every name and number in it is made up.{{if admin .User}} · <a href="/staff-room">Staff Room</a>{{end}}</div>
 </div>
+<script>
+// The page's only script: five clicks on the crest open the Staff Room (one click
+// still goes home). Without JavaScript the admin uses the footer link.
+(function () {
+  var crest = document.querySelector(".masthead .crest"), clicks = 0, timer;
+  crest.addEventListener("click", function (e) {
+    e.preventDefault();
+    clearTimeout(timer);
+    if (++clicks >= 5) { location.href = "/staff-room"; return; }
+    timer = setTimeout(function () { clicks = 0; location.href = crest.href; }, 600);
+  });
+})();
+</script>
 </body>
 </html>{{end}}
 

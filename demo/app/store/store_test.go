@@ -179,3 +179,46 @@ func TestOpenOnlyWipesOwnFiles(t *testing.T) {
 		t.Errorf("reopened database not reset: %d students", n)
 	}
 }
+
+// Reseed (Reset + Seed) gives the same data as a fresh database, and Progress counts
+// up to its total.
+func TestReseedAndProgress(t *testing.T) {
+	db := seeded(t, 5, 30)
+	want := digest(t, db)
+	if err := Reset(db); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, db, `SELECT COUNT(*) FROM students`); n != 0 {
+		t.Fatalf("Reset left %d students", n)
+	}
+	var steps [][2]int
+	err := Seed(db, SeedConfig{Students: 30, Seed: 5, Hash: fakeHash, Progress: func(d, total int) { steps = append(steps, [2]int{d, total}) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if digest(t, db) != want {
+		t.Error("reseed differs from the first seed")
+	}
+	last := steps[len(steps)-1]
+	if last != [2]int{30 + CourseCount + 1, 30 + CourseCount + 1} || len(steps) < CourseCount {
+		t.Errorf("progress %v", steps)
+	}
+	for i := 1; i < len(steps); i++ {
+		if steps[i][0] < steps[i-1][0] {
+			t.Fatalf("progress went back: %v", steps)
+		}
+	}
+}
+
+func TestSetPasswords(t *testing.T) {
+	db := seeded(t, 1, 5)
+	if err := SetPasswords(db, func(pw string) (string, error) { return "new:" + pw, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, db, `SELECT COUNT(*) FROM users WHERE pw_hash = 'new:' || CASE role WHEN 'student' THEN 'student' WHEN 'teacher' THEN 'teacher' ELSE 'admin' END`); n != 7 {
+		t.Errorf("%d of 7 users rehashed", n)
+	}
+	if err := SetPasswords(db, func(string) (string, error) { return "", errors.New("no") }); err == nil {
+		t.Error("hash error ignored")
+	}
+}

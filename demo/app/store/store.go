@@ -98,7 +98,7 @@ func Open(path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := reset(db); err != nil {
+	if err := Reset(db); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -129,7 +129,9 @@ func checkOurs(path string) error {
 	return nil
 }
 
-func reset(db *sql.DB) error {
+// Reset drops every table and recreates the empty schema (the Staff Room's reseed
+// calls it before Seed).
+func Reset(db *sql.DB) error {
 	for _, t := range tables {
 		if _, err := db.Exec("DROP TABLE IF EXISTS " + t); err != nil {
 			return fmt.Errorf("store: drop %s: %w", t, err)
@@ -140,4 +142,19 @@ func reset(db *sql.DB) error {
 	}
 	_, err := db.Exec(`INSERT INTO meta (key, value) VALUES ('app', ?)`, appMarker)
 	return err
+}
+
+// SetPasswords stores a new hash of every role's demo password (the Staff Room's
+// bcrypt cost knob). Each role's accounts share one hash, as in Seed.
+func SetPasswords(db *sql.DB, hash func(password string) (string, error)) error {
+	for role, pw := range map[string]string{RoleStudent: StudentPassword, RoleTeacher: TeacherPassword, RoleAdmin: AdminPassword} {
+		h, err := hash(pw)
+		if err != nil {
+			return err
+		}
+		if _, err := db.Exec(`UPDATE users SET pw_hash = ? WHERE role = ?`, h, role); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -10,7 +10,7 @@ GOMIN   := $(shell awk '/^go /{print $$2; exit}' go.mod)
 # Cross-build targets that must always compile (see CLAUDE.md).
 TARGETS := linux/amd64 darwin/arm64 darwin/amd64
 
-.PHONY: all check fmt fmt-check vet test test-min build busyloop demo cross generate generate-docker doctor clean
+.PHONY: all check fmt fmt-check vet test test-min build busyloop demo loadgen cross generate generate-docker doctor clean
 
 all: build
 
@@ -50,6 +50,10 @@ busyloop:
 # -ldflags=-s -w, so EcoBPF can name its functions.
 demo:
 	$(GO) build -o bin/oncampus ./demo/app
+
+# Load generator for On Campus (S8b). The Staff Room runs the same load built in.
+loadgen:
+	$(GO) build -o bin/loadgen ./demo/loadgen
 
 cross:
 	@for t in $(TARGETS); do \

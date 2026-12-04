@@ -1,8 +1,10 @@
 // Package web is On Campus's HTTP layer: routes, handlers and server-rendered pages.
 //
 // Handlers stay thin: each feature's work is in its own package's hot function
-// (auth.CheckPassword, search.Rank, attendance.Mark, report.Build, notices.Latest), so
-// EcoBPF shows them as separate frames.
+// (auth.CheckPassword, the search and report variants, attendance.Mark,
+// notices.Latest), so EcoBPF shows them as separate frames. The search and report
+// handlers call whichever variant the Registry holds (see registry.go); the Staff
+// Room (staffroom.go) switches it.
 package web
 
 import (
@@ -13,14 +15,18 @@ import (
 	"html/template"
 	"io/fs"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AkileshD/Eco-BPF-real-/demo/app/attendance"
 	"github.com/AkileshD/Eco-BPF-real-/demo/app/auth"
+	"github.com/AkileshD/Eco-BPF-real-/demo/app/compare"
 	"github.com/AkileshD/Eco-BPF-real-/demo/app/notices"
 	"github.com/AkileshD/Eco-BPF-real-/demo/app/report"
 	"github.com/AkileshD/Eco-BPF-real-/demo/app/search"
@@ -33,39 +39,80 @@ var templateFS embed.FS
 //go:embed static
 var staticFS embed.FS
 
-// Hot holds the swappable hot functions. S8b's variant registry plugs in here: it
-// will hand the server a Hot whose functions look up the active variant on every
-// call. S8a ships one version of each.
-type Hot struct {
-	Rank   search.RankFunc
-	Report report.BuildFunc
+// Options configure a Server. Zero values get the defaults noted.
+type Options struct {
+	// Energy is EcoBPF's read-only API (an *api.Client); nil means "not configured".
+	// EcoBPF never controls the app: the Staff Room only reads joules from it.
+	Energy    compare.EnergyAPI
+	EnergyURL string // shown in the Staff Room
+	BaseURL   string // the app's own URL, for the built-in load (Traffic)
+	Students  int    // students in the seeded database (default store.DefaultStudents)
+	Cost      int    // bcrypt cost of the seeded hashes (default auth.DefaultCost)
+	Seed      uint64 // data seed, reused by reseeds
 }
-
-// DefaultHot is the S8a version of every hot function.
-func DefaultHot() Hot { return Hot{Rank: search.Rank, Report: report.Build} }
 
 // Server serves On Campus.
 type Server struct {
 	db       *sql.DB
 	sessions *auth.Sessions
-	hot      Hot
+	reg      *Registry
 	pages    map[string]*template.Template
+	live     *template.Template
 	now      func() time.Time // tests fix "today"
+	opts     Options
+
+	corpus   atomic.Pointer[search.Corpus] // rebuilt on reseed
+	searched atomic.Uint64                 // requests served per endpoint (Compare)
+	reported atomic.Uint64
+
+	// Knobs (Staff Room).
+	cost       atomic.Int32 // bcrypt cost of the stored hashes
+	limit      atomic.Int32 // search result count
+	courseOnly atomic.Bool  // built-in load pulls course reports, not college ones
+	students   atomic.Int32 // seeded students
+
+	// A reseed sets reseeding (new requests get 503) and takes gate for writing
+	// (waits for requests in flight). Every other request holds gate for reading.
+	reseeding atomic.Bool
+	gate      sync.RWMutex
+
+	staff staffRoom
 }
 
 const sessionCookie = "oncampus_session"
 
-// New returns a Server over a seeded database.
-func New(db *sql.DB, hot Hot) (*Server, error) {
+// New returns a Server over a seeded database. Every request calls the variant the
+// registry holds at that moment.
+func New(db *sql.DB, reg *Registry, opts Options) (*Server, error) {
 	pages, err := parsePages()
 	if err != nil {
 		return nil, err
 	}
-	return &Server{db: db, sessions: auth.NewSessions(), hot: hot, pages: pages, now: time.Now}, nil
+	live, err := template.New("staffroom_live").Funcs(funcs).ParseFS(templateFS, "templates/staffroom_live.html")
+	if err != nil {
+		return nil, err
+	}
+	if opts.Students <= 0 {
+		opts.Students = store.DefaultStudents
+	}
+	if opts.Cost <= 0 {
+		opts.Cost = auth.DefaultCost
+	}
+	corpus, err := search.LoadCorpus(db)
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{db: db, sessions: auth.NewSessions(), reg: reg, pages: pages, live: live, now: time.Now, opts: opts}
+	s.corpus.Store(corpus)
+	s.cost.Store(int32(opts.Cost))
+	s.limit.Store(search.DefaultLimit)
+	s.students.Store(int32(opts.Students))
+	s.staff.traffic = defaultTraffic()
+	return s, nil
 }
 
 // pageNames are the page templates; each is parsed together with base.html.
-var pageNames = []string{"notices", "notice", "login", "search", "attendance_student", "attendance_staff", "rollcall", "reports", "report", "error"}
+var pageNames = []string{"notices", "notice", "login", "search", "attendance_student", "attendance_staff", "rollcall", "reports", "report", "error", "staffroom"}
 
 var funcs = template.FuncMap{
 	"pct":   func(p float64) string { return strconv.FormatFloat(p, 'f', 1, 64) + "%" },
@@ -78,8 +125,14 @@ var funcs = template.FuncMap{
 		return t.Format("2 Jan 2006")
 	},
 	"staff": func(u *auth.User) bool { return u != nil && u.Role != store.RoleStudent },
+	"admin": func(u *auth.User) bool { return u != nil && u.Role == store.RoleAdmin },
 	"low":   func(p float64) bool { return p < report.ShortageBelow },
 	"inc":   func(i int) int { return i + 1 },
+	"ms": func(d time.Duration) string {
+		return strconv.FormatFloat(float64(d)/float64(time.Millisecond), 'f', 1, 64) + " ms"
+	},
+	"secs":   func(d time.Duration) string { return strconv.Itoa(int(d.Round(time.Second)/time.Second)) + " s" },
+	"joules": joules,
 }
 
 func parsePages() (map[string]*template.Template, error) {
@@ -113,7 +166,39 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /reports", s.requireStaff(s.reports))
 	mux.HandleFunc("GET /reports/college", s.requireStaff(s.collegeReport))
 	mux.HandleFunc("GET /reports/course/{id}", s.requireStaff(s.courseReport))
-	return mux
+	s.staffRoutes(mux)
+	return s.gated(mux)
+}
+
+// gated answers 503 while a reseed runs, and otherwise holds the gate for reading
+// while the request runs. The Staff Room and static files are never gated: they
+// must keep working to show the reseed's progress.
+func (s *Server) gated(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/staff-room") || strings.HasPrefix(r.URL.Path, "/static/") {
+			h.ServeHTTP(w, r)
+			return
+		}
+		if s.reseeding.Load() {
+			w.Header().Set("Retry-After", "5")
+			s.fail(w, r, http.StatusServiceUnavailable, "On Campus is reloading its data. Please try again in a moment.")
+			return
+		}
+		s.gate.RLock()
+		defer s.gate.RUnlock()
+		h.ServeHTTP(w, r)
+	})
+}
+
+// served returns the request counter of an endpoint ("search", "report").
+func (s *Server) served(endpoint string) func() uint64 {
+	switch endpoint {
+	case EndpointSearch:
+		return s.searched.Load
+	case EndpointReport:
+		return s.reported.Load
+	}
+	return func() uint64 { return 0 }
 }
 
 // page is what every template gets.
@@ -234,16 +319,16 @@ type loginData struct {
 	Accounts              [][2]string
 }
 
-func demoAccounts() [][2]string {
+func (s *Server) demoAccounts() [][2]string {
 	return [][2]string{
-		{store.StudentUser(1) + " … " + store.StudentUser(store.DefaultStudents), store.StudentPassword},
+		{store.StudentUser(1) + " … " + store.StudentUser(int(s.students.Load())), store.StudentPassword},
 		{store.TeacherUser, store.TeacherPassword},
 		{store.AdminUser, store.AdminPassword},
 	}
 }
 
 func (s *Server) loginForm(w http.ResponseWriter, r *http.Request) {
-	s.render(w, r, http.StatusOK, "login", "Log in", loginData{Next: safeNext(r.URL.Query().Get("next")), Accounts: demoAccounts()})
+	s.render(w, r, http.StatusOK, "login", "Log in", loginData{Next: safeNext(r.URL.Query().Get("next")), Accounts: s.demoAccounts()})
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
@@ -252,7 +337,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	u, err := auth.Login(s.db, username, r.FormValue("password"))
 	if errors.Is(err, auth.ErrBadLogin) {
 		s.render(w, r, http.StatusUnauthorized, "login", "Log in",
-			loginData{Next: next, Username: username, Error: "Wrong username or password.", Accounts: demoAccounts()})
+			loginData{Next: next, Username: username, Error: "Wrong username or password.", Accounts: s.demoAccounts()})
 		return
 	}
 	if err != nil {
@@ -285,12 +370,9 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	var results []search.Result
 	if q != "" {
-		docs, err := search.Load(s.db)
-		if err != nil {
-			s.serverError(w, r, err)
-			return
-		}
-		results = s.hot.Rank(docs, q, search.DefaultLimit)
+		rank := s.reg.Search.Get() // the active variant, read once per request
+		results = rank(s.corpus.Load(), q, int(s.limit.Load()))
+		s.searched.Add(1)
 	}
 	s.render(w, r, http.StatusOK, "search", "Search", struct {
 		Query   string
@@ -428,7 +510,11 @@ type reportView struct {
 }
 
 func (s *Server) showReport(w http.ResponseWriter, r *http.Request, scope report.Scope) {
-	rep, err := s.hot.Report(s.db, scope)
+	build := s.reg.Report.Get() // the active variant, read once per request
+	rep, err := build(s.db, scope)
+	if err == nil {
+		s.reported.Add(1)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		s.fail(w, r, http.StatusNotFound, "No such course.")
 		return
@@ -442,6 +528,19 @@ func (s *Server) showReport(w http.ResponseWriter, r *http.Request, scope report
 		v.CourseChart = courseChart(rep.Courses)
 	}
 	s.render(w, r, http.StatusOK, "report", rep.Title, v)
+}
+
+// joules prints an energy with a unit that keeps three significant digits.
+func joules(j float64) string {
+	switch a := math.Abs(j); {
+	case a == 0:
+		return "0 J"
+	case a >= 1:
+		return strconv.FormatFloat(j, 'f', 3, 64) + " J"
+	case a >= 1e-3:
+		return strconv.FormatFloat(j*1e3, 'f', 3, 64) + " mJ"
+	}
+	return strconv.FormatFloat(j*1e6, 'f', 3, 64) + " µJ"
 }
 
 func shorten(s string, n int) string {

@@ -4,10 +4,16 @@ import (
 	"database/sql"
 	"math"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/AkileshD/Eco-BPF-real-/demo/app/store"
 )
+
+// Build is the default (Row-by-row) variant; TestVariantsAgree checks the others
+// against it.
+var Build = buildRowByRow
 
 func seeded(t *testing.T) *sql.DB {
 	t.Helper()
@@ -91,4 +97,60 @@ func TestBucket(t *testing.T) {
 	}
 }
 
-var _ BuildFunc = Build
+// Every variant builds exactly the same report as Row-by-row, for every course and
+// the whole college, also after new attendance (a check-in day with few rows).
+func TestVariantsAgree(t *testing.T) {
+	db := seeded(t)
+	check := func(when string) {
+		t.Helper()
+		vs := Variants()
+		for id := 0; id <= store.CourseCount; id++ {
+			want, err := vs[0].Fn(db, Scope{CourseID: id})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, v := range vs[1:] {
+				got, err := v.Fn(db, Scope{CourseID: id})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Fatalf("%s: %s differs from %s for course %d:\n got  %+v\n want %+v", when, v.Name, vs[0].Name, id, got.Courses, want.Courses)
+				}
+			}
+		}
+		for _, v := range vs {
+			if _, err := v.Fn(db, Scope{CourseID: 999}); err != sql.ErrNoRows {
+				t.Errorf("%s, missing course: %v", v.Name, err)
+			}
+		}
+	}
+	check("seed")
+	if _, err := db.Exec(`INSERT INTO attendance (course_id, date, student_id, present)
+		SELECT course_id, '2026-12-01', student_id, 1 FROM enrollments WHERE student_id % 3 = 0`); err != nil {
+		t.Fatal(err)
+	}
+	check("after check-ins")
+
+	// A course with nobody enrolled (and so no attendance) gives the same empty report.
+	if _, err := db.Exec(`INSERT INTO courses (id, code, title, dept, faculty) VALUES (99, 'ZZ999', 'Empty', 'CSE', 'Dr. X')`); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := buildRowByRow(db, Scope{CourseID: 99})
+	b, _ := buildBatched(db, Scope{CourseID: 99})
+	if !reflect.DeepEqual(a, b) || a.Pairs != 0 {
+		t.Errorf("empty course: %+v vs %+v", a, b)
+	}
+}
+
+func TestVariantsList(t *testing.T) {
+	vs := Variants()
+	if len(vs) != 2 || vs[0].Name != "rowbyrow" || vs[1].Name != "batched" {
+		t.Fatalf("variants %+v", vs)
+	}
+	for _, v := range vs {
+		if !strings.Contains(v.Source, "func build") {
+			t.Errorf("%s: source not embedded", v.Name)
+		}
+	}
+}

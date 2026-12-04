@@ -13,9 +13,15 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// DefaultCost is the bcrypt cost used for seeded accounts. S8b's knob changes it
-// (range 8–14) by reseeding with another cost.
+// DefaultCost is the bcrypt cost used for seeded accounts. The Staff Room's knob
+// changes it (range MinCost–MaxCost) by storing new hashes.
 const DefaultCost = 10
+
+// The Staff Room's range for the cost knob.
+const (
+	MinCost = 8
+	MaxCost = 14
+)
 
 // ErrBadLogin means an unknown user or a wrong password (not told apart on purpose).
 var ErrBadLogin = errors.New("auth: wrong username or password")
@@ -101,4 +107,16 @@ func (s *Sessions) End(token string) {
 	s.mu.Lock()
 	delete(s.m, token)
 	s.mu.Unlock()
+}
+
+// Retain ends every session whose user fails keep (after a reseed, students that no
+// longer exist).
+func (s *Sessions) Retain(keep func(User) bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for tok, u := range s.m {
+		if !keep(u) {
+			delete(s.m, tok)
+		}
+	}
 }

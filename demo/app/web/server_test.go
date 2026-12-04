@@ -17,6 +17,7 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/demo/app/auth"
 	"github.com/AkileshD/Eco-BPF-real-/demo/app/search"
 	"github.com/AkileshD/Eco-BPF-real-/demo/app/store"
+	"github.com/AkileshD/Eco-BPF-real-/demo/app/variant"
 )
 
 const testStudents = 40
@@ -24,8 +25,15 @@ const testStudents = 40
 var today = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 
 // newTestServer seeds a small database (bcrypt at the minimum cost, so logins are fast)
-// and starts the handler.
-func newTestServer(t *testing.T, hot Hot) (*httptest.Server, *sql.DB) {
+// and starts the handler with the default registry.
+func newTestServer(t *testing.T) (*httptest.Server, *sql.DB) {
+	t.Helper()
+	ts, db, _ := newTestServerWith(t, NewRegistry(), Options{})
+	return ts, db
+}
+
+// newTestServerWith gives the registry and options, and returns the Server too.
+func newTestServerWith(t *testing.T, reg *Registry, opts Options) (*httptest.Server, *sql.DB, *Server) {
 	t.Helper()
 	db, err := store.Open(filepath.Join(t.TempDir(), "web.db"))
 	if err != nil {
@@ -36,14 +44,17 @@ func newTestServer(t *testing.T, hot Hot) (*httptest.Server, *sql.DB) {
 		Hash: func(pw string) (string, error) { return auth.Hash(pw, 4) }}); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(db, hot)
+	opts.Students, opts.Cost, opts.Seed = testStudents, 4, 1
+	srv, err := New(db, reg, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv.now = func() time.Time { return today }
 	ts := httptest.NewServer(srv.Handler())
+	srv.opts.BaseURL = ts.URL
 	t.Cleanup(ts.Close)
-	return ts, db
+	t.Cleanup(srv.Close) // runs first: stop the built-in load before the server
+	return ts, db, srv
 }
 
 // client is a browser-like client: it keeps cookies and does not follow redirects,
@@ -54,9 +65,11 @@ type client struct {
 	c    *http.Client
 }
 
-func newClient(t *testing.T, ts *httptest.Server) *client {
+func newClient(t *testing.T, ts *httptest.Server) *client { return newClientURL(t, ts.URL) }
+
+func newClientURL(t *testing.T, base string) *client {
 	jar, _ := cookiejar.New(nil)
-	return &client{t: t, base: ts.URL, c: &http.Client{Jar: jar,
+	return &client{t: t, base: base, c: &http.Client{Jar: jar,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
@@ -102,7 +115,7 @@ func mustContain(t *testing.T, what, body string, wants ...string) {
 
 // Feature 5: notice board (public, idle baseline).
 func TestNoticeBoard(t *testing.T) {
-	ts, db := newTestServer(t, DefaultHot())
+	ts, db := newTestServer(t)
 	c := newClient(t, ts)
 	code, _, body := c.get("/")
 	if code != 200 {
@@ -136,7 +149,7 @@ func TestNoticeBoard(t *testing.T) {
 
 // Feature 1: login (bcrypt).
 func TestLogin(t *testing.T) {
-	ts, _ := newTestServer(t, DefaultHot())
+	ts, _ := newTestServer(t)
 	c := newClient(t, ts)
 	code, _, body := c.get("/login")
 	mustContain(t, "login form", body, `name="username"`, `type="password"`, "Demo accounts", store.TeacherUser)
@@ -188,7 +201,7 @@ func TestLogin(t *testing.T) {
 
 // Feature 2: ranked search.
 func TestSearch(t *testing.T) {
-	ts, db := newTestServer(t, DefaultHot())
+	ts, db := newTestServer(t)
 	c := newClient(t, ts)
 	c.login(store.StudentUser(2), store.StudentPassword)
 
@@ -197,9 +210,10 @@ func TestSearch(t *testing.T) {
 		t.Errorf("empty search: %d", code)
 	}
 	_, _, body = c.get("/search?q=" + url.QueryEscape("examination timetable"))
-	// The page lists the same documents, in the same order, as Rank over the database.
-	docs, _ := search.Load(db)
-	want := search.Rank(docs, "examination timetable", search.DefaultLimit)
+	// The page lists the same documents, in the same order, as the default variant
+	// (Naive) over the database.
+	corpus, _ := search.LoadCorpus(db)
+	want := search.Variants()[0].Fn(corpus, "examination timetable", search.DefaultLimit)
 	if len(want) == 0 {
 		t.Fatal("fixture: no results")
 	}
@@ -216,26 +230,46 @@ func TestSearch(t *testing.T) {
 	mustContain(t, "no results", none, "No results for")
 }
 
-// The S8b seam: the handler calls whatever Hot holds.
-func TestHotSeam(t *testing.T) {
+// The S8a seam: the handlers call whatever variant the registry holds, read on every
+// request, so a swap applies to the next request.
+func TestRegistrySeam(t *testing.T) {
 	calls := 0
-	hot := DefaultHot()
-	hot.Rank = func(docs []search.Doc, q string, limit int) []search.Result {
+	probe := func(c *search.Corpus, q string, limit int) []search.Result {
 		calls++
-		return []search.Result{{Doc: search.Doc{ID: 7, Title: "VARIANT-" + q}, Score: 1}}
+		return []search.Result{{Doc: search.Doc{ID: 7, Title: fmt.Sprintf("VARIANT-%s-%d-%d", q, limit, len(c.Docs))}, Score: 1}}
 	}
-	ts, _ := newTestServer(t, hot)
+	reg := NewRegistry()
+	reg.Search = variant.NewSlot("search", "Search ranking", EndpointSearch,
+		append(search.Variants(), variant.Variant[search.RankFunc]{Name: "probe", Label: "Probe", Fn: probe})...)
+	ts, _, srv := newTestServerWith(t, reg, Options{})
 	c := newClient(t, ts)
 	c.login(store.TeacherUser, store.TeacherPassword)
+	if _, _, body := c.get("/search?q=probe"); calls != 0 || strings.Contains(body, "VARIANT") {
+		t.Fatal("probe ran before it was selected")
+	}
+	reg.Search.Set("probe")
 	_, _, body := c.get("/search?q=probe")
-	if calls != 1 || !strings.Contains(body, "VARIANT-probe") {
-		t.Errorf("Hot.Rank not used (calls %d)", calls)
+	if calls != 1 || !strings.Contains(body, fmt.Sprintf("VARIANT-probe-20-%d", store.NoticeCount+store.NoteCount)) {
+		t.Errorf("registry variant not used (calls %d)", calls)
+	}
+	if srv.searched.Load() != 2 {
+		t.Errorf("search counter %d, want 2", srv.searched.Load())
+	}
+	// Report: the batched page is the row-by-row page.
+	_, _, rowByRow := c.get("/reports/college")
+	reg.Report.Set("batched")
+	_, _, batched := c.get("/reports/college")
+	if rowByRow != batched || !strings.Contains(batched, "College attendance report") {
+		t.Error("batched report page differs from row-by-row")
+	}
+	if srv.reported.Load() != 2 || srv.served(EndpointReport)() != 2 || srv.served("nope")() != 0 {
+		t.Errorf("report counter %d", srv.reported.Load())
 	}
 }
 
 // Feature 3: roll-call attendance (staff marks, student checks in).
 func TestAttendance(t *testing.T) {
-	ts, db := newTestServer(t, DefaultHot())
+	ts, db := newTestServer(t)
 	date := today.Format(time.DateOnly)
 
 	// Student: summary and check-in to one of their own courses.
@@ -297,7 +331,7 @@ func TestAttendance(t *testing.T) {
 
 // Feature 4: reports with charts.
 func TestReports(t *testing.T) {
-	ts, _ := newTestServer(t, DefaultHot())
+	ts, _ := newTestServer(t)
 	st := newClient(t, ts)
 	st.login(store.StudentUser(1), store.StudentPassword)
 	for _, p := range []string{"/reports", "/reports/college", "/reports/course/1"} {

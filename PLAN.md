@@ -49,7 +49,8 @@ Every future idea must name the interface it plugs into. If it needs a new one, 
 | Python/Java support | `Symbolizer` | Interpreter unwinding; big |
 | Lab mode (sandboxed templates) | API client, unprivileged | nsjail/containers |
 | AI suggest → verify loop | API client + lab mode | Patch → re-measure → real joule delta |
-| Staff Room / variant switcher | API client (read-only) + On Campus variant registry | **Planned (S8b).** Variants are compiled in and picked at call time; EcoBPF only observes |
+| Staff Room / variant switcher | API client (read-only) + On Campus variant registry | **Done (S8b).** Variants are compiled in and picked at call time; EcoBPF only observes |
+| More On Campus variants (e.g. bcrypt vs argon2 login, attendance batch insert) | `variant.Slot` in `web.Registry` | One file + one line in a `Variants()` list each; Compare and the Staff Room pick them up |
 | Admin-typed code snippets | — | **Rejected:** a security hole (code execution in the demo) and muddy readings (compile/JIT noise in the joules) |
 
 ## Backlog
@@ -79,6 +80,11 @@ _(add things discovered mid-session here instead of building them)_
 - (from S10) `-addr`, `-keep` and the window/n defaults belong in the config file once it exists (see the S3 item).
 - (from S10) Optional bearer token for the API when it listens beyond loopback. Plugs into `internal/export.Server`.
 - (from S7) `top -sort total` (rank by inclusive share, like `perf top --children`). Plugs into `internal/top` Options.
+- (from S8b) The `//go:noinline` guard from the S8a item above can now list every variant through `web.NewRegistry().Switches()` and check `go tool nm` for each `variant.Info.Func`.
+- (from S8b) The Staff Room's main page is rendered once; after a reseed or Compare finishes, only the iframes update (the "busy" banner and the data-size radio stay stale until a reload). A meta refresh on the page while busy, or reloading the parent from the frame, would fix it (the latter needs a script).
+- (from S8b) Compare runs the two variants one after the other, so slow drift (thermals, turbo, other processes) lands on the second. Option: alternate A/B/A/B in shorter runs and sum. Plugs into `demo/app/compare`.
+- (from S8b) On the Mac, Compare always shows 0 J: the mock agent's stacks are a made-up workload. A Linux VM with `-mock-watts` (real sampler, mock joules) would give real cycle shares for On Campus. Docs only (a VICTUS.md-style note), no code.
+- (from S8b) The Staff Room has no CSRF token; the SameSite=Lax session cookie is the only guard against cross-site POSTs. Fine for a loopback demo; add a token if it ever listens beyond localhost. Plugs into `web`.
 
 ## Session prompt template (paste into Claude Code)
 > Read CLAUDE.md, STATE.md, PLAN.md. Run session S<n> only. Restate the goal and Done-when, then proceed. At the end, run `make check`, update STATE.md (Done, notes, Victus check, next session), and commit `S<n>: ...`.

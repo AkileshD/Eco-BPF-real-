@@ -52,3 +52,13 @@ svg .threshold { stroke: #a3001b; stroke-width: 1; stroke-dasharray: 4 3; }
 svg .bar { fill: #36598f; }
 svg .bar.low { fill: #b8962e; }
 svg .axis, svg .label { font: 10px Verdana, sans-serif; fill: #444; }
+
+/* Staff Room */
+details.source { margin: 4px 0; }
+details.source summary { cursor: pointer; color: #0645ad; font-size: 13px; }
+pre.code { background: #f6f7f9; border: 1px solid #c8cfdc; padding: 8px 10px; font: 12px/1.4 Menlo, Consolas, monospace; overflow-x: auto; max-height: 420px; }
+iframe.live { width: 100%; border: 1px solid #c8cfdc; background: #fff; }
+body.live { margin: 6px 10px; font-size: 13px; }
+body.live p { margin: 4px 0 6px; }
+code { font: 12px Menlo, Consolas, monospace; }
+input[type=number] { width: 5em; }

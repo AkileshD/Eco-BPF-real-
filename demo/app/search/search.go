@@ -1,14 +1,18 @@
-// Package search ranks notice-board documents (notices and lecture notes) for a query.
+// Package search ranks notice-board documents (notices and lecture notes) for a query
+// with BM25 over title and body.
 //
-// Hot function: Rank. S8b adds more versions of it (Naive / Optimized / Cached) behind
-// a variant registry; every version has the RankFunc signature, so the handler does
-// not change.
+// The hot function ships in three compiled-in versions (see Variants), each in its own
+// file and each its own named function, so EcoBPF can tell them apart:
+//   - rankNaive (rank_naive.go): tokenizes every document again on every call.
+//   - rankOptimized (rank_optimized.go): uses an index built once per Corpus.
+//   - rankCached (rank_cached.go): rankOptimized plus a bounded result cache.
+//
+// All three return exactly the same results for the same Corpus.
 package search
 
 import (
 	"database/sql"
 	"math"
-	"sort"
 	"strings"
 	"unicode"
 )
@@ -31,12 +35,54 @@ type Result struct {
 	Score float64
 }
 
-// RankFunc is the signature every ranking version implements: the top limit docs for
-// query, best first, ties broken by lower ID.
-type RankFunc func(docs []Doc, query string, limit int) []Result
+// RankFunc is the signature every ranking version implements: the top limit docs of
+// the corpus for query, best first, ties broken by lower ID.
+type RankFunc func(c *Corpus, query string, limit int) []Result
 
-// Load reads every document. The handler calls it on each search (S8b's Cached
-// version is the one that keeps work between requests).
+// Corpus is the searchable documents, plus what the faster versions keep between
+// calls: an index (built once, in NewCorpus) and a result cache. The notice board does
+// not change while the app runs, so the server builds one Corpus at start and a new
+// one after every reseed; a new Corpus starts with an empty cache.
+type Corpus struct {
+	Docs  []Doc
+	idx   *index
+	cache *resultCache
+}
+
+// NewCorpus builds the index over docs.
+func NewCorpus(docs []Doc) *Corpus {
+	return &Corpus{Docs: docs, idx: buildIndex(docs), cache: newResultCache(CacheSize)}
+}
+
+// LoadCorpus reads every document and builds a Corpus.
+func LoadCorpus(db *sql.DB) (*Corpus, error) {
+	docs, err := Load(db)
+	if err != nil {
+		return nil, err
+	}
+	return NewCorpus(docs), nil
+}
+
+// BM25 parameters (the usual defaults) and the title weight.
+const (
+	k1          = 1.2
+	b           = 0.75
+	titleWeight = 2 // a title word counts as two body words
+)
+
+// The BM25 arithmetic, shared by every variant so their scores are bit-identical (the
+// compiler may fuse a multiply-add differently in two hand-written copies).
+
+// idf is the inverse document frequency of a word found in df of n documents.
+func idf(n, df float64) float64 { return math.Log(1 + (n-df+0.5)/(df+0.5)) }
+
+// lenNorm is a document's length factor: 1 − b + b·len/avg.
+func lenNorm(length int, avg float64) float64 { return 1 - b + b*float64(length)/avg }
+
+// termScore is one query word's contribution to a document's score.
+func termScore(idf, f, norm float64) float64 { return idf * f * (k1 + 1) / (f + k1*norm) }
+
+// Load reads every document, by id.
 func Load(db *sql.DB) ([]Doc, error) {
 	rows, err := db.Query(`SELECT id, kind, title, body, posted FROM notices ORDER BY id`)
 	if err != nil {
@@ -52,77 +98,6 @@ func Load(db *sql.DB) ([]Doc, error) {
 		docs = append(docs, d)
 	}
 	return docs, rows.Err()
-}
-
-// BM25 parameters (the usual defaults) and the title weight.
-const (
-	k1          = 1.2
-	b           = 0.75
-	titleWeight = 2 // a title word counts as two body words
-)
-
-// Rank scores every document with BM25 over title and body and returns the best
-// limit. It is the straightforward version: every call tokenizes every document
-// again and builds the document frequencies from scratch.
-//
-// go:noinline keeps it a frame of its own in every build, so EcoBPF can name it
-// (an inlined function is attributed to its caller).
-//
-//go:noinline
-func Rank(docs []Doc, query string, limit int) []Result {
-	terms := uniq(Tokenize(query))
-	if len(terms) == 0 || len(docs) == 0 || limit <= 0 {
-		return nil
-	}
-	// Pass 1: term frequencies per document, document frequencies, lengths.
-	tfs := make([]map[string]int, len(docs))
-	lens := make([]int, len(docs))
-	df := map[string]int{}
-	total := 0
-	for i, d := range docs {
-		tf := map[string]int{}
-		for _, t := range Tokenize(d.Title) {
-			tf[t] += titleWeight
-		}
-		for _, t := range Tokenize(d.Body) {
-			tf[t]++
-		}
-		for t, n := range tf {
-			df[t]++
-			lens[i] += n
-		}
-		tfs[i] = tf
-		total += lens[i]
-	}
-	avg := float64(total) / float64(len(docs))
-
-	// Pass 2: score.
-	n := float64(len(docs))
-	var out []Result
-	for i, d := range docs {
-		score := 0.0
-		for _, t := range terms {
-			f := float64(tfs[i][t])
-			if f == 0 {
-				continue
-			}
-			idf := math.Log(1 + (n-float64(df[t])+0.5)/(float64(df[t])+0.5))
-			score += idf * f * (k1 + 1) / (f + k1*(1-b+b*float64(lens[i])/avg))
-		}
-		if score > 0 {
-			out = append(out, Result{Doc: d, Score: score})
-		}
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Score != out[j].Score {
-			return out[i].Score > out[j].Score
-		}
-		return out[i].ID < out[j].ID
-	})
-	if len(out) > limit {
-		out = out[:limit]
-	}
-	return out
 }
 
 // stopWords are skipped in queries and documents.

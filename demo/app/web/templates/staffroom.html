@@ -1,0 +1,88 @@
+{{define "content"}}{{with .Data}}
+<h1>Staff Room</h1>
+<p>The demo's control desk. Changes apply to the next request; nothing restarts.
+Joules are read from EcoBPF ({{.Energy.URL}}) and are estimates. EcoBPF only watches: it never controls On Campus.</p>
+<table class="meta">
+  <tr><th>EcoBPF</th><td>{{if .Energy.OK}}{{.Energy.Text}}{{else}}<span class="warn">{{.Energy.Text}}</span> (everything else here still works){{end}}</td></tr>
+  <tr><th>On Campus</th><td>pid {{.PID}}, {{.Students}} students</td></tr>
+</table>
+{{if .Busy}}<p class="box">A {{.Busy}} is running. Its progress is shown in its section below.</p>{{end}}
+<p class="small">Sections: <a href="#variants">Variants</a> | <a href="#knobs">Knobs</a> | <a href="#traffic">Traffic</a> | <a href="#data">Data size</a> | <a href="#compare">Compare</a></p>
+
+<h2 id="variants">Variants</h2>
+<p>Each hot function ships in several compiled-in versions. EcoBPF shows each one under its own function name.</p>
+{{range .Slots}}{{$slot := .}}
+<form method="post" action="/staff-room/variant">
+<input type="hidden" name="slot" value="{{.Name}}">
+<table class="grid">
+  <tr><th colspan="4">{{.Label}}</th></tr>
+  <tr><th></th><th>Variant</th><th>Function (as EcoBPF names it)</th><th>What it does</th></tr>
+  {{range .Variants}}
+  <tr>
+    <td><input type="radio" id="{{$slot.Name}}-{{.Name}}" name="variant" value="{{.Name}}"{{if eq .Name $slot.Active}} checked{{end}}></td>
+    <td class="nowrap"><label for="{{$slot.Name}}-{{.Name}}">{{.Label}}</label>{{if eq .Name $slot.Active}} <strong>(active)</strong>{{end}}</td>
+    <td><code>{{.Short}}</code></td>
+    <td>{{.About}}</td>
+  </tr>
+  {{end}}
+</table>
+<button type="submit">Apply</button>
+</form>
+{{range .Variants}}
+<details class="source"><summary>Source of {{.Label}} ({{.File}}, read-only)</summary><pre class="code">{{.Source}}</pre></details>
+{{end}}
+{{end}}
+
+<h2 id="knobs">Knobs</h2>
+<form method="post" action="/staff-room/knobs" class="box">
+<table class="form">
+  <tr><th><label for="cost">bcrypt cost</label></th><td><select id="cost" name="cost">{{$cost := .Cost}}{{range .Costs}}<option{{if eq . $cost}} selected{{end}}>{{.}}</option>{{end}}</select>
+    <span class="small">each step doubles the work of a login; applies to the demo passwords now and to new hashes</span></td></tr>
+  <tr><th><label for="limit">Search results</label></th><td><input id="limit" name="limit" type="number" min="1" max="100" value="{{.Limit}}" size="4"></td></tr>
+  <tr><th>Report size</th><td>
+    <label><input type="radio" name="scope" value="course"{{if .CourseOnly}} checked{{end}}> one course</label>
+    <label><input type="radio" name="scope" value="college"{{if not .CourseOnly}} checked{{end}}> whole college</label>
+    <span class="small">(what the built-in load's teacher pulls)</span></td></tr>
+  <tr><th></th><td><button type="submit">Apply</button></td></tr>
+</table>
+</form>
+
+<h2 id="traffic">Traffic</h2>
+<form method="post" action="/staff-room/traffic" class="box">
+<table class="form">
+  <tr><th><label for="users">Fake users</label></th><td><input id="users" name="users" type="number" min="1" max="64" value="{{.Traffic.Users}}" size="4"></td></tr>
+  <tr><th>Action mix</th><td>
+    <label>login <input name="login" type="number" min="0" value="{{.Traffic.Mix.Login}}" size="3"></label>
+    <label>search <input name="search" type="number" min="0" value="{{.Traffic.Mix.Search}}" size="3"></label>
+    <label>attendance <input name="attendance" type="number" min="0" value="{{.Traffic.Mix.Attendance}}" size="3"></label>
+    <label>report <input name="report" type="number" min="0" value="{{.Traffic.Mix.Report}}" size="3"></label>
+    <span class="small">(relative weights)</span></td></tr>
+  <tr><th><label for="rate">Rate limit</label></th><td><input id="rate" name="rate" type="number" min="0" step="any" value="{{.Traffic.Rate}}" size="6"> req/s <span class="small">(0 = as fast as the app answers)</span></td></tr>
+  <tr><th></th><td>
+    <button type="submit" name="action" value="start">{{if .Running}}Apply{{else}}Start{{end}}</button>
+    {{if .Running}}<button type="submit" name="action" value="stop">Stop</button>{{end}}</td></tr>
+</table>
+</form>
+<iframe class="live" title="Traffic now" src="/staff-room/live?part=traffic" height="210"></iframe>
+
+<h2 id="data">Data size</h2>
+<form method="post" action="/staff-room/reseed" class="box">
+  Reseed with {{$n := .Students}}{{range .Sizes}}<label><input type="radio" name="students" value="{{.}}"{{if eq . $n}} checked{{end}}> {{.}}</label> {{end}} students
+  <button type="submit">Reseed</button>
+  <span class="small">Same fixed seed; traffic pauses meanwhile. 50,000 students takes a while.</span>
+</form>
+<iframe class="live" title="Data size" src="/staff-room/live?part=data" height="70"></iframe>
+
+<h2 id="compare">Compare</h2>
+<p>Runs each variant under the current traffic settings (traffic starts for the run if it is stopped):
+a settle time, then a measured run. Joules per request = the variant function's total joules in On Campus over the run
+(from EcoBPF) ÷ the requests On Campus counted for that endpoint in the same window. The active variant is put back afterwards.</p>
+<form method="post" action="/staff-room/compare" class="box">
+  <select name="pair">{{$pair := .Pair}}{{range .Pairs}}<option value="{{.Value}}"{{if eq .Value $pair}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+  settle <input name="settle" type="number" min="0" max="30" value="{{.Settle}}" size="3"> s,
+  run <input name="run" type="number" min="5" max="120" value="{{.Run}}" size="3"> s each
+  <button type="submit">Run Compare</button>
+</form>
+<form method="post" action="/staff-room/compare/cancel" class="inline"><button type="submit">Cancel a running Compare</button></form>
+<iframe class="live" title="Compare" src="/staff-room/live?part=compare" height="330"></iframe>
+{{end}}{{end}}
