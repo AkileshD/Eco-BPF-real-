@@ -14,8 +14,10 @@
 html, body { margin: 0; height: 100%; }
 body {
   display: flex; flex-direction: column; background: var(--bg); color: var(--fg);
-  font: 13px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
+/* Bigger on wide screens (projector, review room); still dense rows. */
+@media (min-width: 1200px) { body { font-size: 15px; } }
 .num, .mono, td.n, th, input, select { font-variant-numeric: tabular-nums; }
 .num, .mono, td.n { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .dim { color: var(--dim); }
@@ -25,7 +27,7 @@ button, input, select { font: inherit; color: inherit; background: var(--bg); bo
 .textbtn:hover { border-color: var(--accent); }
 
 /* Top bar */
-.bar { display: flex; align-items: center; gap: 14px; height: 38px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--bg2); flex: none; }
+.bar { display: flex; align-items: center; gap: 14px; height: 40px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--bg2); flex: none; }
 .brand { font-weight: 600; letter-spacing: .02em; }
 #tabs { display: flex; height: 100%; }
 #tabs a { display: flex; align-items: center; padding: 0 11px; color: var(--dim); text-decoration: none; border-bottom: 2px solid transparent; }
@@ -130,16 +132,17 @@ svg.flame { display: block; width: 100%; }
 .panehead { display: flex; align-items: center; gap: 8px; padding: 4px 12px; border-bottom: 1px solid var(--line); }
 .panebody { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr 1.2fr; gap: 16px; padding: 6px 12px; overflow: auto; }
 .panebody h3, .notset h2 { font-size: 12px; font-weight: 500; color: var(--dim); margin: 2px 0 4px; }
-.side { position: fixed; top: 38px; right: 0; bottom: 22px; width: 340px; background: var(--bg2); border-left: 1px solid var(--accent); padding: 0 0 8px; z-index: 5; }
+.side { position: fixed; top: 40px; right: 0; bottom: 24px; width: 340px; background: var(--bg2); border-left: 1px solid var(--accent); padding: 0 0 8px; z-index: 5; }
 .side p { padding: 0 12px; }
 .notset { max-width: 640px; margin-top: 24px; }
 .notset h2 { font-size: 14px; color: var(--fg); }
 
 /* The estimate note is pinned right and never cut; the rest ellipsizes. */
-.status { flex: none; display: flex; gap: 12px; height: 22px; padding: 3px 12px; border-top: 1px solid var(--line); color: var(--dim); font-size: 11px; white-space: nowrap; }
+.status { flex: none; display: flex; gap: 12px; height: 24px; padding: 4px 12px; border-top: 1px solid var(--line); color: var(--dim); font-size: 12px; white-space: nowrap; }
 #status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #status.bad { color: var(--bad); }
 .status .est { flex: none; color: var(--fg); }
 .tip { position: fixed; z-index: 10; pointer-events: none; background: var(--bg2); border: 1px solid var(--line); padding: 4px 7px; font-size: 12px; max-width: 520px; }
 .tip .mono { word-break: break-all; }
 details summary { cursor: pointer; color: var(--dim); margin: 10px 0 4px; }
+.changes .t:empty { display: none; }
