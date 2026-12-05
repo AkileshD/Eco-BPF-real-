@@ -63,7 +63,7 @@ Joules are read from EcoBPF ({{.Energy.URL}}) and are estimates. EcoBPF only wat
     {{if .Running}}<button type="submit" name="action" value="stop">Stop</button>{{end}}</td></tr>
 </table>
 </form>
-<iframe class="live" title="Traffic now" src="/staff-room/live?part=traffic" height="210"></iframe>
+<iframe class="live" title="Traffic now" src="/staff-room/live?part=traffic&amp;v={{.State}}" height="210"></iframe>
 
 <h2 id="data">Data size</h2>
 <form method="post" action="/staff-room/reseed" class="box">
@@ -71,7 +71,7 @@ Joules are read from EcoBPF ({{.Energy.URL}}) and are estimates. EcoBPF only wat
   <button type="submit">Reseed</button>
   <span class="small">Same fixed seed; traffic pauses meanwhile. 50,000 students takes a while.</span>
 </form>
-<iframe class="live" title="Data size" src="/staff-room/live?part=data" height="70"></iframe>
+<iframe class="live" title="Data size" src="/staff-room/live?part=data&amp;v={{.State}}" height="70"></iframe>
 
 <h2 id="compare">Compare</h2>
 <p>Runs each variant under the current traffic settings (traffic starts for the run if it is stopped):
@@ -84,5 +84,5 @@ a settle time, then a measured run. Joules per request = the variant function's 
   <button type="submit">Run Compare</button>
 </form>
 <form method="post" action="/staff-room/compare/cancel" class="inline"><button type="submit">Cancel a running Compare</button></form>
-<iframe class="live" title="Compare" src="/staff-room/live?part=compare" height="330"></iframe>
+<iframe class="live" title="Compare" src="/staff-room/live?part=compare&amp;v={{.State}}" height="330"></iframe>
 {{end}}{{end}}

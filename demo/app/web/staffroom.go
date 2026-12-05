@@ -176,6 +176,23 @@ type staffRoomData struct {
 	Pair       string
 	Settle     int
 	Run        int
+	State      string // pageState when rendered; the live frames compare against it
+}
+
+// pageState names what the Staff Room page shows outside its live frames and what can
+// change without a POST from that page: the busy banner, the data-size radio, the
+// Start/Apply traffic button and each slot's active variant (a Compare swaps them).
+// Each live frame gets the token the page was rendered with; when it differs from the
+// current one, the frame reloads the page (M1: the page used to go stale).
+func (s *Server) pageState() string {
+	var b strings.Builder
+	s.staff.mu.Lock()
+	fmt.Fprintf(&b, "%s.%d.%t", s.staff.busy, s.students.Load(), s.staff.runner != nil)
+	s.staff.mu.Unlock()
+	for _, sw := range s.reg.Switches() {
+		b.WriteString("." + sw.Active().Name)
+	}
+	return b.String()
 }
 
 func (s *Server) staffRoomPage(w http.ResponseWriter, r *http.Request) {
@@ -199,6 +216,7 @@ func (s *Server) staffRoomPage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	d.State = s.pageState()
 	s.staff.mu.Lock()
 	d.Busy, d.Traffic, d.Running, d.Pair = s.staff.busy, s.staff.traffic, s.staff.runner != nil, s.staff.cmp.Pair
 	s.staff.mu.Unlock()
@@ -540,8 +558,9 @@ func (s *Server) cancelCompare(w http.ResponseWriter, r *http.Request) {
 
 // --- Live frames ---
 
-// The Staff Room has no script besides the crest: each live section is a small page
-// in an iframe that reloads itself every second.
+// Each live section is a small page in an iframe that reloads itself every second.
+// Its only script reloads the parent page when pageState changed (Stale is set);
+// without script, the frame shows a link that does the same.
 
 type liveData struct {
 	Part   string
@@ -565,10 +584,15 @@ type liveData struct {
 	Status     compare.Status
 	Result     *compare.Result
 	CompareErr string
+
+	Stale bool // the parent page was rendered with another pageState
 }
 
 func (s *Server) staffRoomLive(w http.ResponseWriter, r *http.Request) {
 	d := liveData{Part: r.URL.Query().Get("part"), Students: int(s.students.Load())}
+	if v := r.URL.Query().Get("v"); v != "" && v != s.pageState() {
+		d.Stale = true
+	}
 	if d.Part == "compare" {
 		d.Energy = s.energyStatus(r.Context())
 	}

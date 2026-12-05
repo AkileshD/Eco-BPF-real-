@@ -3,9 +3,11 @@ package web
 import (
 	"context"
 	"errors"
+	"html"
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -497,4 +499,55 @@ func TestReseedProgressFrame(t *testing.T) {
 	srv.staff.mu.Unlock()
 	_, _, live = c.get("/staff-room/live?part=data")
 	mustContain(t, "failed reseed", live, "Reseed failed: disk full")
+}
+
+// M1: the page outside the live frames went stale after a reseed or Compare. Each frame
+// carries the state the page was rendered with and reloads the page when it changed.
+func TestStaffRoomStaleFrames(t *testing.T) {
+	c, srv := adminClient(t, Options{})
+	_, _, page := c.get("/staff-room")
+	m := regexp.MustCompile(`live\?part=data&amp;v=([^"]+)"`).FindStringSubmatch(page)
+	if m == nil {
+		t.Fatal("data frame has no state token")
+	}
+	v := html.UnescapeString(m[1])
+	frame := func() string {
+		_, _, body := c.get("/staff-room/live?part=data&v=" + url.QueryEscape(v))
+		return body
+	}
+	if f := frame(); strings.Contains(f, "top.location.reload") {
+		t.Fatal("fresh page reported stale")
+	}
+	// A busy flag the page didn't show (a reseed started elsewhere or finished).
+	srv.staff.mu.Lock()
+	srv.staff.busy = busyReseed
+	srv.staff.mu.Unlock()
+	mustContain(t, "busy changed", frame(), "top.location.reload", `target="_top"`)
+	srv.staff.mu.Lock()
+	srv.staff.busy = ""
+	srv.staff.mu.Unlock()
+	if strings.Contains(frame(), "top.location.reload") {
+		t.Error("stale after the state went back")
+	}
+	// The student count (data-size radio).
+	old := srv.students.Load()
+	srv.students.Store(old + 1)
+	mustContain(t, "students changed", frame(), "top.location.reload")
+	srv.students.Store(old)
+	// The active variant (a Compare swaps them).
+	sw := srv.reg.Switches()[0]
+	was := sw.Active().Name
+	for _, vr := range sw.Variants() {
+		if vr.Name != was {
+			if err := sw.Set(vr.Name); err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+	}
+	mustContain(t, "variant changed", frame(), "top.location.reload")
+	// No token (an old page or a direct visit): never stale.
+	if _, _, body := c.get("/staff-room/live?part=data"); strings.Contains(body, "top.location.reload") {
+		t.Error("frame without a token reported stale")
+	}
 }

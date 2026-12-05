@@ -7,6 +7,8 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body class="live">
+{{if .Stale}}<p class="box">The Staff Room changed. <a href="/staff-room" target="_top">Reload the page</a>.</p>
+<script>window.top.location.reload();</script>{{end}}
 {{if eq .Part "traffic"}}
   {{if .Running}}
   <p><strong>{{printf "%.1f" .Stats.ReqPerSec}} req/s</strong> now (last 5 s) · {{.Stats.Requests}} requests in {{secs .Stats.Elapsed}} · {{.Stats.Errors}} errors</p>
