@@ -45,35 +45,33 @@ function Eq() {
 
 // --- Top bar ---
 
-function TopBar({ st, live, mode, setMode, theme, setTheme }) {
+function TopBar({ st, live, mode, setMode, theme, setTheme, act }) {
   const e = st.energy;
   const cores = live.cores;
   const le = st.live_energy;
+  const t = st.traffic;
+  const busy = st.busy !== "";
   return html`<header class="top">
-    <a class="brand" href="/" title="Back to On Campus">
-      <img src="/static/crest.svg" alt="" />
-      <span><b>Staff Room</b><small>On Campus · demo control desk</small></span>
-    </a>
-    <div class="readouts">
-      <div class=${"readout " + (e.ok ? "ok" : "off")} title=${e.text + (e.url ? " (" + e.url + ")" : "")}>
-        <span class="led"></span><span><small>EcoBPF</small><b>${e.ok ? "Watching" : e.text.replace("EcoBPF ", "")}</b></span>
-      </div>
-      <div class="readout" title="CPU time On Campus used in the last second, built-in traffic included">
-        <span class="meter"><i style=${"width:" + Math.min(100, cores != null ? (100 * cores) / st.cores : 0) + "%"}></i></span>
-        <span><small>CPU</small><b>${cores != null ? cores.toFixed(1) + " of " + st.cores + " cores" : "—"}</b></span>
-      </div>
-      <div class="readout" title="EcoBPF's estimate for the whole On Campus process, last 5 s">
-        <span><small>App power</small><b>${SR.seen(le) ? SR.fmtW(le.app_w) : "—"}</b></span>
-      </div>
+    <a class="brand" href="/" title="Back to On Campus"><img src="/static/crest.svg" alt="" />Staff Room</a>
+    <dl class="readouts">
+      <div title=${e.text + (e.url ? " (" + e.url + ")" : "")}><dt>EcoBPF</dt><dd class=${e.ok ? "ok" : "bad"}>${e.ok ? "ok" : "down"}</dd></div>
+      <div title="CPU time On Campus used in the last second, built-in traffic included"><dt>CPU</dt>
+        <dd>${cores != null ? cores.toFixed(1) : "—"}<small>/${st.cores}</small></dd></div>
+      <div title="EcoBPF's estimate for the whole On Campus process, last 5 s"><dt>App</dt><dd>${SR.seen(le) ? SR.fmtW(le.app_w) : "—"}</dd></div>
+      <div title="Requests a second from the built-in traffic"><dt>Load</dt>
+        <dd>${t.running ? Math.round(t.req_per_s) + "/s" : "off"}${t.running ? html`<small class="who"> ${t.users} users</small>` : null}</dd></div>
+      ${t.errors ? html`<div><dt>Errors</dt><dd class="bad">${SR.fmtInt(t.errors)}</dd></div>` : null}
+    </dl>
+    <span class="grow"></span>
+    ${t.running
+      ? html`<button class="btn" disabled=${st.busy === "race"} onClick=${function () { act("traffic", { action: "stop" }); }}>Stop</button>`
+      : html`<button class="btn" disabled=${busy} onClick=${function () { act("traffic", { action: "start", users: t.users, rate: t.rate, mix: t.mix }); }}>Start</button>`}
+    <div class="seg" role="group" aria-label="View">
+      <button class=${mode === "simple" ? "on" : ""} onClick=${function () { setMode("simple"); }}>Simple</button>
+      <button class=${mode === "advanced" ? "on" : ""} onClick=${function () { setMode("advanced"); }}>Advanced</button>
     </div>
-    <div class="switches">
-      <div class="seg" role="group" aria-label="View">
-        <button class=${mode === "simple" ? "on" : ""} onClick=${function () { setMode("simple"); }}>Simple</button>
-        <button class=${mode === "advanced" ? "on" : ""} onClick=${function () { setMode("advanced"); }}>Advanced</button>
-      </div>
-      <button class="icon" title="Light or dark" onClick=${function () { setTheme(theme === "dark" ? "light" : "dark"); }}>
-        ${theme === "dark" ? "☀" : "☾"}</button>
-    </div>
+    <button class="btn" title="Switch the theme" onClick=${function () { setTheme(theme === "dark" ? "light" : "dark"); }}>
+      ${theme === "dark" ? "Light" : "Dark"}</button>
   </header>`;
 }
 
@@ -98,20 +96,9 @@ function BusyBanner({ st }) {
 function Scenarios({ st, live, act }) {
   const t = st.traffic;
   const busy = st.busy !== "";
-  let total = 0;
-  for (const e in live.endpoints) total += live.endpoints[e].reqPerSec;
   return html`<section class="block">
     <div class="head">
       <div><h2>Scenarios</h2><p>Pick a day at the college. It sets who is online and what they do; you pick the versions below.</p></div>
-      <div class=${"traffic " + (t.running ? "running" : "")}>
-        ${t.running
-          ? html`<span class="big">${Math.round(t.req_per_s)}<small> requests/s</small></span>
-                 <span class="sub">${t.users} fake users${st.scenario ? "" : " · set by hand"}${t.errors ? " · " + SR.fmtInt(t.errors) + " errors" : ""}</span>
-                 <button class="btn" disabled=${st.busy === "race"} onClick=${function () { act("traffic", { action: "stop" }); }}>Stop traffic</button>`
-          : html`<span class="big quiet">Quiet<small> no traffic</small></span>
-                 <span class="sub">${total > 0.5 ? "Someone else is using On Campus" : "Play a scenario, or start the last traffic"}</span>
-                 <button class="btn" disabled=${busy} onClick=${function () { act("traffic", { action: "start", users: t.users, rate: t.rate, mix: t.mix }); }}>Start traffic</button>`}
-      </div>
     </div>
     <div class="scenarios">
       ${st.scenarios.map(function (sc) {
@@ -483,7 +470,7 @@ function App() {
   const props = { st: st, live: live, hist: hist, act: act, advanced: mode === "advanced",
     showSource: function (slot, v) { setSrc({ slot: slot, v: v }); } };
   return html`
-    <${TopBar} st=${st} live=${live} mode=${mode} setMode=${setMode} theme=${theme} setTheme=${setTheme} />
+    <${TopBar} st=${st} live=${live} act=${act} mode=${mode} setMode=${setMode} theme=${theme} setTheme=${setTheme} />
     <main>
       ${err ? html`<div class="banner bad"><b>${err}</b></div>` : null}
       <${BusyBanner} st=${st} />
