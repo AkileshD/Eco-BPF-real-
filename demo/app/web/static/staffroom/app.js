@@ -105,55 +105,52 @@ function BusyBanner({ st }) {
 
 // --- Features (the version switcher) ---
 
-function Lane({ slot, st, live, hist, advanced, act, showSource }) {
+// FeatureRow is one feature: its versions as an inline switch, then its live numbers.
+function FeatureRow({ slot, st, live, hist, advanced, act, showSource }) {
   const a = slot.active;
-  const k = SR.kind(a.kind);
   const r = live.endpoints[slot.endpoint] || {};
   const h = hist[slot.endpoint] || {};
   const le = SR.seen(st.live_energy);
-  const watts = le ? le.slots[slot.name] : null;
   const racing = st.busy === "race";
-  return html`<div class=${"lane " + k.cls}>
-    <div class="lane-name">
-      <h3>${slot.label}</h3>
-      <span class=${"tag " + k.cls}>${k.label}</span>
-      ${advanced ? html`<code title=${(a.helpers || []).length ? "Also counts: " + a.helpers.map(SR.shortFunc).join(", ") : ""}>${SR.shortFunc(a.func)}</code>` : null}
-    </div>
-    <div class="lane-metrics">
-      <div class="metric"><b>${SR.fmtRate(r.reqPerSec)}</b><small>${SR.nouns(slot.endpoint)}</small><${Spark} values=${h.rate} /></div>
-      <div class="metric"><b>${SR.fmtMs(r.msPerReq)}</b><small>per ${SR.noun(slot.endpoint)}</small><${Spark} values=${h.ms} cls="ms" /></div>
-      <div class="metric" title="EcoBPF's estimate for this version (its function and helpers), last 5 s">
-        <b>${SR.fmtW(watts)}</b><small>power</small><${Spark} values=${h.w} cls="w" /></div>
-    </div>
-    <div class="lane-versions">
-      <div class="chips" role="radiogroup" aria-label=${slot.label + " version"}>
+  return html`<tr>
+    <th scope="row" title=${a.about}>${slot.label}
+      ${advanced ? html`<code title=${(a.helpers || []).length ? "Also counts: " + a.helpers.map(SR.shortFunc).join(", ") : ""}>${SR.shortFunc(a.func)}</code>` : null}</th>
+    <td class="sw">
+      <div class="switch" role="radiogroup" aria-label=${slot.label + " version"}>
         ${slot.variants.map(function (v) {
           const on = v.name === a.name;
-          return html`<button role="radio" aria-checked=${on} class=${"chip " + SR.kind(v.kind).cls + (on ? " on" : "")}
-            disabled=${racing} title=${SR.kind(v.kind).label + ": " + v.about}
+          const k = SR.kind(v.kind);
+          return html`<button role="radio" aria-checked=${on} class=${on ? "on" : ""}
+            disabled=${racing} title=${k.label + ": " + v.about}
             onClick=${function () { if (!on) act("variant", { slot: slot.name, variant: v.name }); }}>
-            <span class="dot"></span>${SR.chipLabel(v.label)}</button>`;
+            ${SR.chipLabel(v.label)}<i class=${"kind " + k.cls}>${k.short}</i></button>`;
         })}
       </div>
-      <p class="about">${a.about} <button class="link" onClick=${function () { showSource(slot, a); }}>View code</button></p>
-    </div>
-  </div>`;
+    </td>
+    <td class="num">${SR.fmtRate(r.reqPerSec)}</td>
+    <td class="num">${SR.fmtMs(r.msPerReq)}</td>
+    <td class="num" title="EcoBPF's estimate for this version (its function and helpers), last 5 s">${le ? SR.fmtW(le.slots[slot.name]) : "—"}</td>
+    <td class="trend"><${Spark} values=${h.ms} cls="ms" /></td>
+    <td><button class="link" onClick=${function () { showSource(slot, a); }}>Code</button></td>
+  </tr>`;
 }
 
 function Features(props) {
   return html`<section class="block">
     <div class="head">
-      <div><h2>Features</h2><p>Every feature of On Campus ships in several versions. Switch one and watch its numbers move.</p></div>
+      <h2>Features</h2>
       <div class="legend">
         ${["efficient", "baseline", "redundant"].map(function (k) {
           const x = SR.kind(k);
-          return html`<span class=${x.cls} title=${x.hint}><span class="dot"></span>${x.label}</span>`;
+          return html`<span title=${x.hint}><i class=${"kind " + x.cls}>${x.short}</i> ${x.label}</span>`;
         })}
       </div>
     </div>
-    <div class="lanes">
-      ${props.st.slots.map(function (s) { return html`<${Lane} key=${s.name} slot=${s} ...${props} />`; })}
-    </div>
+    <table class="features">
+      <thead><tr><th>Feature</th><th>Version</th><th class="num">Req/s</th><th class="num">ms / req</th>
+        <th class="num" title="Estimate from EcoBPF">Power</th><th class="trend" title="Time per request, last 60 s">Trend, 60 s</th><th></th></tr></thead>
+      <tbody>${props.st.slots.map(function (s) { return html`<${FeatureRow} key=${s.name} slot=${s} ...${props} />`; })}</tbody>
+    </table>
   </section>`;
 }
 

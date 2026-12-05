@@ -5,9 +5,9 @@
 
   // Kinds of version (variant.Kind*), as the page names and colours them.
   const KINDS = {
-    efficient: { label: "Efficient", cls: "k-eff", hint: "Less work for the same answer." },
-    baseline: { label: "Baseline", cls: "k-base", hint: "The plain, first-draft way." },
-    redundant: { label: "Energy-redundant", cls: "k-red", hint: "Same answer, often as fast, plus work nobody needs." },
+    efficient: { label: "Efficient", short: "E", cls: "k-eff", hint: "Less work for the same answer." },
+    baseline: { label: "Baseline", short: "B", cls: "k-base", hint: "The plain, first-draft way." },
+    redundant: { label: "Energy-redundant", short: "R", cls: "k-red", hint: "Same answer, often as fast, plus work nobody needs." },
   };
   function kind(k) { return KINDS[k] || KINDS.baseline; }
 

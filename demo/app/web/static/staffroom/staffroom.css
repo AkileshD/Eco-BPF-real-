@@ -49,11 +49,10 @@ small { font-size: 0.8125rem; }
 .fine { color: var(--muted); font-size: 0.8125rem; margin: 1rem 0 0; }
 .warn { color: var(--red); margin: 0.75rem 0 0; }
 
-/* Kind colours, used by tags, chips, lanes and bars. */
+/* Kind colours, used by the E / B / R tags and the race bars. */
 .k-eff { --k: var(--eff); }
 .k-base { --k: var(--base); }
 .k-red { --k: var(--red); }
-.dot { display: inline-block; width: 0.55rem; height: 0.55rem; border-radius: 50%; background: var(--k); flex: none; }
 
 /* --- Top bar: one row, plain readouts --- */
 .top {
@@ -95,10 +94,11 @@ small { font-size: 0.8125rem; }
 button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* --- Layout --- */
-main { max-width: 1240px; margin: 0 auto; padding: 1.5rem 2rem 4rem; }
-.block { margin-top: 2.25rem; }
-.head { display: flex; justify-content: space-between; align-items: flex-end; gap: 1.5rem; flex-wrap: wrap; margin-bottom: 1rem; }
-h2 { margin: 0; font-size: 1.5rem; letter-spacing: -0.01em; }
+main { max-width: 1240px; margin: 0 auto; padding: 1rem 1rem 3rem; }
+.block { margin-top: 1.5rem; }
+.block:first-of-type { margin-top: 0.25rem; }
+.head { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.5rem; }
+h2 { margin: 0; font-size: 1.05rem; }
 h3 { margin: 0; font-size: 1.05rem; }
 .head p { margin: 0.25rem 0 0; color: var(--muted); max-width: 46rem; }
 
@@ -115,41 +115,27 @@ h3 { margin: 0; font-size: 1.05rem; }
 /* --- Scenario menu (top bar) --- */
 .top select.scn-menu { min-width: 0; padding: 0.2rem 0.4rem; }
 
-/* --- Features --- */
-.legend { display: flex; gap: 1rem; color: var(--muted); font-size: 0.875rem; }
-.legend span { display: inline-flex; align-items: center; gap: 0.4rem; cursor: help; }
-.lanes { border-top: 1px solid var(--line); }
-.lane {
-  display: grid; grid-template-columns: 13rem 22rem 1fr; gap: 1.5rem; align-items: center;
-  padding: 1.1rem 0 1.1rem 1rem; border-bottom: 1px solid var(--line);
-  box-shadow: inset 3px 0 0 var(--k); transition: box-shadow 0.3s;
-}
-.lane.k-red { background: color-mix(in srgb, var(--red) 5%, transparent); }
-.lane-name { display: flex; flex-direction: column; align-items: flex-start; gap: 0.35rem; }
-.lane-name code { font-size: 0.75rem; color: var(--muted); word-break: break-all; }
-.tag {
-  font-size: 0.72rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
-  color: var(--k); border: 1px solid color-mix(in srgb, var(--k) 45%, transparent); border-radius: 4px; padding: 0 0.4rem;
-}
-.lane-metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; }
-.metric b { display: block; font-size: 1.2rem; font-variant-numeric: tabular-nums; font-weight: 650; }
-.metric small { display: block; color: var(--muted); font-size: 0.75rem; }
-.spark { display: block; width: 100%; height: 1.6rem; margin-top: 0.2rem; }
+/* --- Features: one row per feature --- */
+.legend { display: flex; gap: 1rem; color: var(--muted); font-size: 0.8125rem; }
+.legend span { cursor: help; }
+.kind { font-style: normal; font-family: var(--mono); font-size: 0.6875rem; font-weight: 700; color: var(--k); margin-left: 0.35rem; }
+table.features { width: 100%; border-collapse: collapse; }
+.features th, .features td { padding: 0.3rem 0.6rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+.features thead th { color: var(--muted); font-weight: 500; font-size: 0.75rem; padding-top: 0; }
+.features tbody th { font-weight: 600; white-space: nowrap; }
+.features tbody th code { display: block; font-weight: 400; font-size: 0.75rem; color: var(--muted); }
+.features .num { text-align: right; font-family: var(--mono); white-space: nowrap; }
+.features td.trend, .features th.trend { width: 9rem; }
+.features tbody tr:hover { background: var(--raise); }
+.switch { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line-2); border-radius: 6px; overflow: hidden; }
+.switch button { background: none; border: 0; border-left: 1px solid var(--line-2); padding: 0.2rem 0.6rem; cursor: pointer; color: var(--muted); white-space: nowrap; }
+.switch button:first-child { border-left: 0; }
+.switch button:hover:not(:disabled) { color: var(--text); }
+.switch button.on { background: var(--raise); color: var(--text); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent); }
+.switch button:disabled { cursor: default; }
+.spark { display: block; width: 100%; height: 1.4rem; }
 .spark path { fill: none; stroke: var(--muted); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .spark.ms path { stroke: var(--accent); }
-.spark.w path { stroke: var(--red); }
-.chips { display: flex; flex-wrap: wrap; gap: 0.4rem; }
-.chip {
-  display: inline-flex; align-items: center; gap: 0.45rem;
-  padding: 0.4rem 0.8rem; border-radius: 999px; border: 1px solid var(--line-2); background: none;
-  cursor: pointer; transition: background 0.15s, border-color 0.15s;
-}
-.chip:hover:not(:disabled) { border-color: var(--k); }
-.chip.on { background: color-mix(in srgb, var(--k) 18%, transparent); border-color: var(--k); font-weight: 650; }
-.chip:disabled { cursor: default; opacity: 0.6; }
-.chip.on.k-red .dot { animation: pulse 1.4s ease-in-out infinite; }
-@keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--red) 60%, transparent); } 50% { box-shadow: 0 0 0 5px transparent; } }
-.about { margin: 0.5rem 0 0; color: var(--muted); font-size: 0.875rem; }
 
 /* --- Source drawer --- */
 .drawer-back { position: fixed; inset: 0; background: rgb(0 0 0 / 0.45); z-index: 10; display: flex; justify-content: flex-end; }
@@ -227,7 +213,7 @@ input[type="range"] { accent-color: var(--accent); width: 100%; }
   .readouts dd small.who, .brand span { display: none; }
 }
 @media (max-width: 1000px) {
-  .lane { grid-template-columns: 1fr; gap: 0.8rem; }
+  .features td.trend, .features th.trend { display: none; }
   .panels, .bars, .row2 { grid-template-columns: 1fr; }
   main { padding: 1rem; }
   .runner { grid-template-columns: 2rem 9rem 1fr; }
