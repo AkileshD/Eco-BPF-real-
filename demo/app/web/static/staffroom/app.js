@@ -39,10 +39,6 @@ function Spark({ values, cls }) {
     <path d=${SR.sparkPath(values, 120, 28)} /></svg>`;
 }
 
-function Eq() {
-  return html`<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>`;
-}
-
 // --- Top bar ---
 
 function TopBar({ st, live, mode, setMode, theme, setTheme, act }) {
@@ -52,7 +48,7 @@ function TopBar({ st, live, mode, setMode, theme, setTheme, act }) {
   const t = st.traffic;
   const busy = st.busy !== "";
   return html`<header class="top">
-    <a class="brand" href="/" title="Back to On Campus"><img src="/static/crest.svg" alt="" />Staff Room</a>
+    <a class="brand" href="/" title="Back to On Campus"><img src="/static/crest.svg" alt="" /><span>Staff Room</span></a>
     <dl class="readouts">
       <div title=${e.text + (e.url ? " (" + e.url + ")" : "")}><dt>EcoBPF</dt><dd class=${e.ok ? "ok" : "bad"}>${e.ok ? "ok" : "down"}</dd></div>
       <div title="CPU time On Campus used in the last second, built-in traffic included"><dt>CPU</dt>
@@ -63,16 +59,32 @@ function TopBar({ st, live, mode, setMode, theme, setTheme, act }) {
       ${t.errors ? html`<div><dt>Errors</dt><dd class="bad">${SR.fmtInt(t.errors)}</dd></div>` : null}
     </dl>
     <span class="grow"></span>
+    <${ScenarioMenu} st=${st} act=${act} />
     ${t.running
       ? html`<button class="btn" disabled=${st.busy === "race"} onClick=${function () { act("traffic", { action: "stop" }); }}>Stop</button>`
       : html`<button class="btn" disabled=${busy} onClick=${function () { act("traffic", { action: "start", users: t.users, rate: t.rate, mix: t.mix }); }}>Start</button>`}
-    <div class="seg" role="group" aria-label="View">
-      <button class=${mode === "simple" ? "on" : ""} onClick=${function () { setMode("simple"); }}>Simple</button>
-      <button class=${mode === "advanced" ? "on" : ""} onClick=${function () { setMode("advanced"); }}>Advanced</button>
-    </div>
+    <button class=${"btn" + (mode === "advanced" ? " on" : "")} aria-pressed=${mode === "advanced"}
+      title="Show the traffic mixer, knobs, data size and recent switches"
+      onClick=${function () { setMode(mode === "advanced" ? "simple" : "advanced"); }}>Advanced</button>
     <button class="btn" title="Switch the theme" onClick=${function () { setTheme(theme === "dark" ? "light" : "dark"); }}>
       ${theme === "dark" ? "Light" : "Dark"}</button>
   </header>`;
+}
+
+// ScenarioMenu picks a scenario (traffic, knobs, report scope; never versions). Its
+// value is the scenario that is running, or "by hand" after a manual change.
+function ScenarioMenu({ st, act }) {
+  const t = st.traffic;
+  const cur = t.running ? (st.scenario || "_hand") : "";
+  return html`<select class="scn-menu" aria-label="Scenario" value=${cur} disabled=${st.busy !== ""}
+      title=${SR.scenarioTitle(st.scenarios.find(function (x) { return x.name === cur; }))}
+      onChange=${function (e) { if (e.target.value && e.target.value !== "_hand") act("scenario", { name: e.target.value }); }}>
+    <option value="" disabled>Scenario…</option>
+    ${cur === "_hand" ? html`<option value="_hand" disabled>Set by hand</option>` : null}
+    ${st.scenarios.map(function (sc) {
+      return html`<option value=${sc.name} title=${SR.scenarioTitle(sc)}>${sc.label}</option>`;
+    })}
+  </select>`;
 }
 
 function BusyBanner({ st }) {
@@ -89,28 +101,6 @@ function BusyBanner({ st }) {
   }
   if (st.reseed.error) return html`<div class="banner bad"><b>The last reload failed:</b> <span>${st.reseed.error}</span></div>`;
   return null;
-}
-
-// --- Scenarios and traffic ---
-
-function Scenarios({ st, live, act }) {
-  const t = st.traffic;
-  const busy = st.busy !== "";
-  return html`<section class="block">
-    <div class="head">
-      <div><h2>Scenarios</h2><p>Pick a day at the college. It sets who is online and what they do; you pick the versions below.</p></div>
-    </div>
-    <div class="scenarios">
-      ${st.scenarios.map(function (sc) {
-        const on = t.running && st.scenario === sc.name;
-        return html`<button class=${"scn" + (on ? " on" : "")} disabled=${busy} onClick=${function () { act("scenario", { name: sc.name }); }}>
-          <span class="scn-name">${sc.label}${on ? html`<${Eq} />` : null}</span>
-          <span class="scn-about">${sc.about}</span>
-          <span class="scn-meta">${sc.users} users · mostly ${SR.nouns(sc.busiest)}${sc.rate ? "" : " · no limit"}</span>
-        </button>`;
-      })}
-    </div>
-  </section>`;
 }
 
 // --- Features (the version switcher) ---
@@ -474,7 +464,6 @@ function App() {
     <main>
       ${err ? html`<div class="banner bad"><b>${err}</b></div>` : null}
       <${BusyBanner} st=${st} />
-      <${Scenarios} ...${props} />
       <${Features} ...${props} />
       <${Race} ...${props} />
       ${mode === "advanced" ? html`<${Advanced} ...${props} />` : null}

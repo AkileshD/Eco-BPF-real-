@@ -25,6 +25,14 @@ test("formatting", function () {
   assert.strictEqual(SR.fmtInt(50000), "50,000");
 });
 
+test("scenario title", function () {
+  assert.strictEqual(SR.scenarioTitle(null), "");
+  assert.strictEqual(SR.scenarioTitle({ about: "Busy.", users: 48, busiest: "login", rate: 0 }),
+    "Busy. (48 users, mostly logins, no rate limit)");
+  assert.strictEqual(SR.scenarioTitle({ about: "Calm.", users: 2, busiest: "search", rate: 5 }),
+    "Calm. (2 users, mostly searches)");
+});
+
 test("labels", function () {
   assert.strictEqual(SR.chipLabel("Energy-redundant (all cores)"), "All cores");
   assert.strictEqual(SR.chipLabel("Naive"), "Naive");

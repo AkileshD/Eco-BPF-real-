@@ -147,6 +147,12 @@
     return "Round " + c.phase + " of 2: " + c.variant + " " + what + left;
   }
 
+  // scenarioTitle is a scenario's description for its menu tooltip.
+  function scenarioTitle(sc) {
+    if (!sc) return "";
+    return sc.about + " (" + sc.users + " users, mostly " + nouns(sc.busiest) + (sc.rate ? "" : ", no rate limit") + ")";
+  }
+
   // mixShare is each action's share of the traffic mix, in percent (0 when empty).
   function mixShare(mix) {
     let total = 0;
@@ -156,7 +162,7 @@
     return out;
   }
 
-  const SR = { kind, noun, nouns, seen, chipLabel, shortFunc, raceProgress, rates, push, sparkPath, fmtW, fmtJ, fmtMs, fmtRate, fmtInt, parsePair, verdict, stageText, mixShare, KINDS };
+  const SR = { kind, noun, nouns, seen, chipLabel, shortFunc, raceProgress, rates, push, sparkPath, fmtW, fmtJ, fmtMs, fmtRate, fmtInt, parsePair, verdict, stageText, mixShare, scenarioTitle, KINDS };
   if (typeof module !== "undefined" && module.exports) module.exports = SR;
   else root.SR = SR;
 })(this);
