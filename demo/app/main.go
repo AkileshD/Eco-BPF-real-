@@ -34,10 +34,15 @@ import (
 const seed = 2026
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stderr))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	code := run(ctx, os.Args[1:], os.Stderr)
+	stop()
+	os.Exit(code)
 }
 
-func run(args []string, stderr io.Writer) int {
+// run seeds the database and serves until ctx is done (Ctrl+C in main), then shuts
+// the server down gracefully and returns 0.
+func run(ctx context.Context, args []string, stderr io.Writer) int {
 	fl := flag.NewFlagSet("oncampus", flag.ContinueOnError)
 	fl.SetOutput(stderr)
 	addr := fl.String("addr", "127.0.0.1:8080", "listen address")
@@ -98,8 +103,6 @@ func run(args []string, stderr io.Writer) int {
 	}
 	defer srv.Close()
 	hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
 	go func() {
 		<-ctx.Done()
 		shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)
