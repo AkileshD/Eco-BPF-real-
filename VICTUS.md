@@ -260,6 +260,23 @@ kill %2; sudo pkill -INT -f 'bin/ecobpf serve'; sleep 1; cat /tmp/oncampus.out
 Then open `http://127.0.0.1:8080/staff-room` as admin (Simple view): play "Library hour", switch Search ranking between Optimized and Prefetch, and watch the Power column and the top bar's "App power".
 Pass when: the redundant version loses every race on J/request (no "No winner"), with a clear % (record each); its ms/request stays close to its rival's at rate 40 (record both; the Mac at a saturating 100 req/s gave login 52 → 76 ms and report 189 → 282 ms, the others within 0.1 ms; Naive vs All cores: All cores faster); `search.prefetchGuess` shows by name in `energy`; `live_energy.slots.search` is above 0; and the Staff Room's Power column moves within a few seconds of a switch. A redundant version that wins, or J/request that ignores its helper, is a bug: check `variant.Info.Helpers` and Compare's `Owns`.
 
+**V13 — M3 dashboard overview and Staff Room table on real data** (after V10, V12). M3 made Live a plain-language overview and the Staff Room a compact table. On the Mac the mock agent never samples On Campus, so the On Campus names and the Staff Room's Power column could only be checked as "—" and in node tests (`friendlyName`, `variantJ`, `movers`):
+```sh
+make build demo loadgen
+sudo -v
+sudo bin/ecobpf serve > /tmp/serve.out 2>&1 &
+bin/oncampus > /tmp/oncampus.out 2>&1 &
+sleep 5; bin/loadgen -duration 10m -rate 40 > /tmp/loadgen.out 2>&1 &
+```
+Open `http://127.0.0.1:8080/staff-room` as admin and pick "Library hour" from the Scenario menu. Open `http://127.0.0.1:7070/#live` next to it. In the Staff Room, switch Search ranking Naive → Optimized → Prefetch (about 30 s each).
+Pass when:
+- Live's "What's using energy" names On Campus rows by feature and version (e.g. "Search ranking: Naive", function name small under it); Prefetch's helper shows as "Search ranking: Energy-redundant (prefetch) (background)".
+- Each switch appears under "What changed" within 2 s, and after ~20 s the search function shows as a mover (▲/▼ with J per 10 s).
+- The Variants tab's "J, 10 s" for Search ranking is a number (not `–`) and, for Prefetch, includes the helper (compare with `sudo bin/ecobpf energy -comm oncampus -count 1 -n 30`).
+- The Staff Room's Power column and "App" readout show watts, and the switch moves the 60 s trend with a marker at the switch.
+- At 800 px wide, neither page's top bar wraps, and the dashboard footer still shows "per-function joules are estimates".
+Stop with `kill %3 %2; sudo pkill -INT -f 'bin/ecobpf serve'`. Record a screenshot of Live and of the Staff Room under "Victus results".
+
 ## 5. Fixing on the Victus
 
 1. Reproduce the failure, and save the exact command and output under `/tmp`.
