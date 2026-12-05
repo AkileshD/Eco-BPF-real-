@@ -213,7 +213,9 @@
     if (last) {
       const w = L.wattsOf(last);
       setText($("watts"), L.fmtW(w.pkg));
-      setText($("split"), "active " + L.fmtW(w.active) + " · idle " + L.fmtW(w.idle));
+      const split = "active " + L.fmtW(w.active) + " · idle " + L.fmtW(w.idle);
+      setText($("split"), split);
+      $("watts").parentNode.title = "Package power of the newest interval: " + split;
     }
     const h = S.health;
     const st = $("status");
