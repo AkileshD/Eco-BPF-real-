@@ -30,7 +30,7 @@ func TestHandler(t *testing.T) {
 	if res.Header.Get("Cache-Control") != "no-cache" || res.Header.Get("X-Content-Type-Options") != "nosniff" {
 		t.Errorf("headers: %v", res.Header)
 	}
-	for path, ctype := range map[string]string{"/app.js": "text/javascript", "/logic.js": "text/javascript", "/app.css": "text/css"} {
+	for path, ctype := range map[string]string{"/app.js": "text/javascript", "/theme.js": "text/javascript", "/logic.js": "text/javascript", "/app.css": "text/css"} {
 		res, _ := get(t, h, "GET", path)
 		if res.StatusCode != 200 || !strings.HasPrefix(res.Header.Get("Content-Type"), ctype) {
 			t.Errorf("%s: %d %q", path, res.StatusCode, res.Header.Get("Content-Type"))
@@ -63,7 +63,16 @@ func TestPageContract(t *testing.T) {
 			t.Errorf("tab %s missing", tab)
 		}
 	}
-	all := html + read("app.js") + read("logic.js") + read("app.css")
+	// M1: the saved theme is applied before the first paint, by a script in <head>
+	// ahead of the stylesheet (app.js runs after the page has rendered).
+	head := html[:strings.Index(html, "</head>")]
+	if i, j := strings.Index(head, `<script src="theme.js"></script>`), strings.Index(head, `<link rel="stylesheet"`); i < 0 || j < 0 || i > j {
+		t.Error("theme.js must load in <head>, before the stylesheet")
+	}
+	if th := read("theme.js"); !strings.Contains(th, `localStorage.getItem("ecobpf.theme")`) || !strings.Contains(read("app.js"), `localStorage.setItem("ecobpf.theme"`) {
+		t.Error("theme.js and app.js disagree on the storage key")
+	}
+	all := html + read("app.js") + read("theme.js") + read("logic.js") + read("app.css")
 	if m := regexp.MustCompile(`(?i)(src|href)="(https?:)?//`).FindString(all); m != "" {
 		t.Errorf("external resource: %s", m)
 	}
