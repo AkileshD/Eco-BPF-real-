@@ -42,6 +42,12 @@
     return String(w) + " cycles";
   }
 
+  // fmtSpan is a duration for captions: "25 s" below 90 s, else whole minutes.
+  function fmtSpan(ms) {
+    const s = Math.max(0, Math.round(ms / 1000));
+    return s < 90 ? s + " s" : Math.round(s / 60) + " min";
+  }
+
   // --- On Campus status polling ---
 
   // After a failed status fetch the dashboard waits OC_RETRY_MS before the next one
@@ -432,7 +438,7 @@
   }
 
   const L = {
-    fmtJ, fmtW, fmtPct, fmtWeight, OC_RETRY_MS, ocRetryAt, ocDue, shortName, rowLabels, fnKey, friendlyName, movers, recentSwaps, sortRows, frameKind, buildFlameTree, findPath, flameLayout,
+    fmtJ, fmtW, fmtPct, fmtWeight, fmtSpan, OC_RETRY_MS, ocRetryAt, ocDue, shortName, rowLabels, fnKey, friendlyName, movers, recentSwaps, sortRows, frameKind, buildFlameTree, findPath, flameLayout,
     searchFlame, matches, frameColor, callersCallees, heaviestStack, newSeries, seriesAdd, seriesOf,
     wattsOf, niceMax, linePath, bandPath, TABS, parseHash, makeHash,
   };

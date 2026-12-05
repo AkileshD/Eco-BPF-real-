@@ -405,7 +405,11 @@
     };
     lab("ymax", pad - 3, 9, String(max), "end");
     lab("ymid", pad - 3, ph / 2 + 3, String(max / 2), "end");
-    lab("x0", pad, H - 2, pts.length ? "-" + Math.round((pts[pts.length - 1].t - pts[0].t) / 1000) + " s" : "");
+    // The caption says how much history the chart really holds: it starts when the
+    // page opens and grows to KEEP intervals (it used to claim "last 2 min" always).
+    const span = pts.length > 1 ? pts[pts.length - 1].t - pts[0].t : 0;
+    setText($("watts-cap"), "Package power, last " + L.fmtSpan(span));
+    lab("x0", pad, H - 2, pts.length ? "-" + L.fmtSpan(span) : "");
     lab("x1", W, H - 2, "now  W", "end");
     // Variant swaps from On Campus, placed by time.
     const sw = g.querySelector(".swaps");
