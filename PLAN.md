@@ -22,7 +22,7 @@ The Victus fixes the hardware bugs it finds itself (VICTUS.md §5); nothing is s
 | V1–V10 | K | **Victus** | M1–M5 | The Victus tasks in `VICTUS.md` §4: run each on the hardware, fix what fails (RAPL, sampler, symbolizer, Compare), verify | Every task passes on the Victus with no mock watts; results in STATE.md → "Victus results" | (are the tasks) |
 | S11 | U | Mac (done) | M5 | Dashboard, as in "S11 dashboard design" below (replaces all older layout notes) | All six tabs work against `ecobpf serve -mock-watts 15` (or the real agent); theme toggle; 1 s refresh; flamegraph zoom/hover/search; Functions bottom pane; embedded in the binary, no JS framework | V10 |
 | S12 | K | **Victus** | M4 | Endpoint attribution: find the handler frame in sampled stacks (no thread tagging); fill `/api/v1/endpoints` | Unit tests with synthetic stacks + per-endpoint joules from real On Campus stacks visible in the dashboard | done on the Victus |
-| M1 | U | **Mac** | M5 | Mac fix batch (from the post-S11 review; details under "M1: Mac fix batch" below): CI check for S11, `doctor` RAPL discovery, Staff Room stale page, per-function samples in the API, dashboard console noise + theme flash, `//go:noinline` guard test, On Campus `main` coverage, config file, dashboard stress test with a heavy fake workload | Every item below done or moved back to the Backlog with a reason; `make check` and CI green | — |
+| M1 | U | Mac (done) | M5 | Mac fix batch (from the post-S11 review; details under "M1: Mac fix batch" below): CI check for S11, `doctor` RAPL discovery, Staff Room stale page, per-function samples in the API, dashboard console noise + theme flash, `//go:noinline` guard test, On Campus `main` coverage, config file, dashboard stress test with a heavy fake workload | Every item below done or moved back to the Backlog with a reason; `make check` and CI green | — |
 | Advisor | U | **Either** | M5 | Advisor: plain-words explanation of a function's estimated joules, from `/api/v1` data only. **Decisions (keep):** local Ollama by default; optional cloud API key kept server-side (never sent to the browser); a preview of exactly what gets sent before sending; explain-only before the review (no code changes, no patches). Runs outside the root agent (CLAUDE.md). Ask before adding any dependency | "Ask Advisor" from a function row shows the preview, then an explanation from local Ollama; history in the Advisor tab; works with no API key set | — |
 | S13 | — | **Victus** | Review | README quickstart, demo script, fallback screen recording, slide numbers (real joules) | Demo runs twice in a row on the Victus; recording saved | done on the Victus |
 
@@ -71,6 +71,8 @@ Every future idea must name the interface it plugs into. If it needs a new one, 
 | Admin-typed code snippets | — | **Rejected:** a security hole (code execution in the demo) and muddy readings (compile/JIT noise in the joules) |
 
 ## M1: Mac fix batch
+**Done (2026-12-05, Mac).** Every item fixed; see STATE.md → Done → M1 for what each commit did and the one partial (item 8, 81%).
+
 Found in the review after S11 (2026-12-04). These are bugs and gaps that exist now, not future features. Each can be fixed and tested on the Mac. Items marked * already have an older Backlog line; this list is the one to work from.
 1. **CI for `cecf44e` (S11) not confirmed.** `gh` is not installed and the logs need a sign-in. Check that CI is green, especially `TestLogicJS` (node) on the ubuntu and macos runners.
 2. **`doctor` checks the fixed path `intel-rapl:0`*,** while `power` finds zones with `rapl.NewSysfs`, so doctor can report a problem `power` doesn't have. Switch doctor to the same discovery; test with the fake sysfs trees.
@@ -88,8 +90,9 @@ Other Mac-side work that doesn't need hardware: S13 drafts (README quickstart, d
 
 ## Backlog
 _(add things discovered mid-session here instead of building them)_
-- (from S3) `doctor` still checks the fixed path `intel-rapl:0`. Switch it to `rapl.NewSysfs` discovery so doctor and power agree.
-- (from S3) Config file (interval, max watts, calibration path). Flags only for now.
+- (from M1) The header's power readout ("active … · idle …") wraps into the tab bar when the window is narrow (~800 px, e.g. the desktop app's side pane). Cosmetic; plugs into `web/static/app.css`. Leave for S12 or the Advisor, which own `web/` next.
+- (from M1) CI warns that `actions/checkout@v4`, `actions/setup-go@v5` and `actions/upload-artifact@v4` run on the deprecated Node 20. Bump them to their Node 24 majors before GitHub removes Node 20. Plugs into `.github/workflows/ci.yml`.
+- (from M1) The config file has one section per command, so settings shared by `energy` and `serve` (interval, max watts, calibration) are written twice. A shared section would need a check that its keys exist in some command. Plugs into `internal/config`.
 - ~~(from S4) Folded stacks (root→leaf names + energy) in `Report`, for `/api/flame` (S10/S11).~~ Done in S10 (`attrib.Report.Stacks`).
 - (from S4) Per-kernel-function breakdown under `[kernel]` (needs kernel symbolization via `/proc/kallsyms`). Plugs into `Symbolizer` (S6 added the kallsyms resolver: `symbol.Resolver.ResolveKernel`; attrib still collapses kernel frames.)
 - (from S4) If `Sample`/`Interval` get more consumers than sampler → attrib, move them to a small `internal/model` package.
@@ -106,18 +109,13 @@ _(add things discovered mid-session here instead of building them)_
 - (from S9) `energy -kernel-detail` (per-kernel-function joules). Same item as the S4 one above: attrib collapses kernel frames. Plugs into `attrib` (or an `AttributionModel` option).
 - (from S9) attrib keys functions by (tgid, name), so the same name in two modules of one process (e.g. two libraries' `init`) is merged and `energy` shows the first module. Key by (tgid, name, module) if it ever matters. Plugs into `attrib` (Report shape; ask first).
 - ~~(from S9) Store sampler health and the invariant result in each interval kept by S10's ring buffer.~~ Done in S10 (`/intervals` entries carry `health`, `invariant_ok`).
-- (from S8a) Guard the `//go:noinline` convention with a test: build `demo/app` and check `go tool nm` for every registered hot function (S8b's registry can list them). Plugs into the demo's tests.
 - (from S8a) On Campus sessions are in memory and lost at restart; fine for the demo, but loadgen (S8b) must log in again after a reseed or restart.
 - (from S10) Persist the ring (or export finished windows) so a restart keeps history and "Run comparison" has saved runs. Plugs into `Exporter`.
-- (from S10) `/flame` can get large on a busy machine (every distinct stack of every process). If S11 finds it slow: a `min_pct` cut (merge small stacks into their parent) or a server-side tree. Plugs into `internal/export`. (S11: not needed on mock data, <1 ms and <1 KB; V10 times it on the Victus and applies it there if needed.)
-- (from S10) `-addr`, `-keep` and the window/n defaults belong in the config file once it exists (see the S3 item).
+- (from S10) `/flame` can get large on a busy machine (every distinct stack of every process). If S11 finds it slow: a `min_pct` cut (merge small stacks into their parent) or a server-side tree. Plugs into `internal/export`. (S11: not needed on mock data, <1 ms and <1 KB; V10 times it on the Victus and applies it there if needed. M1 heavy workload: 5,000 stacks = ~3 MB of JSON per Flamegraph refresh, fetched every second; the page kept up on the Mac, but this is the first thing to cut if V10 or a slower browser struggles.)
 - (from S10) Optional bearer token for the API when it listens beyond loopback. Plugs into `internal/export.Server`.
 - (from S7) `top -sort total` (rank by inclusive share, like `perf top --children`). Plugs into `internal/top` Options.
-- (from S8b) The `//go:noinline` guard from the S8a item above can now list every variant through `web.NewRegistry().Switches()` and check `go tool nm` for each `variant.Info.Func`.
-- (from S8b) The Staff Room's main page is rendered once; after a reseed or Compare finishes, only the iframes update (the "busy" banner and the data-size radio stay stale until a reload). A meta refresh on the page while busy, or reloading the parent from the frame, would fix it (the latter needs a script).
 - (from S8b) Compare runs the two variants one after the other, so slow drift (thermals, turbo, other processes) lands on the second. Option: alternate A/B/A/B in shorter runs and sum. Plugs into `demo/app/compare`.
 - (from S8b) On the Mac, Compare always shows 0 J: the mock agent's stacks are a made-up workload. A Linux VM with `-mock-watts` (real sampler, mock joules) would give real cycle shares for On Campus. Docs only (a VICTUS.md-style note), no code.
-- (from S11) Per-function sample counts (and cycle weights) in `/api/v1/functions` (attrib has `SelfWeight`/`TotalWeight`; energy.Row and export.Func drop them). The Live row expand shows the interval's samples instead. Plugs into `internal/export` + `internal/api` (adding keys inside v1 is allowed).
 - (from S11) The dashboard's per-function "J per interval" history starts when the page opens (it polls `/functions?window=1s`). A `/api/v1/series?function=&pid=` endpoint from the ring would give the full 5 min at once. Plugs into `internal/export`.
 - (from S11) The dashboard shows `/endpoints` nowhere yet; S12 adds per-endpoint joules (as a Functions/Processes column or filter; ask before adding a seventh tab).
 - (from S8b) The Staff Room has no CSRF token; the SameSite=Lax session cookie is the only guard against cross-site POSTs. Fine for a loopback demo; add a token if it ever listens beyond localhost. Plugs into `web`.

@@ -215,6 +215,20 @@ curl -s http://127.0.0.1:8080/staff-room/status.json | head -c 300; echo
 Then open `http://127.0.0.1:7070/` and go through every tab: Live (real package watts, idle band = the calibration watts, On Campus's active variants), Flamegraph (On Campus stacks; zoom, hover, search `rank`), Functions (`search.rankNaive` or the active variant by name; click it: callers/callees and the J-per-interval chart fill in), Processes (click `oncampus`: the chip filters Live, Flamegraph and Functions), Variants (switch a variant in the Staff Room, `http://127.0.0.1:8080/staff-room` as admin: the Variants tab follows within 2 s, a marker appears on Live, and "Total J, 10 s" shows a number, not `–`; run a Compare: its result shows here), Advisor ("not configured"). Then switch to Light and check the same tabs. Stop with `kill %3 %2; sudo pkill -INT -f 'bin/ecobpf serve'`.
 Pass when: every check above holds, the status bar says `event cycles` and `invariant ok`, and the page keeps up at 1 s with no flicker. If `/flame?window=10s` takes more than ~100 ms or is more than ~1 MB, apply the `min_pct` backlog item (PLAN.md, from S10) in `internal/export`. Record the timings and a screenshot of each tab under "Victus results".
 
+**V11 — M1 doctor RAPL discovery and config file** (after V1). M1 switched `doctor` from the fixed path `intel-rapl:0` to `rapl.NewSysfs`, the discovery `power` uses, and added a config file; both were tested only on fake trees and the Mac:
+```sh
+make build
+for z in /sys/class/powercap/*/; do echo "$z $(cat $z/name)"; done   # the real zones
+sudo bin/ecobpf doctor | grep rapl                                  # e.g. OK  rapl  package-0 readable (/sys/class/powercap/intel-rapl:0), max range ... uJ
+sudo bin/ecobpf power -count 2 | head -3                            # the source name power uses
+sudo mkdir -p /root/.config/ecobpf
+echo '{"power": {"interval": "500ms"}}' | sudo tee /root/.config/ecobpf/config.json
+sudo bin/ecobpf power -count 4                                      # 4 readings at 0.5 s from the config
+sudo bin/ecobpf power -count 2 -interval 1s                          # the flag wins: 1 s
+sudo rm /root/.config/ecobpf/config.json
+```
+Pass when: the doctor `rapl` line names the same package zone(s) as `power` (and as the `package-N` zones in the listing, never `psys` or an `mmio` zone), and the config interval applies under `sudo` while the flag overrides it. If `sudo` keeps your own HOME, the file goes in `~/.config/ecobpf/` instead: record which.
+
 ## 5. Fixing on the Victus
 
 1. Reproduce the failure, and save the exact command and output under `/tmp`.
