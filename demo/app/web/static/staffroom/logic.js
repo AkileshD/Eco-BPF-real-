@@ -147,6 +147,19 @@
     return "Round " + c.phase + " of 2: " + c.variant + " " + what + left;
   }
 
+  // changes lists the indexes where a history of names differs from the point before
+  // it (where the active version was switched); nulls never count as a change.
+  function changes(names) {
+    const out = [];
+    let last = null;
+    (names || []).forEach(function (n, i) {
+      if (n == null) return;
+      if (last != null && n !== last) out.push(i);
+      last = n;
+    });
+    return out;
+  }
+
   // scenarioTitle is a scenario's description for its menu tooltip.
   function scenarioTitle(sc) {
     if (!sc) return "";
@@ -162,7 +175,7 @@
     return out;
   }
 
-  const SR = { kind, noun, nouns, seen, chipLabel, shortFunc, raceProgress, rates, push, sparkPath, fmtW, fmtJ, fmtMs, fmtRate, fmtInt, parsePair, verdict, stageText, mixShare, scenarioTitle, KINDS };
+  const SR = { kind, noun, nouns, seen, chipLabel, shortFunc, raceProgress, rates, push, sparkPath, fmtW, fmtJ, fmtMs, fmtRate, fmtInt, parsePair, verdict, stageText, mixShare, scenarioTitle, changes, KINDS };
   if (typeof module !== "undefined" && module.exports) module.exports = SR;
   else root.SR = SR;
 })(this);

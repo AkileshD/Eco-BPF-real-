@@ -33,9 +33,12 @@ function usePersisted(key, initial) {
   return [v, set];
 }
 
-function Spark({ values, cls }) {
+// Spark draws a history; marks is where the active version changed (index list).
+function Spark({ values, cls, marks }) {
   if (!values || values.every(function (v) { return v == null; })) return html`<svg class="spark" viewBox="0 0 120 28" aria-hidden="true"></svg>`;
+  const step = values.length > 1 ? 120 / (values.length - 1) : 0;
   return html`<svg class=${"spark " + (cls || "")} viewBox="0 0 120 28" preserveAspectRatio="none" aria-hidden="true">
+    ${(marks || []).map(function (i) { return html`<line class="mark" x1=${i * step} x2=${i * step} y1="0" y2="28" />`; })}
     <path d=${SR.sparkPath(values, 120, 28)} /></svg>`;
 }
 
@@ -106,8 +109,10 @@ function BusyBanner({ st }) {
 // --- Features (the version switcher) ---
 
 // FeatureRow is one feature: its versions as an inline switch, then its live numbers.
-function FeatureRow({ slot, st, live, hist, advanced, act, showSource }) {
+function FeatureRow({ slot, st, live, hist, advanced, showSource, pending, switchTo }) {
   const a = slot.active;
+  const p = pending[slot.name]; // { variant, error } while a switch is on its way or just failed
+  const shown = p && !p.error ? p.variant : a.name;
   const r = live.endpoints[slot.endpoint] || {};
   const h = hist[slot.endpoint] || {};
   const le = SR.seen(st.live_energy);
@@ -118,19 +123,20 @@ function FeatureRow({ slot, st, live, hist, advanced, act, showSource }) {
     <td class="sw">
       <div class="switch" role="radiogroup" aria-label=${slot.label + " version"}>
         ${slot.variants.map(function (v) {
-          const on = v.name === a.name;
+          const on = v.name === shown;
           const k = SR.kind(v.kind);
-          return html`<button role="radio" aria-checked=${on} class=${on ? "on" : ""}
+          return html`<button role="radio" aria-checked=${on} class=${(on ? "on" : "") + (on && p && !p.error ? " wait" : "")}
             disabled=${racing} title=${k.label + ": " + v.about}
-            onClick=${function () { if (!on) act("variant", { slot: slot.name, variant: v.name }); }}>
+            onClick=${function () { if (!on) switchTo(slot, v.name); }}>
             ${SR.chipLabel(v.label)}<i class=${"kind " + k.cls}>${k.short}</i></button>`;
         })}
       </div>
+      ${p && p.error ? html`<span class="row-err">${p.error}</span>` : null}
     </td>
     <td class="num">${SR.fmtRate(r.reqPerSec)}</td>
     <td class="num">${SR.fmtMs(r.msPerReq)}</td>
     <td class="num" title="EcoBPF's estimate for this version (its function and helpers), last 5 s">${le ? SR.fmtW(le.slots[slot.name]) : "—"}</td>
-    <td class="trend"><${Spark} values=${h.ms} cls="ms" /></td>
+    <td class="trend"><${Spark} values=${h.ms} cls="ms" marks=${SR.changes(h.v)} /></td>
     <td><button class="link" onClick=${function () { showSource(slot, a); }}>Code</button></td>
   </tr>`;
 }
@@ -402,6 +408,7 @@ function App() {
   const [hist, setHist] = useState({});
   const [toast, setToast] = useState(null);
   const [src, setSrc] = useState(null);
+  const [pending, setPending] = useState({});
   const [mode, setMode] = usePersisted("oncampus.staffroom.mode", "simple");
   const [theme, setTheme] = usePersisted("oncampus.staffroom.theme", "dark");
   const prev = useRef(null);
@@ -409,9 +416,14 @@ function App() {
 
   useEffect(function () { document.documentElement.dataset.theme = theme; }, [theme]);
 
+  const seq = useRef({ sent: 0, shown: 0 });
   const poll = useCallback(async function () {
+    // A poll that answers after a newer one would undo a switch on screen: drop it.
+    const my = ++seq.current.sent;
     try {
       const s = await api("state");
+      if (my < seq.current.shown) return;
+      seq.current.shown = my;
       const cur = { t: performance.now(), hot: s.hot, cpu_s: s.cpu_s };
       const r = SR.rates(prev.current, cur);
       prev.current = cur;
@@ -423,9 +435,8 @@ function App() {
         for (const sl of s.slots) {
           const e = sl.endpoint, x = h[e] || {}, er = r.endpoints[e];
           n[e] = {
-            rate: SR.push(x.rate, er ? er.reqPerSec : null, HIST),
             ms: SR.push(x.ms, er ? er.msPerReq : null, HIST),
-            w: SR.push(x.w, SR.seen(s.live_energy) ? s.live_energy.slots[sl.name] : null, HIST),
+            v: SR.push(x.v, sl.active.name, HIST),
           };
         }
         return n;
@@ -453,8 +464,20 @@ function App() {
       function (e) { say(e.message, true); poll(); return false; });
   }, [poll, say]);
 
+  // switchTo shows the new version at once, then lets the server's answer confirm it
+  // (and polls at once) or put the old one back with the reason on that row.
+  const switchTo = useCallback(function (slot, variant) {
+    setPending(function (p) { return Object.assign({}, p, { [slot.name]: { variant: variant } }); });
+    function clear() { setPending(function (p) { const n = Object.assign({}, p); delete n[slot.name]; return n; }); }
+    api("variant", { slot: slot.name, variant: variant }).then(function () { return poll(); }).then(clear, function (e) {
+      setPending(function (p) { return Object.assign({}, p, { [slot.name]: { error: e.message } }); });
+      poll();
+      setTimeout(clear, 6000);
+    });
+  }, [poll]);
+
   if (!st) return html`<p class="boot">${err || "Loading the Staff Room…"}</p>`;
-  const props = { st: st, live: live, hist: hist, act: act, advanced: mode === "advanced",
+  const props = { st: st, live: live, hist: hist, act: act, advanced: mode === "advanced", pending: pending, switchTo: switchTo,
     showSource: function (slot, v) { setSrc({ slot: slot, v: v }); } };
   return html`
     <${TopBar} st=${st} live=${live} act=${act} mode=${mode} setMode=${setMode} theme=${theme} setTheme=${setTheme} />

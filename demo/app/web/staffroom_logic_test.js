@@ -25,6 +25,12 @@ test("formatting", function () {
   assert.strictEqual(SR.fmtInt(50000), "50,000");
 });
 
+test("switch marks", function () {
+  assert.deepStrictEqual(SR.changes(undefined), []);
+  assert.deepStrictEqual(SR.changes(["a", "a", "b", "b", "a"]), [2, 4]);
+  assert.deepStrictEqual(SR.changes([null, "a", null, "b"]), [3]);
+});
+
 test("scenario title", function () {
   assert.strictEqual(SR.scenarioTitle(null), "");
   assert.strictEqual(SR.scenarioTitle({ about: "Busy.", users: 48, busiest: "login", rate: 0 }),
