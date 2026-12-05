@@ -219,47 +219,43 @@ function Race({ st, act, advanced }) {
   }
 
   return html`<section class="block race">
-    <div class="head">
-      <div><h2>Race</h2><p>Two versions take turns under the same traffic. EcoBPF estimates the energy each one uses per request.</p></div>
-    </div>
+    <div class="head"><h2 title="Two versions take turns under the same traffic; EcoBPF estimates the energy each one uses per request">Race</h2></div>
     <div class="race-form">
-      <label>Feature
-        <select value=${slot.name} disabled=${c.running} onChange=${function (e) { setSlotName(e.target.value); setA(""); setB(""); }}>
-          ${slots.map(function (s) { return html`<option value=${s.name}>${s.label}</option>`; })}
-        </select></label>
-      <label>Version A
-        <select value=${va} disabled=${c.running} onChange=${function (e) { setA(e.target.value); }}>
-          ${slot.variants.map(function (v) { return html`<option value=${v.name}>${v.label}</option>`; })}
-        </select></label>
+      <select aria-label="Feature" value=${slot.name} disabled=${c.running} onChange=${function (e) { setSlotName(e.target.value); setA(""); setB(""); }}>
+        ${slots.map(function (s) { return html`<option value=${s.name}>${s.label}</option>`; })}
+      </select>
+      <select aria-label="Version A" value=${va} disabled=${c.running} onChange=${function (e) { setA(e.target.value); }}>
+        ${slot.variants.map(function (v) { return html`<option value=${v.name}>${v.label}</option>`; })}
+      </select>
       <span class="vs">vs</span>
-      <label>Version B
-        <select value=${vb} disabled=${c.running} onChange=${function (e) { setB(e.target.value); }}>
-          ${slot.variants.filter(function (v) { return v.name !== va; }).map(function (v) { return html`<option value=${v.name}>${v.label}</option>`; })}
-        </select></label>
+      <select aria-label="Version B" value=${vb} disabled=${c.running} onChange=${function (e) { setB(e.target.value); }}>
+        ${slot.variants.filter(function (v) { return v.name !== va; }).map(function (v) { return html`<option value=${v.name}>${v.label}</option>`; })}
+      </select>
       ${advanced
-        ? html`<label>Warm-up (s)<input type="number" min="0" max=${st.limits.settle_max} value=${settle} disabled=${c.running}
-                  onInput=${function (e) { setSettle(+e.target.value); }} /></label>
-               <label>Each run (s)<input type="number" min=${st.limits.run_min} max=${st.limits.run_max} value=${run} disabled=${c.running}
-                  onInput=${function (e) { setRun(+e.target.value); }} /></label>`
-        : html`<div class="seg" role="group" aria-label="Length">
+        ? html`<label>Warm-up <input type="number" min="0" max=${st.limits.settle_max} value=${settle} disabled=${c.running}
+                  onInput=${function (e) { setSettle(+e.target.value); }} /> s</label>
+               <label>Run <input type="number" min=${st.limits.run_min} max=${st.limits.run_max} value=${run} disabled=${c.running}
+                  onInput=${function (e) { setRun(+e.target.value); }} /> s</label>`
+        : html`<div class="seg" role="group" aria-label="Length of each run">
                  ${LENGTHS.map(function (l) {
-                   return html`<button class=${run === l.run ? "on" : ""} disabled=${c.running} onClick=${function () { setRun(l.run); }}>${l.label} · ${l.run} s</button>`;
+                   return html`<button class=${run === l.run ? "on" : ""} disabled=${c.running} title=${l.label} onClick=${function () { setRun(l.run); }}>${l.run} s</button>`;
                  })}</div>`}
       ${c.running
         ? html`<button class="btn danger" onClick=${function () { act("race/cancel", {}); }}>Stop race</button>`
-        : html`<button class="btn primary" disabled=${st.busy !== ""} onClick=${start}>Start race · about ${2 * (settle + run + 2)} s</button>`}
+        : html`<button class="btn primary" disabled=${st.busy !== ""} onClick=${start}>Start · ~${2 * (settle + run + 2)} s</button>`}
     </div>
-    ${sendsNone && !c.running ? html`<p class="warn">The traffic sends no ${SR.nouns(slot.endpoint)} right now. Play a scenario that does, or give ${slot.endpoint} a share under Traffic (Advanced).</p>` : null}
+    ${sendsNone && !c.running ? html`<p class="warn">The traffic sends no ${SR.nouns(slot.endpoint)} now. Pick a scenario that does, or give ${slot.endpoint} a share under Advanced → Traffic.</p>` : null}
 
-    ${c.running && pair ? html`<div class="track">
-      ${[["A", pair.a, prog.a, c.phase === 1], ["B", pair.b, prog.b, c.phase === 2]].map(function (x) {
-        return html`<div class=${"runner" + (x[3] ? " now" : "")}>
-          <span class="who">${x[0]}</span><span class="name">${label(shownSlot, x[1])}</span>
-          <span class="lane-bar"><i style=${"width:" + Math.round(100 * x[2]) + "%"}></i></span>
-        </div>`;
-      })}
-      <p class="stage">${SR.stageText(c)}</p>
-    </div>` : null}
+    ${c.running && pair ? html`<table class="grid race-run">
+      <tbody>${[["A", pair.a, prog.a, c.phase === 1], ["B", pair.b, prog.b, c.phase === 2]].map(function (x) {
+        return html`<tr class=${x[3] ? "now" : ""}>
+          <th scope="row">${x[0]}</th><td>${label(shownSlot, x[1])}</td>
+          <td class="w"><span class="lane-bar"><i style=${"width:" + Math.round(100 * x[2]) + "%"}></i></span></td>
+          <td class="num">${Math.round(100 * x[2])}%</td>
+        </tr>`;
+      })}</tbody>
+    </table>
+    <p class="stage">${SR.stageText(c)}</p>` : null}
 
     ${!c.running && c.error ? html`<p class="warn">The last race stopped: ${c.error}.</p>` : null}
     ${!c.running && last ? html`<${RaceResult} last=${last} slot=${shownSlot} />` : null}
@@ -268,33 +264,27 @@ function Race({ st, act, advanced }) {
 
 function RaceResult({ last, slot }) {
   const ph = last.phases;
-  const maxJ = Math.max(ph[0].j_per_request, ph[1].j_per_request);
-  const maxMs = Math.max(ph[0].ms_per_request, ph[1].ms_per_request);
   const v = SR.verdict(last, slot ? slot.endpoint : "");
   const n = slot ? SR.noun(slot.endpoint) : "request";
+  const anyJ = ph.some(function (p) { return p.j_per_request > 0; });
   return html`<div class="result">
-    <p class="verdict">${v ? html`<span class="trophy">◆</span> ${v}` : html`<span class="muted">${last.note}</span>`}</p>
-    <div class="bars">
-      <div class="bars-col"><h4>Energy per ${n} <small>(estimate)</small></h4>
-        ${maxJ > 0 ? null : html`<p class="muted">No estimate: EcoBPF saw none of these functions during the race. That is expected with mock energy (a Mac); on the Victus the bars fill in.</p>`}
-        ${maxJ <= 0 ? null : ph.map(function (p) {
-          const win = last.winner === p.variant.label;
-          return html`<div class=${"hbar " + SR.kind(p.variant.kind).cls + (win ? " win" : "")}>
-            <span class="lbl" title=${p.variant.label}>${SR.chipLabel(p.variant.label)}</span>
-            <span class="track"><i style=${"width:" + (maxJ > 0 ? (100 * p.j_per_request) / maxJ : 0) + "%"}></i></span>
-            <span class="val">${SR.fmtJ(p.j_per_request)}</span></div>`;
-        })}</div>
-      <div class="bars-col"><h4>Time per ${n}</h4>
-        ${ph.map(function (p) {
-          return html`<div class=${"hbar ms " + SR.kind(p.variant.kind).cls}>
-            <span class="lbl" title=${p.variant.label}>${SR.chipLabel(p.variant.label)}</span>
-            <span class="track"><i style=${"width:" + (maxMs > 0 ? (100 * p.ms_per_request) / maxMs : 0) + "%"}></i></span>
-            <span class="val">${SR.fmtMs(p.ms_per_request)}</span></div>`;
-        })}</div>
-    </div>
-    <p class="fine">${slot ? slot.label : last.slot_label} · ${SR.fmtInt(ph[0].requests)} and ${SR.fmtInt(ph[1].requests)} ${slot ? SR.nouns(slot.endpoint) : "requests"} measured ·
-      finished ${new Date(last.finished).toLocaleTimeString()}
-      ${ph.filter(function (p) { return p.note; }).map(function (p) { return html`<br />${p.variant.label}: ${p.note}`; })}</p>
+    <table class="grid">
+      <thead><tr><th>Version</th><th class="num">${SR.cap(slot ? SR.nouns(slot.endpoint) : "requests")}</th>
+        <th class="num">ms / ${n}</th><th class="num" title="Estimate from EcoBPF">J / ${n}</th><th></th></tr></thead>
+      <tbody>${ph.map(function (p) {
+        const win = last.winner === p.variant.label;
+        const k = SR.kind(p.variant.kind);
+        return html`<tr class=${win ? "win" : ""}>
+          <td title=${p.variant.label}>${SR.chipLabel(p.variant.label)}<i class=${"kind " + k.cls}>${k.short}</i></td>
+          <td class="num">${SR.fmtInt(p.requests)}</td>
+          <td class="num">${SR.fmtMs(p.ms_per_request)}</td>
+          <td class="num">${SR.fmtJ(p.j_per_request)}</td>
+          <td>${win ? "winner" : p.note && anyJ ? html`<span class="muted">${p.note}</span>` : ""}</td>
+        </tr>`;
+      })}</tbody>
+    </table>
+    <p class="fine">${v || (anyJ ? last.note : "No energy estimate: EcoBPF saw none of these functions (expected with mock energy on the Mac)")}
+      · ${slot ? slot.label : last.slot_label}, finished ${new Date(last.finished).toLocaleTimeString()}</p>
   </div>`;
 }
 
@@ -365,7 +355,7 @@ function Knobs({ st, act }) {
 function DataSize({ st, act }) {
   return html`<div class="panel">
     <h3>Data size</h3>
-    <p class="muted">On Campus holds ${SR.fmtInt(st.students)} students. A reload rebuilds every table; bigger data makes the wasteful versions hurt more.</p>
+    <p class="muted">${SR.fmtInt(st.students)} students now. A reload rebuilds every table and pauses traffic.</p>
     <div class="seg" role="group" aria-label="Students">
       ${st.limits.sizes.map(function (n) {
         return html`<button class=${st.students === n ? "on" : ""} disabled=${st.busy !== "" || st.students === n}
@@ -390,12 +380,12 @@ function Swaps({ st }) {
 
 function Advanced(props) {
   return html`<section class="block">
-    <div class="head"><div><h2>Advanced</h2><p>The built-in traffic, knobs and data behind the scenarios.</p></div></div>
+    <div class="head"><h2>Advanced</h2></div>
     <div class="panels">
       <${TrafficMixer} ...${props} />
       <div class="stack"><${Knobs} ...${props} /><${DataSize} ...${props} /><${Swaps} ...${props} /></div>
     </div>
-    <p class="fine">On Campus pid ${props.st.pid}. Every energy figure here is an estimate from EcoBPF; time per request is On Campus's own clock.</p>
+    <p class="fine">On Campus pid ${props.st.pid}. Energy figures are estimates from EcoBPF; times are On Campus's own clock.</p>
   </section>`;
 }
 

@@ -88,6 +88,8 @@
     return (r >= 10 ? r.toFixed(0) : r.toFixed(1)) + "/s";
   }
 
+  function cap(t) { return t ? t.charAt(0).toUpperCase() + t.slice(1) : t; }
+
   function fmtInt(n) { return Math.round(n).toLocaleString("en-US"); }
 
   // chipLabel is a version's label for its button: "Energy-redundant (all cores)"
@@ -175,7 +177,7 @@
     return out;
   }
 
-  const SR = { kind, noun, nouns, seen, chipLabel, shortFunc, raceProgress, rates, push, sparkPath, fmtW, fmtJ, fmtMs, fmtRate, fmtInt, parsePair, verdict, stageText, mixShare, scenarioTitle, changes, KINDS };
+  const SR = { cap, kind, noun, nouns, seen, chipLabel, shortFunc, raceProgress, rates, push, sparkPath, fmtW, fmtJ, fmtMs, fmtRate, fmtInt, parsePair, verdict, stageText, mixShare, scenarioTitle, changes, KINDS };
   if (typeof module !== "undefined" && module.exports) module.exports = SR;
   else root.SR = SR;
 })(this);

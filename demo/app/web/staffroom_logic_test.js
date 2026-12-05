@@ -47,6 +47,8 @@ test("labels", function () {
   assert.strictEqual(SR.kind("nope").label, "Baseline");
   assert.strictEqual(SR.noun("attendance"), "check-in");
   assert.strictEqual(SR.noun("x"), "request");
+  assert.strictEqual(SR.cap("searches"), "Searches");
+  assert.strictEqual(SR.cap(""), "");
   assert.strictEqual(SR.nouns("search"), "searches");
   assert.strictEqual(SR.nouns("attendance"), "check-ins");
   assert.strictEqual(SR.seen({ app_w: 0, slots: {} }), null);
