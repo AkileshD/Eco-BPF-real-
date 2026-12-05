@@ -23,18 +23,26 @@ func fast() {}
 //go:noinline
 func other() {}
 
+//go:noinline
+func fastHelper() {} // fast's goroutine helper
+
 const pid = 4242
 
 // world is a fake On Campus + EcoBPF: a clock that jumps instead of sleeping, an app
 // that serves reqPerSec[variant] requests a second, and an agent that publishes one
 // interval per whole second with joulesPerReq[variant] joules per request on the
-// active variant's function (plus some shared handler energy that must not count).
+// active variant's function (for "fast", half of it on its goroutine helper), plus
+// shared handler energy and a closure row inside the variant's own stack (already
+// in its total), which must not count. The app spends msPerReq[variant] ms per
+// request in the variant.
 type world struct {
 	now          time.Time
 	slot         *variant.Slot[fn]
 	reqPerSec    map[string]float64
 	joulesPerReq map[string]float64
+	msPerReq     map[string]float64
 	requests     float64
+	busy         time.Duration
 	perSecond    map[int64]map[string]float64 // interval end (unix s) → function → joules
 	healthErr    error
 	funcsErr     error
@@ -44,14 +52,15 @@ type world struct {
 
 func newWorld() *world {
 	slot := variant.NewSlot("demo", "Demo", "demo",
-		variant.Variant[fn]{Name: "slow", Label: "Slow", Fn: slow},
-		variant.Variant[fn]{Name: "fast", Label: "Fast", Fn: fast},
-		variant.Variant[fn]{Name: "other", Label: "Other", Fn: other})
+		variant.Variant[fn]{Name: "slow", Label: "Slow", Kind: variant.KindBaseline, Fn: slow},
+		variant.Variant[fn]{Name: "fast", Label: "Fast", Kind: variant.KindEfficient, Fn: fast, Helpers: []any{fastHelper}},
+		variant.Variant[fn]{Name: "other", Label: "Other", Kind: variant.KindRedundant, Fn: other})
 	return &world{
 		now:          time.Unix(1_000_000, 0),
 		slot:         slot,
 		reqPerSec:    map[string]float64{"slow": 40, "fast": 160, "other": 10},
 		joulesPerReq: map[string]float64{"slow": 0.02, "fast": 0.004, "other": 0.5},
+		msPerReq:     map[string]float64{"slow": 12, "fast": 3, "other": 1},
 		perSecond:    map[int64]map[string]float64{},
 		lag:          300 * time.Millisecond,
 	}
@@ -75,7 +84,14 @@ func (w *world) Sleep(ctx context.Context, d time.Duration) error {
 		if w.perSecond[sec] == nil {
 			w.perSecond[sec] = map[string]float64{}
 		}
-		w.perSecond[sec][active.Func] += n * w.joulesPerReq[active.Name]
+		j := n * w.joulesPerReq[active.Name]
+		if len(active.Helpers) > 0 {
+			w.perSecond[sec][active.Helpers[0]] += j / 2
+			j /= 2
+		}
+		w.perSecond[sec][active.Func] += j
+		w.perSecond[sec][active.Func+".func1"] += j / 3 // a sort closure: inside the total already
+		w.busy += time.Duration(n * float64(w.msPerReq[active.Name]*float64(time.Millisecond)))
 		w.perSecond[sec]["main.handler"] += n * 0.1 // shared work, never counted
 		w.now = w.now.Add(step)
 	}
@@ -83,6 +99,8 @@ func (w *world) Sleep(ctx context.Context, d time.Duration) error {
 }
 
 func (w *world) count() uint64 { return uint64(w.requests) }
+
+func (w *world) busyTime() time.Duration { return w.busy }
 
 // newest is the end of the newest published interval.
 func (w *world) newest() time.Time { return w.now.Add(-w.lag).Truncate(time.Second) }
@@ -126,7 +144,7 @@ func (w *world) Functions(ctx context.Context, q api.Query) (api.FunctionsRespon
 }
 
 func (w *world) config(a, b string) Config {
-	return Config{Switch: w.slot, A: a, B: b, Count: w.count, API: w, PID: pid, Clock: w,
+	return Config{Switch: w.slot, A: a, B: b, Count: w.count, Busy: w.busyTime, API: w, PID: pid, Clock: w,
 		Progress: func(s Status) { w.statuses = append(w.statuses, s) }}
 }
 
@@ -148,6 +166,9 @@ func TestCompareMath(t *testing.T) {
 		}
 		if !near(p.JPerRequest, w.joulesPerReq[name]) {
 			t.Errorf("%s: %.6f J/request, want %.6f", name, p.JPerRequest, w.joulesPerReq[name])
+		}
+		if math.Abs(p.MsPerRequest-w.msPerReq[name]) > 0.05 {
+			t.Errorf("%s: %.3f ms/request, want %.0f", name, p.MsPerRequest, w.msPerReq[name])
 		}
 		if p.Seconds != DefaultRun.Seconds() || math.Abs(p.ReqPerSec-w.reqPerSec[name]) > 0.1 {
 			t.Errorf("%s: %v s, %.2f req/s", name, p.Seconds, p.ReqPerSec)
@@ -259,7 +280,7 @@ func TestCompareBadConfig(t *testing.T) {
 
 func TestCountAt(t *testing.T) {
 	t0 := time.Unix(100, 0)
-	s := []point{{t0, 10}, {t0.Add(time.Second), 20}, {t0.Add(time.Second), 20}, {t0.Add(3 * time.Second), 40}}
+	s := []point{{t: t0, n: 10}, {t: t0.Add(time.Second), n: 20}, {t: t0.Add(time.Second), n: 20}, {t: t0.Add(3 * time.Second), n: 40}}
 	for _, c := range []struct {
 		at   time.Duration
 		want float64
@@ -271,7 +292,7 @@ func TestCountAt(t *testing.T) {
 	if countAt(nil, t0) != 0 {
 		t.Error("empty series")
 	}
-	if got := countAt([]point{{t0, 1}, {t0, 5}}, t0.Add(time.Nanosecond)); got != 5 {
+	if got := countAt([]point{{t: t0, n: 1}, {t: t0, n: 5}}, t0.Add(time.Nanosecond)); got != 5 {
 		t.Errorf("zero-length span: %v", got)
 	}
 }

@@ -180,26 +180,26 @@ kill %1
 ```
 Pass when: `/health` shows status ok, event cycles and the calibration path; the window has 10 intervals; `/functions` splits 70/30; `/flame` has `main.main;…;main.hot`; `sum` equals `active` with `invariant_ok True`; and `serve.out` has no `warn:` lines.
 
-**V9 — S8b Staff Room Compare** (after V3). This is where real joules decide the Compare winner:
+**V9 — S8b Staff Room Compare** (after V3). This is where real joules decide the Compare winner. M2 replaced the Staff Room's forms with a JSON API (`/staff-room/api/`), and Compare is now called a Race; the commands below use the API:
 ```sh
 make build demo loadgen
 sudo -v
 sudo bin/ecobpf serve > /tmp/serve.out 2>&1 &
 bin/oncampus > /tmp/oncampus.out 2>&1 &
 sleep 8
-J=/tmp/oc-admin.jar; U=http://127.0.0.1:8080
+J=/tmp/oc-admin.jar; U=http://127.0.0.1:8080; H='Content-Type: application/json'
 curl -s -c $J -o /dev/null -d username=admin -d password=admin $U/login
-curl -s -b $J -o /dev/null -d users=4 -d login=0 -d search=8 -d attendance=1 -d report=1 -d rate=0 -d action=save $U/staff-room/traffic
-curl -s -b $J -o /dev/null -d pair=search:naive:optimized -d settle=3 -d run=20 $U/staff-room/compare
-sleep 60; curl -s -b $J "$U/staff-room/live?part=compare" | sed -e 's/<[^>]*>/ /g' | tr -s ' \n' ' '; echo
-curl -s -b $J -o /dev/null -d pair=report:rowbyrow:batched -d settle=3 -d run=20 $U/staff-room/compare
-sleep 60; curl -s -b $J "$U/staff-room/live?part=compare" | sed -e 's/<[^>]*>/ /g' | tr -s ' \n' ' '; echo
+last() { curl -s $U/staff-room/status.json | python3 -c 'import json,sys; c=json.load(sys.stdin)["compare"]["last"]; print("Winner:", c["winner"] or "-", round(c["saving_pct"]), "%", c["note"]); [print(" ", p["variant"]["name"], p["requests"], "req", p["j_per_request"], "J/req", round(p["ms_per_request"], 3), "ms/req", p["note"]) for p in c["phases"]]'; }
+waitrace() { sleep 2; while curl -s $U/staff-room/status.json | grep -q '"running":true'; do sleep 2; done; last; }
+curl -s -b $J -H "$H" -d '{"action":"apply","users":4,"rate":0,"mix":{"search":8,"attendance":1,"report":1}}' $U/staff-room/api/traffic; echo
+curl -s -b $J -H "$H" -d '{"slot":"search","a":"naive","b":"optimized","settle":3,"run":20}' $U/staff-room/api/race; echo; waitrace
+curl -s -b $J -H "$H" -d '{"slot":"report","a":"rowbyrow","b":"batched","settle":3,"run":20}' $U/staff-room/api/race; echo; waitrace
 bin/loadgen -duration 20s -every 5s &
 sleep 5; sudo bin/ecobpf energy -comm oncampus -count 3 -n 15
 wait %3
 kill %2; sudo pkill -INT -f 'bin/ecobpf serve'; sleep 1; cat /tmp/serve.out /tmp/oncampus.out
 ```
-Pass when: both Compares show J/request for both variants and a `Winner:` line, with Optimized beating Naive and Batched beating Row-by-row by a clear %; `search.rankNaive` and `report.buildRowByRow` show by name in `energy`; and loadgen shows 0 errors. "EcoBPF saw no samples of ..." here is a bug (pid filter, symbol name, or window), so fix it.
+Pass when: both races show J/request for both variants and a `Winner:` line, with Optimized beating Naive and Batched beating Row-by-row by a clear %; `search.rankNaive` and `report.buildRowByRow` show by name in `energy`; and loadgen shows 0 errors. "EcoBPF saw no samples of ..." here is a bug (pid filter, symbol name, or window), so fix it.
 
 **V10 — S11 dashboard on real data** (after V3; needs a desktop browser on the Victus, or an SSH tunnel `ssh -L 7070:127.0.0.1:7070 -L 8080:127.0.0.1:8080 victus` and a browser elsewhere):
 ```sh
@@ -212,7 +212,7 @@ sleep 15
 for p in 'flame?window=10s' 'flame?window=5m' 'functions?window=1s&n=500' 'intervals?since=0'; do curl -s -o /dev/null -w "$p %{time_total}s %{size_download}B\n" "http://127.0.0.1:7070/api/v1/$p"; done
 curl -s http://127.0.0.1:8080/staff-room/status.json | head -c 300; echo
 ```
-Then open `http://127.0.0.1:7070/` and go through every tab: Live (real package watts, idle band = the calibration watts, On Campus's active variants), Flamegraph (On Campus stacks; zoom, hover, search `rank`), Functions (`search.rankNaive` or the active variant by name; click it: callers/callees and the J-per-interval chart fill in), Processes (click `oncampus`: the chip filters Live, Flamegraph and Functions), Variants (switch a variant in the Staff Room, `http://127.0.0.1:8080/staff-room` as admin: the Variants tab follows within 2 s, a marker appears on Live, and "Total J, 10 s" shows a number, not `–`; run a Compare: its result shows here), Advisor ("not configured"). Then switch to Light and check the same tabs. Stop with `kill %3 %2; sudo pkill -INT -f 'bin/ecobpf serve'`.
+Then open `http://127.0.0.1:7070/` and go through every tab: Live (real package watts, idle band = the calibration watts, On Campus's active variants), Flamegraph (On Campus stacks; zoom, hover, search `rank`), Functions (`search.rankNaive` or the active variant by name; click it: callers/callees and the J-per-interval chart fill in), Processes (click `oncampus`: the chip filters Live, Flamegraph and Functions), Variants (switch a version in the Staff Room, `http://127.0.0.1:8080/staff-room` as admin: the Variants tab follows within 2 s, a marker appears on Live, and "Total J, 10 s" shows a number, not `–`; run a Race there: its result shows here), Advisor ("not configured"). Then switch to Light and check the same tabs. Stop with `kill %3 %2; sudo pkill -INT -f 'bin/ecobpf serve'`.
 Pass when: every check above holds, the status bar says `event cycles` and `invariant ok`, and the page keeps up at 1 s with no flicker. If `/flame?window=10s` takes more than ~100 ms or is more than ~1 MB, apply the `min_pct` backlog item (PLAN.md, from S10) in `internal/export`. Record the timings and a screenshot of each tab under "Victus results".
 
 **V11 — M1 doctor RAPL discovery and config file** (after V1). M1 switched `doctor` from the fixed path `intel-rapl:0` to `rapl.NewSysfs`, the discovery `power` uses, and added a config file; both were tested only on fake trees and the Mac:
@@ -228,6 +228,37 @@ sudo bin/ecobpf power -count 2 -interval 1s                          # the flag 
 sudo rm /root/.config/ecobpf/config.json
 ```
 Pass when: the doctor `rapl` line names the same package zone(s) as `power` (and as the `package-N` zones in the listing, never `psys` or an `mmio` zone), and the config interval applies under `sudo` while the flag overrides it. If `sudo` keeps your own HOME, the file goes in `~/.config/ecobpf/` instead: record which.
+
+**V12 — M2 energy-redundant versions on real joules** (after V9). M2 added a version tagged "Energy-redundant" to every feature: quick for the user, wasteful in energy. Most do their extra work on spare cores after the answer (`demo/app/spare`), under helper functions that Compare adds to the variant (`variant.Info.Helpers`). On the Mac only the latency side could be checked:
+```sh
+make build demo loadgen
+sudo -v
+sudo bin/ecobpf serve > /tmp/serve.out 2>&1 &
+bin/oncampus > /tmp/oncampus.out 2>&1 &
+sleep 8
+J=/tmp/oc-admin.jar; U=http://127.0.0.1:8080; H='Content-Type: application/json'
+curl -s -c $J -o /dev/null -d username=admin -d password=admin $U/login
+race() {  # slot, version A, version B, load action
+  curl -s -o /dev/null -b $J -H "$H" -d "{\"action\":\"start\",\"users\":8,\"rate\":40,\"mix\":{\"$4\":4,\"notices\":1}}" $U/staff-room/api/traffic
+  curl -s -o /dev/null -b $J -H "$H" -d "{\"slot\":\"$1\",\"a\":\"$2\",\"b\":\"$3\",\"settle\":3,\"run\":20}" $U/staff-room/api/race
+  sleep 2; while curl -s $U/staff-room/status.json | grep -q '"running":true'; do sleep 2; done
+  curl -s $U/staff-room/status.json | python3 -c 'import json,sys; c=json.load(sys.stdin)["compare"]["last"]; print(c["slot"], "Winner:", c["winner"] or "-", round(c["saving_pct"]), "%", c["note"]); [print(" ", p["variant"]["name"], p["requests"], "req", p["j_per_request"], "J/req", round(p["ms_per_request"], 3), "ms/req", p["note"]) for p in c["phases"]]'
+}
+race notices standard precompress notices
+race login standard everycore login
+race search optimized prefetch search
+race search naive allcores search
+race attendance standard recount attendance
+race report batched rebuildall report
+curl -s -b $J -H "$H" -d '{"slot":"search","variant":"prefetch"}' $U/staff-room/api/variant; echo
+curl -s -b $J -H "$H" -d '{"action":"start","users":8,"rate":40,"mix":{"search":4}}' $U/staff-room/api/traffic; echo
+sleep 8; curl -s -b $J $U/staff-room/api/state | python3 -c 'import json,sys; print(json.load(sys.stdin)["live_energy"])'
+sudo bin/ecobpf energy -comm oncampus -count 2 -n 20 | grep -E 'prefetch|rankOptimized'
+curl -s -b $J -H "$H" -d '{"action":"stop"}' $U/staff-room/api/traffic; echo
+kill %2; sudo pkill -INT -f 'bin/ecobpf serve'; sleep 1; cat /tmp/oncampus.out
+```
+Then open `http://127.0.0.1:8080/staff-room` as admin (Simple view): play "Library hour", switch Search ranking between Optimized and Prefetch, and watch the Power column and the top bar's "App power".
+Pass when: the redundant version loses every race on J/request (no "No winner"), with a clear % (record each); its ms/request stays close to its rival's at rate 40 (record both; the Mac at a saturating 100 req/s gave login 52 → 76 ms and report 189 → 282 ms, the others within 0.1 ms; Naive vs All cores: All cores faster); `search.prefetchGuess` shows by name in `energy`; `live_energy.slots.search` is above 0; and the Staff Room's Power column moves within a few seconds of a switch. A redundant version that wins, or J/request that ignores its helper, is a bug: check `variant.Info.Helpers` and Compare's `Owns`.
 
 ## 5. Fixing on the Victus
 

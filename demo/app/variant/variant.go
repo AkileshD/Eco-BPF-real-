@@ -11,29 +11,62 @@ import (
 	"fmt"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
+)
+
+// Kinds of variant, as the Staff Room groups them.
+const (
+	KindBaseline  = "baseline"  // the plain, first-draft way
+	KindEfficient = "efficient" // less work for the same answer
+	KindRedundant = "redundant" // "Energy-redundant": the same answer, often as fast, with work nobody needs
 )
 
 // Variant is one version of a hot function.
 type Variant[F any] struct {
 	Name   string // key used in forms and flags, e.g. "naive"
 	Label  string // shown in the Staff Room, e.g. "Naive"
+	Kind   string // KindBaseline, KindEfficient or KindRedundant
 	About  string // one line on what it does differently
 	Fn     F
 	File   string // source file name, shown read-only in the Staff Room
 	Source string // that file's text (go:embed)
+	// Helpers are named functions the variant runs on goroutines it starts. A
+	// goroutine's stack does not hold the variant's frame, so EcoBPF reports their
+	// energy under the helper's name, and Compare adds it to the variant's. Each
+	// helper must run only on those goroutines (never inside Fn's own frame), or
+	// its energy would count twice.
+	Helpers []any
 }
 
 // Info is a variant without its function: what pages and Compare need.
 type Info struct {
-	Name, Label, About string
-	Func               string // full symbol name, as EcoBPF reports it
-	File, Source       string
+	Name, Label, Kind, About string
+	Func                     string   // full symbol name, as EcoBPF reports it
+	Helpers                  []string // full symbol names of the goroutine helpers
+	File, Source             string
 }
 
 // Short is Func without the import path: "search.rankNaive".
 func (i Info) Short() string { return Short(i.Func) }
+
+// Owns reports whether fn (a full symbol name, as EcoBPF reports it) is the
+// variant's function or one of its goroutine helpers.
+func (i Info) Owns(fn string) bool {
+	if fn == "" {
+		return false
+	}
+	if fn == i.Func {
+		return true
+	}
+	for _, h := range i.Helpers {
+		if fn == h {
+			return true
+		}
+	}
+	return false
+}
 
 // Switch is a slot seen without its function type, so the Staff Room and Compare can
 // handle every slot the same way.
@@ -69,7 +102,16 @@ func NewSlot[F any](name, label, endpoint string, vs ...Variant[F]) *Slot[F] {
 			panic("variant: slot " + name + " repeats " + v.Name)
 		}
 		seen[v.Name] = true
-		s.infos = append(s.infos, Info{Name: v.Name, Label: v.Label, About: v.About, Func: FuncName(v.Fn), File: v.File, Source: v.Source})
+		switch v.Kind {
+		case KindBaseline, KindEfficient, KindRedundant:
+		default:
+			panic("variant: " + name + "/" + v.Name + " has kind " + strconv.Quote(v.Kind))
+		}
+		in := Info{Name: v.Name, Label: v.Label, Kind: v.Kind, About: v.About, Func: FuncName(v.Fn), File: v.File, Source: v.Source}
+		for _, h := range v.Helpers {
+			in.Helpers = append(in.Helpers, FuncName(h))
+		}
+		s.infos = append(s.infos, in)
 	}
 	s.cur.Store(&s.vs[0])
 	return s
@@ -95,7 +137,13 @@ func (s *Slot[F]) Label() string    { return s.label }
 func (s *Slot[F]) Endpoint() string { return s.endpoint }
 
 // Variants lists every variant, in registration order.
-func (s *Slot[F]) Variants() []Info { return append([]Info(nil), s.infos...) }
+func (s *Slot[F]) Variants() []Info {
+	out := append([]Info(nil), s.infos...)
+	for i := range out {
+		out[i].Helpers = append([]string(nil), out[i].Helpers...)
+	}
+	return out
+}
 
 // Active describes the active variant.
 func (s *Slot[F]) Active() Info {

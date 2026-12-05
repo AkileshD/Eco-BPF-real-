@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Staff Room · On Campus</title>
+<script>
+  // Apply the saved theme before the stylesheet, so the page never flashes.
+  try { var t = localStorage.getItem("oncampus.staffroom.theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
+<link rel="stylesheet" href="/static/staffroom/staffroom.css">
+<link rel="icon" href="/static/crest.svg">
+</head>
+<body>
+<div id="app"><p class="boot">Loading the Staff Room…</p></div>
+<noscript><p class="boot">The Staff Room needs JavaScript. The rest of On Campus works without it.</p></noscript>
+<script src="/static/staffroom/logic.js"></script>
+<script type="module" src="/static/staffroom/app.js"></script>
+</body>
+</html>

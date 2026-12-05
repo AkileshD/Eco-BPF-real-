@@ -2,11 +2,14 @@ package web
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -15,36 +18,40 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/demo/app/compare"
 	"github.com/AkileshD/Eco-BPF-real-/demo/app/search"
 	"github.com/AkileshD/Eco-BPF-real-/demo/app/store"
-	"github.com/AkileshD/Eco-BPF-real-/demo/app/variant"
 	"github.com/AkileshD/Eco-BPF-real-/demo/loadgen/load"
 )
 
-// The Staff Room (/staff-room, admin only) is the demo's control desk: switch
-// variants, turn knobs, run the built-in load, reseed, and Compare two variants by
-// joules per request. Joules are only read from EcoBPF's API; EcoBPF never controls
-// the app, and the app keeps working when EcoBPF is not running.
+// The Staff Room (/staff-room, admin only) is the demo's control desk: pick each
+// feature's version, play a scenario, run the built-in load, turn knobs, reseed, and
+// Race two versions by joules per request. Joules are only read from EcoBPF's API;
+// EcoBPF never controls the app, and the app keeps working when EcoBPF is not running.
+//
+// M2: the page is one small Preact app (static/staffroom/) over a JSON API under
+// /staff-room/api/. GET state returns everything the page shows; each POST changes one
+// thing and answers {"message": ...} or {"error": ...}. The page polls state once a
+// second, so a change made anywhere (another tab, a Race swapping versions, a reseed
+// finishing) shows up by itself.
 
 // Data sizes offered for a reseed.
 var dataSizes = []int{500, 5000, 50000}
 
-// Bounds of the form fields.
+// Bounds of the inputs.
 const (
-	maxUsers     = 64
-	maxRate      = 10000
-	maxLimit     = 100
-	maxSettle    = 30
-	maxRun       = 120
-	healthWait   = 800 * time.Millisecond
-	busyReseed   = "reseed"
-	busyCompare  = "compare"
-	trafficStart = "start"
-	trafficStop  = "stop"
+	maxUsers    = 64
+	maxRate     = 10000
+	maxLimit    = 100
+	maxSettle   = 30
+	maxRun      = 120
+	maxBody     = 1 << 14 // bytes of a POST body
+	healthWait  = 800 * time.Millisecond
+	busyReseed  = "reseed"
+	busyCompare = "race"
 )
 
-// minRun is the shortest Compare run in seconds (a variable so tests can go faster).
+// minRun is the shortest Race run in seconds (a variable so tests can go faster).
 var minRun = 5
 
-// trafficSettings are the Traffic form's values.
+// trafficSettings are the built-in load's settings.
 type trafficSettings struct {
 	Users int
 	Mix   load.Mix
@@ -55,12 +62,13 @@ func defaultTraffic() trafficSettings {
 	return trafficSettings{Users: load.DefaultUsers, Mix: load.DefaultMix}
 }
 
-// staffRoom is the Staff Room's state. One long task (reseed or compare) at a time.
+// staffRoom is the Staff Room's state. One long task (reseed or race) at a time.
 type staffRoom struct {
-	mu      sync.Mutex
-	traffic trafficSettings
-	runner  *load.Runner // nil = traffic stopped
-	busy    string       // "", busyReseed or busyCompare
+	mu       sync.Mutex
+	traffic  trafficSettings
+	scenario string       // the scenario the traffic came from; "" after a manual change
+	runner   *load.Runner // nil = traffic stopped
+	busy     string       // "", busyReseed or busyCompare
 
 	reseed struct {
 		Target, Done, Total int
@@ -69,7 +77,7 @@ type staffRoom struct {
 	}
 	cmp struct {
 		Running bool
-		Pair    string
+		Pair    string // "slot:a:b"
 		Status  compare.Status
 		Result  *compare.Result
 		Err     string
@@ -80,13 +88,15 @@ type staffRoom struct {
 func (s *Server) staffRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /staff-room", s.requireAdmin(s.staffRoomPage))
 	mux.HandleFunc("GET "+StatusPath, s.statusJSON) // public, read-only (status.go)
-	mux.HandleFunc("GET /staff-room/live", s.requireAdmin(s.staffRoomLive))
-	mux.HandleFunc("POST /staff-room/variant", s.requireAdmin(s.setVariant))
-	mux.HandleFunc("POST /staff-room/knobs", s.requireAdmin(s.setKnobs))
-	mux.HandleFunc("POST /staff-room/traffic", s.requireAdmin(s.setTraffic))
-	mux.HandleFunc("POST /staff-room/reseed", s.requireAdmin(s.startReseed))
-	mux.HandleFunc("POST /staff-room/compare", s.requireAdmin(s.startCompare))
-	mux.HandleFunc("POST /staff-room/compare/cancel", s.requireAdmin(s.cancelCompare))
+	mux.HandleFunc("GET /staff-room/api/state", s.staffGet(s.apiState))
+	mux.HandleFunc("GET /staff-room/api/source", s.staffGet(s.apiSource))
+	mux.HandleFunc("POST /staff-room/api/variant", s.staffPost(s.apiVariant))
+	mux.HandleFunc("POST /staff-room/api/knobs", s.staffPost(s.apiKnobs))
+	mux.HandleFunc("POST /staff-room/api/traffic", s.staffPost(s.apiTraffic))
+	mux.HandleFunc("POST /staff-room/api/scenario", s.staffPost(s.apiScenario))
+	mux.HandleFunc("POST /staff-room/api/reseed", s.staffPost(s.apiReseed))
+	mux.HandleFunc("POST /staff-room/api/race", s.staffPost(s.apiRace))
+	mux.HandleFunc("POST /staff-room/api/race/cancel", s.staffPost(s.apiRaceCancel))
 }
 
 // requireAdmin lets only the admin account in: anyone else who is logged in gets 403.
@@ -100,13 +110,19 @@ func (s *Server) requireAdmin(h http.HandlerFunc) http.HandlerFunc {
 	})
 }
 
-// backToStaffRoom redirects to a section of the page with a one-line message (the
-// query must come before the #fragment, or the message is lost).
-func backToStaffRoom(w http.ResponseWriter, r *http.Request, section, msg string) {
-	http.Redirect(w, r, "/staff-room?flash="+url.QueryEscape(msg)+"#"+section, http.StatusSeeOther)
+// staffRoomPage serves the page shell; static/staffroom/app.js does the rest.
+func (s *Server) staffRoomPage(w http.ResponseWriter, r *http.Request) {
+	b, err := fs.ReadFile(staticFS, "static/staffroom/index.html")
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write(b)
 }
 
-// Close stops the built-in load and any running Compare (call it at shutdown).
+// Close stops the built-in load and any running Race (call it at shutdown).
 func (s *Server) Close() {
 	s.staff.mu.Lock()
 	if s.staff.cmp.cancel != nil {
@@ -120,180 +136,203 @@ func (s *Server) Close() {
 	}
 }
 
-// --- EcoBPF status ---
+// --- JSON plumbing ---
 
-type energyStatus struct {
-	OK   bool
-	URL  string
-	Text string
+// apiError is an error the page shows as is, with its HTTP status.
+type apiError struct {
+	code int
+	msg  string
 }
 
-func (s *Server) energyStatus(ctx context.Context) energyStatus {
-	st := energyStatus{URL: s.opts.EnergyURL}
-	if s.opts.Energy == nil {
-		st.Text = "EcoBPF not configured"
-		return st
-	}
-	ctx, cancel := context.WithTimeout(ctx, healthWait)
-	defer cancel()
-	h, err := s.opts.Energy.Health(ctx)
-	if err != nil {
-		st.Text = "EcoBPF not running"
-		return st
-	}
-	st.OK = true
-	st.Text = fmt.Sprintf("EcoBPF %s: %s energy, %s sampling", h.Status, h.Source, h.Event)
-	if h.LastInterval != nil {
-		st.Text += ", newest interval " + h.LastInterval.Local().Format("15:04:05")
-	}
-	return st
+func (e apiError) Error() string { return e.msg }
+
+// badInput is a 400: the request asks for something that does not exist or is out
+// of range.
+func badInput(format string, a ...any) error {
+	return apiError{http.StatusBadRequest, fmt.Sprintf(format, a...)}
 }
 
-// --- Page ---
-
-type slotView struct {
-	Name, Label string
-	Active      string
-	Variants    []variant.Info
+// notNow is a 409: the request is fine but a long task is running.
+func notNow(format string, a ...any) error {
+	return apiError{http.StatusConflict, fmt.Sprintf(format, a...)}
 }
 
-type pairView struct{ Value, Label string }
-
-type staffRoomData struct {
-	Energy     energyStatus
-	PID        int
-	Busy       string
-	Slots      []slotView
-	Costs      []int
-	Cost       int
-	Limit      int
-	CourseOnly bool
-	Traffic    trafficSettings
-	Running    bool
-	Students   int
-	Sizes      []int
-	Pairs      []pairView
-	Pair       string
-	Settle     int
-	Run        int
-	State      string // pageState when rendered; the live frames compare against it
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("staff room: write json: %v", err)
+	}
 }
 
-// pageState names what the Staff Room page shows outside its live frames and what can
-// change without a POST from that page: the busy banner, the data-size radio, the
-// Start/Apply traffic button and each slot's active variant (a Compare swaps them).
-// Each live frame gets the token the page was rendered with; when it differs from the
-// current one, the frame reloads the page (M1: the page used to go stale).
-func (s *Server) pageState() string {
-	var b strings.Builder
-	s.staff.mu.Lock()
-	fmt.Fprintf(&b, "%s.%d.%t", s.staff.busy, s.students.Load(), s.staff.runner != nil)
-	s.staff.mu.Unlock()
-	for _, sw := range s.reg.Switches() {
-		b.WriteString("." + sw.Active().Name)
+// adminAPI checks the session for an API call. Unlike requireAdmin it answers in
+// JSON (401 or 403), not with a redirect or an HTML page.
+func (s *Server) adminAPI(w http.ResponseWriter, r *http.Request) bool {
+	u := s.user(r)
+	switch {
+	case u == nil:
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Your session ended. Log in as the administrator again."})
+		return false
+	case u.Role != store.RoleAdmin:
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "The Staff Room is for the administrator only."})
+		return false
 	}
-	return b.String()
+	return true
 }
 
-func (s *Server) staffRoomPage(w http.ResponseWriter, r *http.Request) {
-	d := staffRoomData{
-		Energy: s.energyStatus(r.Context()), PID: os.Getpid(),
-		Cost: int(s.cost.Load()), Limit: int(s.limit.Load()), CourseOnly: s.courseOnly.Load(),
-		Students: int(s.students.Load()), Sizes: dataSizes,
-		Settle: int(compare.DefaultSettle / time.Second), Run: int(compare.DefaultRun / time.Second),
+func (s *Server) staffGet(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.adminAPI(w, r) {
+			h(w, r)
+		}
 	}
-	for c := auth.MinCost; c <= auth.MaxCost; c++ {
-		d.Costs = append(d.Costs, c)
+}
+
+// staffPost wraps a change. Besides the admin session it needs a JSON body and, when
+// the browser sends an Origin, this site's own: a form on another site cannot send
+// either, so it cannot drive the Staff Room with the admin's cookie.
+func (s *Server) staffPost(h func(r *http.Request) (string, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.adminAPI(w, r) {
+			return
+		}
+		if o := r.Header.Get("Origin"); o != "" {
+			if u, err := url.Parse(o); err != nil || u.Host != r.Host {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "Request from another site refused."})
+				return
+			}
+		}
+		if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+			writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Send JSON."})
+			return
+		}
+		msg, err := h(r)
+		var ae apiError
+		switch {
+		case errors.As(err, &ae):
+			writeJSON(w, ae.code, map[string]string{"error": ae.msg})
+		case err != nil:
+			log.Printf("%s %s: %v", r.Method, r.URL.Path, err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Something went wrong: " + err.Error()})
+		default:
+			writeJSON(w, http.StatusOK, map[string]string{"message": msg})
+		}
 	}
-	for _, sw := range s.reg.Switches() {
-		vs := sw.Variants()
-		d.Slots = append(d.Slots, slotView{Name: sw.Name(), Label: sw.Label(), Active: sw.Active().Name, Variants: vs})
-		for i := range vs {
-			for j := i + 1; j < len(vs); j++ {
-				d.Pairs = append(d.Pairs, pairView{
-					Value: sw.Name() + ":" + vs[i].Name + ":" + vs[j].Name,
-					Label: sw.Label() + ": " + vs[i].Label + " vs " + vs[j].Label})
+}
+
+// decode reads a JSON body into v; unknown fields are an error (a typo in the page).
+func decode(r *http.Request, v any) error {
+	d := json.NewDecoder(http.MaxBytesReader(nil, r.Body, maxBody))
+	d.DisallowUnknownFields()
+	if err := d.Decode(v); err != nil {
+		return badInput("Bad request: %v.", err)
+	}
+	return nil
+}
+
+// --- Versions ---
+
+func (s *Server) apiSource(w http.ResponseWriter, r *http.Request) {
+	sw := s.reg.Switch(r.URL.Query().Get("slot"))
+	if sw != nil {
+		for _, v := range sw.Variants() {
+			if v.Name == r.URL.Query().Get("variant") {
+				writeJSON(w, http.StatusOK, map[string]string{"file": v.File, "func": v.Func, "source": v.Source})
+				return
 			}
 		}
 	}
-	d.State = s.pageState()
-	s.staff.mu.Lock()
-	d.Busy, d.Traffic, d.Running, d.Pair = s.staff.busy, s.staff.traffic, s.staff.runner != nil, s.staff.cmp.Pair
-	s.staff.mu.Unlock()
-	if d.Pair == "" && len(d.Pairs) > 0 {
-		d.Pair = d.Pairs[0].Value
-	}
-	s.render(w, r, http.StatusOK, "staffroom", "Staff Room", d)
+	writeJSON(w, http.StatusNotFound, map[string]string{"error": "No such version."})
 }
 
-// --- Variants ---
-
-func (s *Server) setVariant(w http.ResponseWriter, r *http.Request) {
-	sw := s.reg.Switch(r.FormValue("slot"))
+func (s *Server) apiVariant(r *http.Request) (string, error) {
+	var in struct{ Slot, Variant string }
+	if err := decode(r, &in); err != nil {
+		return "", err
+	}
+	sw := s.reg.Switch(in.Slot)
 	if sw == nil {
-		s.fail(w, r, http.StatusBadRequest, "No such function.")
-		return
+		return "", badInput("No feature called %q.", in.Slot)
 	}
 	s.staff.mu.Lock()
-	busy := s.staff.busy == busyCompare
+	racing := s.staff.busy == busyCompare
 	s.staff.mu.Unlock()
-	if busy {
-		backToStaffRoom(w, r, "variants", "A Compare is running; it switches variants itself. Wait for it or cancel it.")
-		return
+	if racing {
+		return "", notNow("A race is running and switches versions itself. Wait for it or stop it.")
 	}
-	if err := s.setLogged(sw, r.FormValue("variant"), "staff-room"); err != nil {
-		s.fail(w, r, http.StatusBadRequest, err.Error())
-		return
+	if err := s.setLogged(sw, in.Variant, "staff-room"); err != nil {
+		return "", badInput("%s has no version %q.", sw.Label(), in.Variant)
 	}
 	a := sw.Active()
-	backToStaffRoom(w, r, "variants", fmt.Sprintf("%s: %s is active from the next request (%s).", sw.Label(), a.Label, a.Short()))
+	return fmt.Sprintf("%s: %s from the next request.", sw.Label(), a.Label), nil
 }
 
 // --- Knobs ---
 
-func (s *Server) setKnobs(w http.ResponseWriter, r *http.Request) {
-	cost, err1 := strconv.Atoi(r.FormValue("cost"))
-	limit, err2 := strconv.Atoi(r.FormValue("limit"))
-	scope := r.FormValue("scope")
-	if err1 != nil || err2 != nil || cost < auth.MinCost || cost > auth.MaxCost || limit < 1 || limit > maxLimit ||
-		(scope != load.ScopeCollege && scope != load.ScopeCourse) {
-		s.fail(w, r, http.StatusBadRequest, fmt.Sprintf("Knobs: bcrypt cost %d–%d, result count 1–%d, report size course or college.", auth.MinCost, auth.MaxCost, maxLimit))
-		return
+type knobs struct {
+	Cost  int    `json:"cost"`
+	Limit int    `json:"limit"`
+	Scope string `json:"scope"` // load.ScopeCollege or load.ScopeCourse
+}
+
+func (s *Server) currentKnobs() knobs {
+	k := knobs{Cost: int(s.cost.Load()), Limit: int(s.limit.Load()), Scope: load.ScopeCollege}
+	if s.courseOnly.Load() {
+		k.Scope = load.ScopeCourse
+	}
+	return k
+}
+
+func (s *Server) apiKnobs(r *http.Request) (string, error) {
+	k := s.currentKnobs()
+	if err := decode(r, &k); err != nil { // fields left out keep their value
+		return "", err
+	}
+	if k.Cost < auth.MinCost || k.Cost > auth.MaxCost || k.Limit < 1 || k.Limit > maxLimit ||
+		(k.Scope != load.ScopeCollege && k.Scope != load.ScopeCourse) {
+		return "", badInput("Knobs: password strength %d–%d, results 1–%d, reports per course or for the college.", auth.MinCost, auth.MaxCost, maxLimit)
 	}
 	s.staff.mu.Lock()
 	busy := s.staff.busy
 	s.staff.mu.Unlock()
 	if busy != "" {
-		backToStaffRoom(w, r, "knobs", "A "+busy+" is running; change the knobs after it.")
-		return
+		return "", notNow("A %s is running; change the knobs after it.", busy)
 	}
-	var msgs []string
-	if int32(cost) != s.cost.Load() {
-		start := time.Now()
-		s.gate.RLock()
-		err := store.SetPasswords(s.db, func(pw string) (string, error) { return auth.Hash(pw, cost) })
-		s.gate.RUnlock()
-		if err != nil {
-			s.serverError(w, r, err)
-			return
-		}
-		s.cost.Store(int32(cost))
-		msgs = append(msgs, fmt.Sprintf("bcrypt cost %d (demo passwords rehashed in %v)", cost, time.Since(start).Round(time.Millisecond)))
-	}
-	if int32(limit) != s.limit.Load() {
-		s.limit.Store(int32(limit))
-		msgs = append(msgs, fmt.Sprintf("%d search results", limit))
-	}
-	if courseOnly := scope == load.ScopeCourse; courseOnly != s.courseOnly.Load() {
-		s.courseOnly.Store(courseOnly)
-		msgs = append(msgs, scope+" reports in the built-in load")
-		s.restartTraffic()
+	msgs, err := s.applyKnobs(k)
+	if err != nil {
+		return "", err
 	}
 	if len(msgs) == 0 {
-		backToStaffRoom(w, r, "knobs", "Knobs unchanged.")
-		return
+		return "Knobs unchanged.", nil
 	}
-	backToStaffRoom(w, r, "knobs", "Knobs: "+strings.Join(msgs, ", ")+".")
+	return "Knobs: " + strings.Join(msgs, ", ") + ".", nil
+}
+
+// applyKnobs sets the knobs that differ and says what changed.
+func (s *Server) applyKnobs(k knobs) ([]string, error) {
+	var msgs []string
+	if int32(k.Cost) != s.cost.Load() {
+		start := time.Now()
+		s.gate.RLock()
+		err := store.SetPasswords(s.db, func(pw string) (string, error) { return auth.Hash(pw, k.Cost) })
+		s.gate.RUnlock()
+		if err != nil {
+			return nil, err
+		}
+		s.cost.Store(int32(k.Cost))
+		msgs = append(msgs, fmt.Sprintf("password strength %d (demo passwords rehashed in %v)", k.Cost, time.Since(start).Round(time.Millisecond)))
+	}
+	if int32(k.Limit) != s.limit.Load() {
+		s.limit.Store(int32(k.Limit))
+		msgs = append(msgs, fmt.Sprintf("%d search results", k.Limit))
+	}
+	if courseOnly := k.Scope == load.ScopeCourse; courseOnly != s.courseOnly.Load() {
+		s.courseOnly.Store(courseOnly)
+		msgs = append(msgs, k.Scope+" reports in the built-in load")
+		s.restartTraffic()
+	}
+	return msgs, nil
 }
 
 // --- Traffic ---
@@ -341,101 +380,156 @@ func (s *Server) restartTraffic() {
 	}
 }
 
-func (s *Server) setTraffic(w http.ResponseWriter, r *http.Request) {
-	action := r.FormValue("action")
-	if action == trafficStop {
+// trafficIn is the traffic request. Action "stop" needs nothing else; "start" and
+// "apply" (save, and restart if running) need users, rate and mix.
+type trafficIn struct {
+	Action string         `json:"action"`
+	Users  int            `json:"users"`
+	Rate   float64        `json:"rate"`
+	Mix    map[string]int `json:"mix"` // action name → weight
+}
+
+func (s *Server) apiTraffic(r *http.Request) (string, error) {
+	var in trafficIn
+	if err := decode(r, &in); err != nil {
+		return "", err
+	}
+	if in.Action == "stop" {
 		s.staff.mu.Lock()
-		comparing := s.staff.busy == busyCompare
+		racing := s.staff.busy == busyCompare
 		s.staff.mu.Unlock()
-		if comparing {
-			backToStaffRoom(w, r, "traffic", "A Compare is running on this load; cancel it first.")
-			return
+		if racing {
+			return "", notNow("A race is running on this traffic; stop the race first.")
 		}
 		s.stopTraffic()
-		backToStaffRoom(w, r, "traffic", "Traffic stopped.")
-		return
+		return "Traffic stopped.", nil
 	}
-	t, err := parseTraffic(r)
+	if in.Action != "start" && in.Action != "apply" {
+		return "", badInput("Traffic action: start, apply or stop.")
+	}
+	t, err := parseTraffic(in)
 	if err != nil {
-		s.fail(w, r, http.StatusBadRequest, err.Error())
-		return
+		return "", err
 	}
+	return s.setTraffic(t, "", in.Action == "start")
+}
+
+// setTraffic saves t (from scenario, "" for a manual change) and restarts the load
+// if it runs or start is set.
+func (s *Server) setTraffic(t trafficSettings, scenario string, start bool) (string, error) {
 	s.staff.mu.Lock()
 	if s.staff.busy != "" {
+		busy := s.staff.busy
 		s.staff.mu.Unlock()
-		backToStaffRoom(w, r, "traffic", "A "+s.staff.busy+" is running; change the traffic after it.")
-		return
+		return "", notNow("A %s is running; change the traffic after it.", busy)
 	}
-	s.staff.traffic = t
+	s.staff.traffic, s.staff.scenario = t, scenario
 	running := s.staff.runner != nil
 	s.staff.mu.Unlock()
-	if running || action == trafficStart {
-		s.stopTraffic()
-		s.staff.mu.Lock()
-		err = s.startTrafficLocked()
-		s.staff.mu.Unlock()
-		if err != nil {
-			s.serverError(w, r, err)
-			return
-		}
+	if !running && !start {
+		return fmt.Sprintf("Traffic saved: %d users, %s.", t.Users, rateText(t.Rate)), nil
 	}
-	msg := fmt.Sprintf("Traffic settings saved: %d users, mix %s, %s.", t.Users, t.Mix, rateText(t.Rate))
-	if running || action == trafficStart {
-		msg = fmt.Sprintf("Traffic running: %d users, mix %s, %s.", t.Users, t.Mix, rateText(t.Rate))
+	s.stopTraffic()
+	s.staff.mu.Lock()
+	err := s.startTrafficLocked()
+	s.staff.mu.Unlock()
+	if err != nil {
+		return "", err
 	}
-	backToStaffRoom(w, r, "traffic", msg)
+	return fmt.Sprintf("Traffic running: %d users, %s.", t.Users, rateText(t.Rate)), nil
 }
 
 func rateText(rate float64) string {
 	if rate <= 0 {
-		return "no rate limit"
+		return "as fast as they can"
 	}
-	return fmt.Sprintf("at most %g req/s", rate)
+	return fmt.Sprintf("at most %g requests a second", rate)
 }
 
-func parseTraffic(r *http.Request) (trafficSettings, error) {
-	var t trafficSettings
-	var err error
-	if t.Users, err = strconv.Atoi(r.FormValue("users")); err != nil || t.Users < 1 || t.Users > maxUsers {
-		return t, fmt.Errorf("Fake users: 1–%d.", maxUsers)
+func parseTraffic(in trafficIn) (trafficSettings, error) {
+	t := trafficSettings{Users: in.Users, Rate: in.Rate}
+	if t.Users < 1 || t.Users > maxUsers {
+		return t, badInput("Users: 1–%d.", maxUsers)
 	}
-	if t.Rate, err = strconv.ParseFloat(r.FormValue("rate"), 64); err != nil || t.Rate < 0 || t.Rate > maxRate {
-		return t, fmt.Errorf("Rate: 0 (no limit) to %d requests a second.", maxRate)
+	if t.Rate < 0 || t.Rate > maxRate {
+		return t, badInput("Rate: 0 (no limit) to %d requests a second.", maxRate)
 	}
-	parts := make([]string, 0, len(load.Actions))
-	for _, a := range load.Actions {
-		parts = append(parts, string(a)+"="+strings.TrimSpace(r.FormValue(string(a))))
+	parts := make([]string, 0, len(in.Mix))
+	for a, n := range in.Mix {
+		parts = append(parts, fmt.Sprintf("%s=%d", a, n))
 	}
-	if t.Mix, err = load.ParseMix(strings.Join(parts, ",")); err != nil {
-		return t, fmt.Errorf("Action mix: whole numbers ≥ 0, at least one above 0.")
+	mix, err := load.ParseMix(strings.Join(parts, ","))
+	if err != nil {
+		return t, badInput("Mix: whole numbers ≥ 0 for %s, at least one above 0.", actionList())
 	}
+	t.Mix = mix
 	return t, nil
+}
+
+func actionList() string {
+	names := make([]string, len(load.Actions))
+	for i, a := range load.Actions {
+		names[i] = string(a)
+	}
+	return strings.Join(names, ", ")
+}
+
+// --- Scenarios ---
+
+func (s *Server) apiScenario(r *http.Request) (string, error) {
+	var in struct{ Name string }
+	if err := decode(r, &in); err != nil {
+		return "", err
+	}
+	sc, ok := findScenario(in.Name)
+	if !ok {
+		return "", badInput("No scenario called %q.", in.Name)
+	}
+	s.staff.mu.Lock()
+	busy := s.staff.busy
+	s.staff.mu.Unlock()
+	if busy != "" {
+		return "", notNow("A %s is running; play a scenario after it.", busy)
+	}
+	k := s.currentKnobs()
+	k.Limit = sc.Limit
+	k.Scope = load.ScopeCollege
+	if sc.CourseReports {
+		k.Scope = load.ScopeCourse
+	}
+	if _, err := s.applyKnobs(k); err != nil {
+		return "", err
+	}
+	if _, err := s.setTraffic(trafficSettings{Users: sc.Users, Rate: sc.Rate, Mix: sc.Mix}, sc.Name, true); err != nil {
+		return "", err
+	}
+	return sc.Label + " is playing: " + sc.About, nil
 }
 
 // --- Data size ---
 
-func (s *Server) startReseed(w http.ResponseWriter, r *http.Request) {
-	n, err := strconv.Atoi(r.FormValue("students"))
+func (s *Server) apiReseed(r *http.Request) (string, error) {
+	var in struct{ Students int }
+	if err := decode(r, &in); err != nil {
+		return "", err
+	}
 	valid := false
 	for _, size := range dataSizes {
-		valid = valid || n == size
+		valid = valid || in.Students == size
 	}
-	if err != nil || !valid {
-		s.fail(w, r, http.StatusBadRequest, "Pick one of the offered data sizes.")
-		return
+	if !valid {
+		return "", badInput("Pick one of the offered data sizes.")
 	}
 	s.staff.mu.Lock()
+	defer s.staff.mu.Unlock()
 	if s.staff.busy != "" {
-		s.staff.mu.Unlock()
-		backToStaffRoom(w, r, "data", "A "+s.staff.busy+" is already running.")
-		return
+		return "", notNow("A %s is already running.", s.staff.busy)
 	}
 	s.staff.busy = busyReseed
-	s.staff.reseed.Target, s.staff.reseed.Done, s.staff.reseed.Total = n, 0, 0
+	s.staff.reseed.Target, s.staff.reseed.Done, s.staff.reseed.Total = in.Students, 0, 0
 	s.staff.reseed.Started, s.staff.reseed.Finished, s.staff.reseed.Err = time.Now(), time.Time{}, ""
-	s.staff.mu.Unlock()
-	go s.reseed(n)
-	backToStaffRoom(w, r, "data", fmt.Sprintf("Reseeding with %d students; traffic pauses until it is done.", n))
+	go s.reseed(in.Students)
+	return fmt.Sprintf("Reloading with %d students; traffic pauses until it is done.", in.Students), nil
 }
 
 // reseed replaces the data with n students. It pauses the built-in load, holds the
@@ -480,51 +574,63 @@ func (s *Server) reseed(n int) {
 	}
 }
 
-// --- Compare ---
+// --- Race (compare.Run) ---
 
-func (s *Server) startCompare(w http.ResponseWriter, r *http.Request) {
-	parts := strings.Split(r.FormValue("pair"), ":")
-	var sw variant.Switch
-	if len(parts) == 3 {
-		sw = s.reg.Switch(parts[0])
+type raceIn struct {
+	Slot   string `json:"slot"`
+	A      string `json:"a"`
+	B      string `json:"b"`
+	Settle int    `json:"settle"` // seconds
+	Run    int    `json:"run"`    // seconds
+}
+
+func (s *Server) apiRace(r *http.Request) (string, error) {
+	in := raceIn{Settle: int(compare.DefaultSettle / time.Second), Run: int(compare.DefaultRun / time.Second)}
+	if err := decode(r, &in); err != nil {
+		return "", err
 	}
-	settle, err1 := strconv.Atoi(r.FormValue("settle"))
-	run, err2 := strconv.Atoi(r.FormValue("run"))
-	if sw == nil || err1 != nil || err2 != nil || settle < 0 || settle > maxSettle || run < minRun || run > maxRun {
-		s.fail(w, r, http.StatusBadRequest, fmt.Sprintf("Compare: pick a pair, settle 0–%d s, run %d–%d s.", maxSettle, minRun, maxRun))
-		return
+	sw := s.reg.Switch(in.Slot)
+	if sw == nil {
+		return "", badInput("No feature called %q.", in.Slot)
+	}
+	names := map[string]bool{}
+	for _, v := range sw.Variants() {
+		names[v.Name] = true
+	}
+	if !names[in.A] || !names[in.B] || in.A == in.B {
+		return "", badInput("Pick two different versions of %s.", sw.Label())
+	}
+	if in.Settle < 0 || in.Settle > maxSettle || in.Run < minRun || in.Run > maxRun {
+		return "", badInput("Race: warm-up 0–%d s, run %d–%d s.", maxSettle, minRun, maxRun)
 	}
 	s.staff.mu.Lock()
 	defer s.staff.mu.Unlock()
 	if s.staff.busy != "" {
-		backToStaffRoom(w, r, "compare", "A "+s.staff.busy+" is already running.")
-		return
+		return "", notNow("A %s is already running.", s.staff.busy)
 	}
 	if s.staff.traffic.Mix.Weight(load.Action(sw.Endpoint())) == 0 {
-		backToStaffRoom(w, r, "compare", fmt.Sprintf("The traffic mix sends no %s requests; give %s a weight above 0 under Traffic first.", sw.Endpoint(), sw.Endpoint()))
-		return
+		return "", notNow("The traffic sends no %s requests, so a race of %s would see none. Give %s a share under Traffic first.", sw.Endpoint(), sw.Label(), sw.Endpoint())
 	}
 	startedTraffic := s.staff.runner == nil
 	if err := s.startTrafficLocked(); err != nil {
-		s.serverError(w, r, err)
-		return
+		return "", err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.staff.busy = busyCompare
-	s.staff.cmp.Running, s.staff.cmp.Pair, s.staff.cmp.Err, s.staff.cmp.Result = true, r.FormValue("pair"), "", nil
+	s.staff.cmp.Running, s.staff.cmp.Pair, s.staff.cmp.Err, s.staff.cmp.Result = true, in.Slot+":"+in.A+":"+in.B, "", nil
 	s.staff.cmp.Status = compare.Status{}
 	s.staff.cmp.cancel = cancel
 	cfg := compare.Config{
-		Switch: loggedSwitch{sw, s, "compare"}, A: parts[1], B: parts[2],
-		Settle: time.Duration(settle) * time.Second, Run: time.Duration(run) * time.Second,
-		Count: s.served(sw.Endpoint()), API: s.opts.Energy, PID: uint32(os.Getpid()),
+		Switch: loggedSwitch{sw, s, "compare"}, A: in.A, B: in.B,
+		Settle: time.Duration(in.Settle) * time.Second, Run: time.Duration(in.Run) * time.Second,
+		Count: s.served(sw.Endpoint()), Busy: s.hot.busy(sw.Endpoint()), API: s.opts.Energy, PID: uint32(os.Getpid()),
 		Progress: func(st compare.Status) {
 			s.staff.mu.Lock()
 			s.staff.cmp.Status = st
 			s.staff.mu.Unlock()
 		},
 	}
-	if settle == 0 {
+	if in.Settle == 0 {
 		cfg.Settle = time.Nanosecond // 0 means "default" to compare.Run
 	}
 	go func() {
@@ -544,84 +650,15 @@ func (s *Server) startCompare(w http.ResponseWriter, r *http.Request) {
 		}
 		s.staff.cmp.Result = &res
 	}()
-	backToStaffRoom(w, r, "compare", fmt.Sprintf("Compare started: about %d s.", 2*(settle+run+2)))
+	return fmt.Sprintf("Race started: about %d s.", 2*(in.Settle+in.Run+2)), nil
 }
 
-func (s *Server) cancelCompare(w http.ResponseWriter, r *http.Request) {
+func (s *Server) apiRaceCancel(r *http.Request) (string, error) {
 	s.staff.mu.Lock()
-	if s.staff.cmp.cancel != nil {
-		s.staff.cmp.cancel()
+	defer s.staff.mu.Unlock()
+	if s.staff.cmp.cancel == nil {
+		return "No race is running.", nil
 	}
-	s.staff.mu.Unlock()
-	backToStaffRoom(w, r, "compare", "Compare cancelled.")
-}
-
-// --- Live frames ---
-
-// Each live section is a small page in an iframe that reloads itself every second.
-// Its only script reloads the parent page when pageState changed (Stale is set),
-// dropping the old ?flash= message;
-// without script, the frame shows a link that does the same.
-
-type liveData struct {
-	Part   string
-	Energy energyStatus
-
-	Running bool
-	Stats   load.Stats
-
-	Busy     string
-	Students int
-	Reseed   struct {
-		Target, Done, Total int
-		Pct                 int // rounded down, so 100 only when done
-		Saving              bool
-		Seconds             float64
-		Err                 string
-		Finished            bool
-	}
-
-	Comparing  bool
-	Status     compare.Status
-	Result     *compare.Result
-	CompareErr string
-
-	Stale bool // the parent page was rendered with another pageState
-}
-
-func (s *Server) staffRoomLive(w http.ResponseWriter, r *http.Request) {
-	d := liveData{Part: r.URL.Query().Get("part"), Students: int(s.students.Load())}
-	if v := r.URL.Query().Get("v"); v != "" && v != s.pageState() {
-		d.Stale = true
-	}
-	if d.Part == "compare" {
-		d.Energy = s.energyStatus(r.Context())
-	}
-	s.staff.mu.Lock()
-	runner := s.staff.runner
-	d.Busy = s.staff.busy
-	rs := s.staff.reseed
-	d.Reseed.Target, d.Reseed.Done, d.Reseed.Total, d.Reseed.Err = rs.Target, rs.Done, rs.Total, rs.Err
-	d.Reseed.Finished = !rs.Finished.IsZero()
-	end := rs.Finished
-	if end.IsZero() {
-		end = time.Now()
-	}
-	if !rs.Started.IsZero() {
-		d.Reseed.Seconds = end.Sub(rs.Started).Seconds()
-	}
-	if rs.Total > 0 {
-		d.Reseed.Pct = 100 * rs.Done / rs.Total
-		d.Reseed.Saving = rs.Done == rs.Total-1
-	}
-	d.Comparing, d.Status, d.Result, d.CompareErr = s.staff.cmp.Running, s.staff.cmp.Status, s.staff.cmp.Result, s.staff.cmp.Err
-	s.staff.mu.Unlock()
-	if runner != nil {
-		d.Running, d.Stats = true, runner.Stats()
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	if err := s.live.ExecuteTemplate(w, "staffroom_live", d); err != nil {
-		s.serverError(w, r, err)
-	}
+	s.staff.cmp.cancel()
+	return "Race stopped.", nil
 }

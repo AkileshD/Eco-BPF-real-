@@ -1,11 +1,13 @@
 // Package report builds attendance reports for one class or the whole college.
 //
-// The hot function (heavy: many queries plus aggregation) ships in two compiled-in
+// The hot function (heavy: many queries plus aggregation) ships in three compiled-in
 // versions (see Variants), each in its own file and its own named function:
 //   - buildRowByRow (build_rowbyrow.go): one query per student and per class day.
 //   - buildBatched (build_batched.go): two aggregate queries for the whole scope.
+//   - buildRebuildAll (build_rebuildall.go): buildBatched plus every course's report,
+//     thrown away (energy-redundant).
 //
-// Both return exactly the same Report.
+// All of them return exactly the same Report.
 package report
 
 import (

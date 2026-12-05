@@ -3,6 +3,7 @@ package auth
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/AkileshD/Eco-BPF-real-/demo/app/store"
@@ -44,6 +45,48 @@ func TestHashAndLogin(t *testing.T) {
 	db.Close()
 	if _, err := Login(db, "x", "y"); err == nil || errors.Is(err, ErrBadLogin) {
 		t.Errorf("closed db: %v", err)
+	}
+}
+
+// Every check variant gives CheckPassword's answer, and LoginWith uses the check given.
+func TestCheckVariants(t *testing.T) {
+	h, err := Hash("secret", 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vs := Variants()
+	if len(vs) != 2 || vs[0].Name != "standard" || vs[1].Name != "everycore" {
+		t.Fatalf("variants %+v", vs)
+	}
+	for _, v := range vs {
+		if !strings.Contains(v.Source, "func ") {
+			t.Errorf("%s: source not embedded", v.Name)
+		}
+		for _, c := range []struct {
+			hash, pw string
+			want     bool
+		}{{h, "secret", true}, {h, "Secret", false}, {"not-a-hash", "secret", false}} {
+			if got := v.Fn(c.hash, c.pw); got != c.want {
+				t.Errorf("%s(%q) = %v", v.Name, c.pw, got)
+			}
+		}
+	}
+
+	db, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := store.Seed(db, store.SeedConfig{Students: 2, Hash: func(pw string) (string, error) { return Hash(pw, 4) }}); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	never := func(string, string) bool { calls++; return false }
+	if _, err := LoginWith(db, store.TeacherUser, store.TeacherPassword, never); !errors.Is(err, ErrBadLogin) || calls != 1 {
+		t.Errorf("LoginWith ignored its check: %v, %d calls", err, calls)
+	}
+	if u, err := LoginWith(db, store.TeacherUser, store.TeacherPassword, checkEveryCore); err != nil || u.Role != store.RoleTeacher {
+		t.Errorf("every-core login = %+v, %v", u, err)
 	}
 }
 

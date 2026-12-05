@@ -1,7 +1,11 @@
 // Package attendance is manual roll-call: a teacher marks a class present/absent for a
 // day, and a student checks in to their own class.
 //
-// Hot function: Mark (light: one small write transaction).
+// Hot functions: Mark (a teacher's roll call: one small write transaction) and the
+// student check-in, in two compiled-in versions (see Variants):
+//   - CheckIn (checkin.go): one insert.
+//   - checkInRecount (checkin_recount.go): CheckIn, then every classmate's attendance
+//     summary recounted by background workers and thrown away (energy-redundant).
 package attendance
 
 import (
@@ -127,19 +131,8 @@ func Mark(db *sql.DB, courseID int, date string, present map[int]bool) (int, err
 	return n, tx.Commit()
 }
 
-// CheckIn marks one student present in one course for date.
-func CheckIn(db *sql.DB, studentID, courseID int, date string) error {
-	res, err := db.Exec(`INSERT INTO attendance (course_id, date, student_id, present)
-		SELECT course_id, ?, student_id, 1 FROM enrollments WHERE course_id = ? AND student_id = ?
-		ON CONFLICT (course_id, date, student_id) DO UPDATE SET present = 1`, date, courseID, studentID)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotEnrolled
-	}
-	return nil
-}
+// CheckInFunc is the signature every check-in version implements (see Variants).
+type CheckInFunc func(db *sql.DB, studentID, courseID int, date string) error
 
 // Summary is a student's attendance in one course.
 type Summary struct {

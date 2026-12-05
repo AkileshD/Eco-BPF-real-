@@ -66,14 +66,14 @@ func (f *fakeApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch route {
+	case "GET /":
+		fmt.Fprint(w, "notice board")
 	case "GET /search":
 		f.queries[r.URL.Query().Get("q")] = true
 		fmt.Fprint(w, "results")
 	case "GET /attendance":
 		for _, id := range []string{"3", "7"} {
-			if !f.checked[who+"/"+id] {
-				fmt.Fprintf(w, `<input type="hidden" name="course" value="%s">`, id)
-			}
+			fmt.Fprintf(w, `<tr data-course="%s">`, id)
 		}
 	case "POST /attendance/checkin":
 		f.checked[who+"/"+r.FormValue("course")] = true
@@ -127,7 +127,7 @@ func TestLoadAgainstFakeApp(t *testing.T) {
 			t.Errorf("%s: %+v", a, s)
 		}
 	}
-	// The default mix (1:5:3:1) shows in the counts; logins include the first one per user.
+	// The default mix (2:1:5:3:1) shows in the counts; logins include the first one per user.
 	if s, l := stat(st, Search).Requests, stat(st, Login).Requests; s < 2*l {
 		t.Errorf("search %d vs login %d: mix not applied", s, l)
 	}
@@ -141,7 +141,9 @@ func TestLoadAgainstFakeApp(t *testing.T) {
 			t.Errorf("user %s outside -students 50", u)
 		}
 	}
-	if len(app.queries) < 5 || app.hits["POST /attendance/checkin"] == 0 {
+	// Check-ins never run dry: 3 users × 2 courses would stop at 6 if only unmarked
+	// courses were picked.
+	if len(app.queries) < 5 || app.hits["POST /attendance/checkin"] <= 6 || app.hits["GET /"] == 0 {
 		t.Errorf("queries %d, check-ins %d", len(app.queries), app.hits["POST /attendance/checkin"])
 	}
 	for p := range app.reports {
@@ -228,7 +230,7 @@ func TestConfigAndMix(t *testing.T) {
 	if err != nil || m != (Mix{Login: 2, Report: 7}) {
 		t.Errorf("ParseMix = %+v %v", m, err)
 	}
-	if m.String() != "login=2,search=0,attendance=0,report=7" {
+	if m.String() != "notices=0,login=2,search=0,attendance=0,report=7" {
 		t.Errorf("String = %s", m)
 	}
 	if back, _ := ParseMix(DefaultMix.String()); back != DefaultMix {

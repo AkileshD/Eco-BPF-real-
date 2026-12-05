@@ -155,11 +155,11 @@ func TestVariantsList(t *testing.T) {
 	names := []string{}
 	for _, v := range Variants() {
 		names = append(names, v.Name)
-		if v.Fn == nil || !strings.Contains(v.Source, "func "+map[string]string{"naive": "rankNaive", "optimized": "rankOptimized", "cached": "rankCached"}[v.Name]) {
+		if v.Fn == nil || !strings.Contains(v.Source, "func "+map[string]string{"naive": "rankNaive", "optimized": "rankOptimized", "cached": "rankCached", "allcores": "rankAllCores", "prefetch": "rankPrefetch"}[v.Name]) {
 			t.Errorf("%s: missing function or source", v.Name)
 		}
 	}
-	if !reflect.DeepEqual(names, []string{"naive", "optimized", "cached"}) {
+	if !reflect.DeepEqual(names, []string{"naive", "optimized", "cached", "allcores", "prefetch"}) {
 		t.Errorf("variants %v", names)
 	}
 }

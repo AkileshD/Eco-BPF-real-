@@ -80,10 +80,13 @@ func (l loggedSwitch) Set(name string) error { return l.s.setLogged(l.Switch, na
 
 // StatusVariant is one variant in the status.
 type StatusVariant struct {
-	Name  string `json:"name"`
-	Label string `json:"label"`
-	About string `json:"about"`
-	Func  string `json:"func"`
+	Name    string   `json:"name"`
+	Label   string   `json:"label"`
+	Kind    string   `json:"kind"` // baseline, efficient or redundant (M2)
+	About   string   `json:"about"`
+	Func    string   `json:"func"`
+	Helpers []string `json:"helpers"` // goroutine helpers whose energy counts as the variant's (M2)
+	File    string   `json:"file"`
 }
 
 // StatusSlot is one hot function's slot.
@@ -100,6 +103,7 @@ type StatusPhase struct {
 	Variant     StatusVariant `json:"variant"`
 	Requests    uint64        `json:"requests"`
 	ReqPerSec   float64       `json:"req_per_s"`
+	MSPerReq    float64       `json:"ms_per_request"` // time in the variant per request (M2)
 	HaveEnergy  bool          `json:"have_energy"`
 	EnergyJ     float64       `json:"energy_j"`
 	JPerRequest float64       `json:"j_per_request"`
@@ -142,7 +146,8 @@ type Status struct {
 }
 
 func statusVariant(i variant.Info) StatusVariant {
-	return StatusVariant{Name: i.Name, Label: i.Label, About: i.About, Func: i.Func}
+	return StatusVariant{Name: i.Name, Label: i.Label, Kind: i.Kind, About: i.About, Func: i.Func,
+		Helpers: append([]string{}, i.Helpers...), File: i.File}
 }
 
 // status builds the current Status.
@@ -169,7 +174,7 @@ func (s *Server) status() Status {
 			Winner: r.Winner, SavingPct: r.Saving, Note: r.Note}
 		for _, p := range r.Phases {
 			last.Phases = append(last.Phases, StatusPhase{
-				Variant: statusVariant(p.Variant), Requests: p.Requests, ReqPerSec: p.ReqPerSec,
+				Variant: statusVariant(p.Variant), Requests: p.Requests, ReqPerSec: p.ReqPerSec, MSPerReq: p.MsPerRequest,
 				HaveEnergy: p.HaveEnergy, EnergyJ: p.EnergyJ, JPerRequest: p.JPerRequest, Note: p.Note,
 			})
 		}

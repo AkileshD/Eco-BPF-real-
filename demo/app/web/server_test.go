@@ -240,7 +240,7 @@ func TestRegistrySeam(t *testing.T) {
 	}
 	reg := NewRegistry()
 	reg.Search = variant.NewSlot("search", "Search ranking", EndpointSearch,
-		append(search.Variants(), variant.Variant[search.RankFunc]{Name: "probe", Label: "Probe", Fn: probe})...)
+		append(search.Variants(), variant.Variant[search.RankFunc]{Name: "probe", Label: "Probe", Kind: variant.KindBaseline, Fn: probe})...)
 	ts, _, srv := newTestServerWith(t, reg, Options{})
 	c := newClient(t, ts)
 	c.login(store.TeacherUser, store.TeacherPassword)
@@ -252,8 +252,8 @@ func TestRegistrySeam(t *testing.T) {
 	if calls != 1 || !strings.Contains(body, fmt.Sprintf("VARIANT-probe-20-%d", store.NoticeCount+store.NoteCount)) {
 		t.Errorf("registry variant not used (calls %d)", calls)
 	}
-	if srv.searched.Load() != 2 {
-		t.Errorf("search counter %d, want 2", srv.searched.Load())
+	if n := srv.served(EndpointSearch)(); n != 2 {
+		t.Errorf("search counter %d, want 2", n)
 	}
 	// Report: the batched page is the row-by-row page.
 	_, _, rowByRow := c.get("/reports/college")
@@ -262,8 +262,8 @@ func TestRegistrySeam(t *testing.T) {
 	if rowByRow != batched || !strings.Contains(batched, "College attendance report") {
 		t.Error("batched report page differs from row-by-row")
 	}
-	if srv.reported.Load() != 2 || srv.served(EndpointReport)() != 2 || srv.served("nope")() != 0 {
-		t.Errorf("report counter %d", srv.reported.Load())
+	if srv.served(EndpointReport)() != 2 || srv.served("nope")() != 0 || srv.hot.busy(EndpointReport)() <= 0 || srv.hot.busy("nope")() != 0 {
+		t.Errorf("report counter %d", srv.served(EndpointReport)())
 	}
 }
 
@@ -280,7 +280,7 @@ func TestAttendance(t *testing.T) {
 	db.QueryRow(`SELECT course_id FROM enrollments WHERE student_id = ? ORDER BY course_id LIMIT 1`, sid).Scan(&own)
 	db.QueryRow(`SELECT id FROM courses WHERE id NOT IN (SELECT course_id FROM enrollments WHERE student_id = ?) LIMIT 1`, sid).Scan(&other)
 	code, _, body := st.get("/attendance")
-	mustContain(t, "student attendance", body, "My Attendance", "Mark present", "/ 24")
+	mustContain(t, "student attendance", body, "My Attendance", "Mark present", "/ 24", `<tr data-course="`) // data-course: the load generator's check-in targets
 	if code != 200 {
 		t.Errorf("student /attendance = %d", code)
 	}

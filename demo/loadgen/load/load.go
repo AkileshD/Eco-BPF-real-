@@ -1,7 +1,7 @@
 // Package load is On Campus's load generator, shared by the demo/loadgen CLI and the
 // Staff Room's Traffic section.
 //
-// Fake students log in, search and mark attendance; a teacher pulls attendance
+// Fake students read the notice board, log in, search and mark attendance; a teacher pulls attendance
 // reports. Each user is a goroutine with its own cookie jar that picks its next action
 // from a weighted Mix. Without a rate limit every user sends its next request as soon
 // as the last one is answered (a closed loop), which keeps the CPU clearly busy.
@@ -28,6 +28,7 @@ type Action string
 
 // The actions, in the order stats are shown.
 const (
+	Notices    Action = "notices"    // GET / (the notice board)
 	Login      Action = "login"      // POST /login (bcrypt: the CPU spike)
 	Search     Action = "search"     // GET /search?q=...
 	Attendance Action = "attendance" // GET /attendance, then POST /attendance/checkin
@@ -35,19 +36,22 @@ const (
 )
 
 // Actions lists every action.
-var Actions = []Action{Login, Search, Attendance, Report}
+var Actions = []Action{Notices, Login, Search, Attendance, Report}
 
 // Mix holds the relative weights of the actions; 0 turns one off.
 type Mix struct {
-	Login, Search, Attendance, Report int
+	Notices, Login, Search, Attendance, Report int
 }
 
-// DefaultMix is mostly searches and check-ins, with some logins and reports.
-var DefaultMix = Mix{Login: 1, Search: 5, Attendance: 3, Report: 1}
+// DefaultMix is mostly searches and check-ins, with some notice-board views, logins
+// and reports.
+var DefaultMix = Mix{Notices: 2, Login: 1, Search: 5, Attendance: 3, Report: 1}
 
 // Weight returns the weight of a.
 func (m Mix) Weight(a Action) int {
 	switch a {
+	case Notices:
+		return m.Notices
 	case Login:
 		return m.Login
 	case Search:
@@ -60,9 +64,9 @@ func (m Mix) Weight(a Action) int {
 	return 0
 }
 
-func (m Mix) total() int { return m.Login + m.Search + m.Attendance + m.Report }
+func (m Mix) total() int { return m.Notices + m.Login + m.Search + m.Attendance + m.Report }
 
-// String is the -mix flag form: "login=1,search=5,attendance=3,report=1".
+// String is the -mix flag form: "notices=2,login=1,search=5,attendance=3,report=1".
 func (m Mix) String() string {
 	parts := make([]string, len(Actions))
 	for i, a := range Actions {
@@ -85,6 +89,8 @@ func ParseMix(s string) (Mix, error) {
 			return m, fmt.Errorf("load: bad mix entry %q (want action=weight, weight ≥ 0)", part)
 		}
 		switch Action(strings.TrimSpace(k)) {
+		case Notices:
+			m.Notices = n
 		case Login:
 			m.Login = n
 		case Search:
@@ -94,7 +100,7 @@ func ParseMix(s string) (Mix, error) {
 		case Report:
 			m.Report = n
 		default:
-			return m, fmt.Errorf("load: unknown action %q (login, search, attendance, report)", k)
+			return m, fmt.Errorf("load: unknown action %q (notices, login, search, attendance, report)", k)
 		}
 	}
 	if m.total() == 0 {
@@ -286,6 +292,9 @@ var errLoggedOut = errors.New("load: session gone (redirected to /login)")
 
 func (u *user) do(ctx context.Context, a Action) error {
 	switch a {
+	case Notices:
+		_, err := u.get(ctx, u.student, "/")
+		return err
 	case Login:
 		return u.login(ctx, u.student, u.username, "student")
 	case Search:
@@ -296,9 +305,12 @@ func (u *user) do(ctx context.Context, a Action) error {
 		if err != nil {
 			return err
 		}
-		ids := checkInForm.FindAllStringSubmatch(body, -1)
+		// Any of the student's courses: a check-in is an upsert, so checking in again
+		// is the same work, and the action never runs dry (a student would otherwise be
+		// present everywhere after a few check-ins, and a check-in race would see none).
+		ids := courseRow.FindAllStringSubmatch(body, -1)
 		if len(ids) == 0 {
-			return nil // already present everywhere today
+			return nil // enrolled in nothing
 		}
 		return u.post(ctx, u.student, "/attendance/checkin", url.Values{"course": {ids[u.rng.IntN(len(ids))][1]}}, "/attendance")
 	case Report:
@@ -321,8 +333,8 @@ func (u *user) do(ctx context.Context, a Action) error {
 	return fmt.Errorf("load: unknown action %q", a)
 }
 
-// checkInForm finds the "Mark present" forms on a student's attendance page.
-var checkInForm = regexp.MustCompile(`name="course" value="(\d+)"`)
+// courseRow finds the course rows on a student's attendance page.
+var courseRow = regexp.MustCompile(`data-course="(\d+)"`)
 
 func (u *user) login(ctx context.Context, c *http.Client, name, pw string) error {
 	return u.post(ctx, c, "/login", url.Values{"username": {name}, "password": {pw}}, "/")

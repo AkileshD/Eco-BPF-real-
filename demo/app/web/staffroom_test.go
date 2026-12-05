@@ -2,12 +2,13 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"html"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
-	"regexp"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -29,6 +30,51 @@ func adminClient(t *testing.T, opts Options) (*client, *Server) {
 	return c, srv
 }
 
+// postJSON posts v as JSON, as the Staff Room page does, and returns the status and
+// the answer's "message" or "error".
+func (c *client) postJSON(path string, v any) (int, string) {
+	c.t.Helper()
+	return c.sendJSON(path, v, nil)
+}
+
+func (c *client) sendJSON(path string, v any, header http.Header) (int, string) {
+	c.t.Helper()
+	b, _ := json.Marshal(v)
+	req, _ := http.NewRequest("POST", c.base+path, strings.NewReader(string(b)))
+	req.Header.Set("Content-Type", "application/json")
+	for k, vs := range header {
+		req.Header[k] = vs
+	}
+	resp, err := c.c.Do(req)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out struct{ Message, Error string }
+	body, _ := io.ReadAll(resp.Body)
+	if err := json.Unmarshal(body, &out); err != nil {
+		c.t.Fatalf("%s: not JSON (%d): %s", path, resp.StatusCode, body)
+	}
+	if resp.Header.Get("Content-Type") != "application/json" {
+		c.t.Errorf("%s: content type %q", path, resp.Header.Get("Content-Type"))
+	}
+	return resp.StatusCode, out.Message + out.Error
+}
+
+// state reads the Staff Room's state.
+func (c *client) state() stateJSON {
+	c.t.Helper()
+	code, _, body := c.get("/staff-room/api/state")
+	if code != http.StatusOK {
+		c.t.Fatalf("state: %d %s", code, body)
+	}
+	var st stateJSON
+	if err := json.Unmarshal([]byte(body), &st); err != nil {
+		c.t.Fatal(err)
+	}
+	return st
+}
+
 // waitFor polls cond for up to 15 s.
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
@@ -40,14 +86,10 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Fatalf("timed out waiting for %s", what)
 }
 
-var staffPaths = []struct{ method, path string }{
-	{"GET", "/staff-room"}, {"GET", "/staff-room/live?part=traffic"},
-	{"POST", "/staff-room/variant"}, {"POST", "/staff-room/knobs"}, {"POST", "/staff-room/traffic"},
-	{"POST", "/staff-room/reseed"}, {"POST", "/staff-room/compare"}, {"POST", "/staff-room/compare/cancel"},
-}
+var apiPosts = []string{"variant", "knobs", "traffic", "scenario", "reseed", "race", "race/cancel"}
 
-// Only the admin gets in: logged-out visitors go to the login page, students and
-// teachers get 403, on every Staff Room route.
+// Only the admin gets in. The page sends others to the login page (or 403); the API
+// answers 401 or 403 in JSON, never a redirect.
 func TestStaffRoomAccess(t *testing.T) {
 	ts, _ := newTestServer(t)
 	anon := newClient(t, ts)
@@ -57,24 +99,38 @@ func TestStaffRoomAccess(t *testing.T) {
 	teacher.login(store.TeacherUser, store.TeacherPassword)
 	admin := newClient(t, ts)
 	admin.login(store.AdminUser, store.AdminPassword)
-	for _, p := range staffPaths {
-		if code, loc, _ := anon.do(p.method, p.path, url.Values{}); code != http.StatusSeeOther || !strings.HasPrefix(loc, "/login?next=") {
-			t.Errorf("anonymous %s %s: %d → %q", p.method, p.path, code, loc)
+
+	if code, loc, _ := anon.get("/staff-room"); code != http.StatusSeeOther || !strings.HasPrefix(loc, "/login?next=") {
+		t.Errorf("anonymous page: %d → %q", code, loc)
+	}
+	for name, c := range map[string]*client{"student": student, "teacher": teacher} {
+		if code, _, body := c.get("/staff-room"); code != http.StatusForbidden || !strings.Contains(body, "administrator only") {
+			t.Errorf("%s page: %d, want 403", name, code)
 		}
-		for name, c := range map[string]*client{"student": student, "teacher": teacher} {
-			if code, _, body := c.do(p.method, p.path, url.Values{}); code != http.StatusForbidden || !strings.Contains(body, "administrator only") {
-				t.Errorf("%s %s %s: %d, want 403", name, p.method, p.path, code)
+	}
+	for c, want := range map[*client]int{anon: http.StatusUnauthorized, student: http.StatusForbidden, teacher: http.StatusForbidden} {
+		for _, get := range []string{"/staff-room/api/state", "/staff-room/api/source?slot=search&variant=naive"} {
+			if code, _, body := c.get(get); code != want || !strings.Contains(body, `"error"`) {
+				t.Errorf("GET %s: %d %s, want %d", get, code, body, want)
+			}
+		}
+		for _, p := range apiPosts {
+			if code, msg := c.postJSON("/staff-room/api/"+p, map[string]string{}); code != want || msg == "" {
+				t.Errorf("POST %s: %d %q, want %d", p, code, msg, want)
 			}
 		}
 	}
-	code, _, body := admin.get("/staff-room")
+
+	code, _, page := admin.get("/staff-room")
 	if code != 200 {
 		t.Fatalf("admin: %d", code)
 	}
-	mustContain(t, "staff room", body, "Staff Room", `id="variants"`, `id="knobs"`, `id="traffic"`, `id="data"`, `id="compare"`,
-		"search.rankNaive", "search.rankOptimized", "search.rankCached", "report.buildRowByRow", "report.buildBatched",
-		"func rankCached(c *Corpus", "func buildBatched(db *sql.DB", // the embedded source, escaped as text
-		"EcoBPF not configured", "Search ranking: Naive vs Optimized", "Report builder: Row-by-row vs Batched")
+	mustContain(t, "page shell", page, `<div id="app"`, `src="/static/staffroom/app.js"`, `href="/static/staffroom/staffroom.css"`)
+	for _, asset := range []string{"/static/staffroom/app.js", "/static/staffroom/staffroom.css", "/static/vendor/htm-preact-3.1.1.module.js"} {
+		if code, _, body := admin.get(asset); code != 200 || len(body) < 500 {
+			t.Errorf("%s: %d, %d bytes", asset, code, len(body))
+		}
+	}
 
 	// The crest script is on every page; the footer link only for the admin.
 	_, _, home := admin.get("/")
@@ -85,35 +141,114 @@ func TestStaffRoomAccess(t *testing.T) {
 	}
 }
 
+// A change needs a JSON body, from this site when the browser says where it is from,
+// with no unknown fields.
+func TestStaffRoomPostGuards(t *testing.T) {
+	c, srv := adminClient(t, Options{})
+	swap := map[string]string{"slot": "search", "variant": "cached"}
+	if code, _, _ := c.post("/staff-room/api/variant", url.Values{"slot": {"search"}, "variant": {"cached"}}); code != http.StatusUnsupportedMediaType {
+		t.Errorf("form post: %d", code)
+	}
+	if code, msg := c.sendJSON("/staff-room/api/variant", swap, http.Header{"Origin": {"https://evil.example"}}); code != http.StatusForbidden || !strings.Contains(msg, "another site") {
+		t.Errorf("cross-site: %d %q", code, msg)
+	}
+	if code, msg := c.postJSON("/staff-room/api/variant", map[string]string{"slot": "search", "variant": "cached", "x": "1"}); code != http.StatusBadRequest || !strings.Contains(msg, "unknown field") {
+		t.Errorf("unknown field: %d %q", code, msg)
+	}
+	if srv.reg.Search.Active().Name != "naive" {
+		t.Fatal("a refused request changed the version")
+	}
+	if code, msg := c.sendJSON("/staff-room/api/variant", swap, http.Header{"Origin": {c.base}}); code != 200 || srv.reg.Search.Active().Name != "cached" {
+		t.Errorf("same-origin: %d %q", code, msg)
+	}
+}
+
+// Every feature's versions can be picked, and each one still serves its page and
+// counts its requests.
 func TestStaffRoomVariantSwap(t *testing.T) {
 	c, srv := adminClient(t, Options{})
-	code, loc, _ := c.post("/staff-room/variant", url.Values{"slot": {"search"}, "variant": {"cached"}})
-	if code != http.StatusSeeOther || !strings.HasPrefix(loc, "/staff-room?flash=") || !strings.HasSuffix(loc, "#variants") || srv.reg.Search.Active().Name != "cached" {
-		t.Fatalf("swap: %d %q, active %s", code, loc, srv.reg.Search.Active().Name)
+	code, msg := c.postJSON("/staff-room/api/variant", map[string]string{"slot": "search", "variant": "cached"})
+	if code != 200 || msg != "Search ranking: Cached from the next request." || srv.reg.Search.Active().Name != "cached" {
+		t.Fatalf("swap: %d %q, active %s", code, msg, srv.reg.Search.Active().Name)
 	}
-	_, _, page := c.get(loc)
-	if !strings.Contains(page, `value="cached" checked`) || !strings.Contains(page, `class="flash">Search ranking: Cached is active from the next request (search.rankCached).`) {
-		t.Error("page does not show cached as active, or the flash message is missing")
+	if st := c.state(); st.Slots[2].Active.Name != "cached" {
+		t.Errorf("state shows %s active", st.Slots[2].Active.Name)
 	}
-	// Searching with the new variant gives the same page as Naive.
+	// Searching with the new version gives the same page as Naive.
 	_, _, cached := c.get("/search?q=binary+trees")
 	srv.reg.Search.Set("naive")
 	_, _, naive := c.get("/search?q=binary+trees")
 	if cached != naive {
 		t.Error("cached search page differs from naive")
 	}
-	for _, f := range []url.Values{{"slot": {"nope"}, "variant": {"x"}}, {"slot": {"report"}, "variant": {"nope"}}} {
-		if code, _, _ := c.post("/staff-room/variant", f); code != http.StatusBadRequest {
-			t.Errorf("%v: %d", f, code)
+	for _, in := range []map[string]string{{"slot": "nope", "variant": "x"}, {"slot": "report", "variant": "nope"}} {
+		if code, _ := c.postJSON("/staff-room/api/variant", in); code != http.StatusBadRequest {
+			t.Errorf("%v: %d", in, code)
 		}
+	}
+
+	// The energy-redundant version of every feature, through its page.
+	for slot, v := range map[string]string{"notices": "precompress", "login": "everycore", "search": "prefetch", "attendance": "recount", "report": "rebuildall"} {
+		if code, msg := c.postJSON("/staff-room/api/variant", map[string]string{"slot": slot, "variant": v}); code != 200 {
+			t.Fatalf("%s/%s: %d %q", slot, v, code, msg)
+		}
+	}
+	before := map[string]uint64{}
+	for _, e := range Endpoints {
+		before[e] = srv.served(e)()
+	}
+	st := newClientURL(t, c.base)
+	st.login(store.StudentUser(2), store.StudentPassword)
+	_, _, board := st.get("/")
+	_, _, found := st.get("/search?q=binary+trees")
+	_, _, att := st.get("/attendance")
+	mustContain(t, "pages", board+found+att, "Notice Board", "result", "My Attendance")
+	m := checkInForm(att)
+	if m == "" {
+		t.Fatal("no course to check in to")
+	}
+	if code, _, _ := st.post("/attendance/checkin", url.Values{"course": {m}}); code != http.StatusSeeOther {
+		t.Errorf("check-in: %d", code)
+	}
+	if code, _, _ := c.get("/reports/course/1"); code != 200 {
+		t.Errorf("report: %d", code)
+	}
+	for _, e := range Endpoints {
+		if srv.served(e)() != before[e]+1 {
+			t.Errorf("%s: %d requests counted, want %d", e, srv.served(e)(), before[e]+1)
+		}
+	}
+}
+
+// checkInForm returns the first course id of a student's check-in forms.
+func checkInForm(page string) string {
+	const mark = `name="course" value="`
+	i := strings.Index(page, mark)
+	if i < 0 {
+		return ""
+	}
+	rest := page[i+len(mark):]
+	return rest[:strings.IndexByte(rest, '"')]
+}
+
+func TestStaffRoomSource(t *testing.T) {
+	c, _ := adminClient(t, Options{})
+	code, _, body := c.get("/staff-room/api/source?slot=search&variant=allcores")
+	var src struct{ File, Func, Source string }
+	json.Unmarshal([]byte(body), &src)
+	if code != 200 || src.File != "rank_allcores.go" || !strings.Contains(src.Source, "func rankAllCores(c *Corpus") || !strings.HasSuffix(src.Func, "search.rankAllCores") {
+		t.Errorf("source: %d %+v", code, src.File)
+	}
+	if code, _, _ := c.get("/staff-room/api/source?slot=search&variant=nope"); code != http.StatusNotFound {
+		t.Errorf("missing version: %d", code)
 	}
 }
 
 func TestStaffRoomKnobs(t *testing.T) {
 	c, srv := adminClient(t, Options{})
-	code, loc, _ := c.post("/staff-room/knobs", url.Values{"cost": {"8"}, "limit": {"3"}, "scope": {"course"}})
-	if code != http.StatusSeeOther || !strings.Contains(loc, "bcrypt+cost+8") {
-		t.Fatalf("knobs: %d %q", code, loc)
+	code, msg := c.postJSON("/staff-room/api/knobs", knobs{Cost: 8, Limit: 3, Scope: "course"})
+	if code != 200 || !strings.Contains(msg, "password strength 8") {
+		t.Fatalf("knobs: %d %q", code, msg)
 	}
 	var hash string
 	srv.db.QueryRow(`SELECT pw_hash FROM users WHERE username = ?`, store.StudentUser(1)).Scan(&hash)
@@ -129,54 +264,105 @@ func TestStaffRoomKnobs(t *testing.T) {
 	if !srv.courseOnly.Load() || srv.loadConfig(defaultTraffic()).ReportScope != "course" {
 		t.Error("report scope knob")
 	}
-	if _, loc, _ := c.post("/staff-room/knobs", url.Values{"cost": {"8"}, "limit": {"3"}, "scope": {"course"}}); !strings.Contains(loc, "unchanged") {
-		t.Errorf("no change: %q", loc)
+	if _, msg := c.postJSON("/staff-room/api/knobs", knobs{Cost: 8, Limit: 3, Scope: "course"}); msg != "Knobs unchanged." {
+		t.Errorf("no change: %q", msg)
 	}
-	for _, f := range []url.Values{{"cost": {"7"}, "limit": {"3"}, "scope": {"course"}}, {"cost": {"8"}, "limit": {"0"}, "scope": {"course"}}, {"cost": {"8"}, "limit": {"3"}, "scope": {"x"}}} {
-		if code, _, _ := c.post("/staff-room/knobs", f); code != http.StatusBadRequest {
-			t.Errorf("%v: %d", f, code)
+	// A field left out keeps its value.
+	if code, _ := c.postJSON("/staff-room/api/knobs", map[string]int{"limit": 7}); code != 200 || srv.limit.Load() != 7 || srv.cost.Load() != 8 || !srv.courseOnly.Load() {
+		t.Errorf("partial: %d, limit %d cost %d", code, srv.limit.Load(), srv.cost.Load())
+	}
+	if k := c.state().Knobs; k != (knobs{Cost: 8, Limit: 7, Scope: "course"}) {
+		t.Errorf("state knobs %+v", k)
+	}
+	for _, k := range []knobs{{Cost: 7, Limit: 3, Scope: "course"}, {Cost: 8, Limit: 0, Scope: "course"}, {Cost: 8, Limit: 3, Scope: "x"}} {
+		if code, _ := c.postJSON("/staff-room/api/knobs", k); code != http.StatusBadRequest {
+			t.Errorf("%+v: %d", k, code)
 		}
 	}
 }
 
 func TestStaffRoomTraffic(t *testing.T) {
 	c, srv := adminClient(t, Options{})
-	_, _, live := c.get("/staff-room/live?part=traffic")
-	mustContain(t, "stopped", live, "Traffic is stopped", `http-equiv="refresh"`)
-	form := url.Values{"users": {"2"}, "login": {"0"}, "search": {"3"}, "attendance": {"1"}, "report": {"0"}, "rate": {"0"}, "action": {"start"}}
-	if code, loc, _ := c.post("/staff-room/traffic", form); code != http.StatusSeeOther || !strings.Contains(loc, "Traffic+running") {
-		t.Fatalf("start: %d %q", code, loc)
+	if st := c.state(); st.Traffic.Running || len(st.Traffic.Actions) != 0 || st.Traffic.Mix["search"] != load.DefaultMix.Search || len(st.Actions) != 5 {
+		t.Errorf("stopped traffic: %+v, actions %v", st.Traffic, st.Actions)
 	}
-	waitFor(t, "searches from the built-in load", func() bool { return srv.searched.Load() > 20 })
-	_, _, live = c.get("/staff-room/live?part=traffic")
-	mustContain(t, "running", live, "req/s</strong> now", "<td>search</td>", "<td>attendance</td>")
-	if _, _, page := c.get("/staff-room"); !strings.Contains(page, `value="stop">Stop`) {
-		t.Error("no Stop button while running")
+	in := trafficIn{Action: "start", Users: 2, Mix: map[string]int{"search": 3, "attendance": 1}}
+	if code, msg := c.postJSON("/staff-room/api/traffic", in); code != 200 || !strings.HasPrefix(msg, "Traffic running") {
+		t.Fatalf("start: %d %q", code, msg)
 	}
-	if code, loc, _ := c.post("/staff-room/traffic", url.Values{"action": {"stop"}}); code != http.StatusSeeOther || !strings.Contains(loc, "stopped") {
-		t.Errorf("stop: %d %q", code, loc)
+	waitFor(t, "searches from the built-in load", func() bool { return srv.served(EndpointSearch)() > 20 })
+	st := c.state()
+	if !st.Traffic.Running || st.Traffic.Users != 2 || st.Traffic.Mix["search"] != 3 || st.Traffic.Mix["login"] != 0 || st.Traffic.Requests == 0 || len(st.Traffic.Actions) != 5 {
+		t.Errorf("running traffic: %+v", st.Traffic)
 	}
-	srv.staff.mu.Lock()
-	running := srv.staff.runner != nil
-	srv.staff.mu.Unlock()
-	if running {
+	if h := st.Hot[EndpointSearch]; h.Requests < 20 || h.BusyMS <= 0 {
+		t.Errorf("search counters %+v", h)
+	}
+	if code, msg := c.postJSON("/staff-room/api/traffic", trafficIn{Action: "stop"}); code != 200 || msg != "Traffic stopped." {
+		t.Errorf("stop: %d %q", code, msg)
+	}
+	if c.state().Traffic.Running {
 		t.Error("still running after stop")
 	}
 	// Saving settings without starting.
-	form.Set("action", "save")
-	if _, loc, _ := c.post("/staff-room/traffic", form); !strings.Contains(loc, "settings+saved") {
-		t.Errorf("save: %q", loc)
+	in.Action = "apply"
+	if _, msg := c.postJSON("/staff-room/api/traffic", in); !strings.HasPrefix(msg, "Traffic saved") || c.state().Traffic.Running {
+		t.Errorf("apply: %q", msg)
 	}
-	for _, bad := range []map[string]string{{"users": "0"}, {"users": "65"}, {"rate": "-1"}, {"search": "x"}, {"search": "0", "attendance": "0"}} {
-		f := url.Values{}
-		for k, v := range form {
-			f[k] = v
+	for _, bad := range []trafficIn{
+		{Action: "start", Users: 0, Mix: in.Mix}, {Action: "start", Users: 65, Mix: in.Mix}, {Action: "start", Users: 2, Rate: -1, Mix: in.Mix},
+		{Action: "start", Users: 2, Mix: map[string]int{"dance": 1}}, {Action: "start", Users: 2, Mix: map[string]int{"search": 0}},
+		{Action: "jump", Users: 2, Mix: in.Mix},
+	} {
+		if code, _ := c.postJSON("/staff-room/api/traffic", bad); code != http.StatusBadRequest {
+			t.Errorf("%+v: %d", bad, code)
 		}
-		for k, v := range bad {
-			f.Set(k, v)
+	}
+}
+
+// A scenario sets the traffic and its knobs and starts the load; it never swaps
+// versions. A manual traffic change forgets the scenario.
+func TestStaffRoomScenario(t *testing.T) {
+	c, srv := adminClient(t, Options{})
+	srv.reg.Search.Set("cached")
+	code, msg := c.postJSON("/staff-room/api/scenario", map[string]string{"name": "library"})
+	if code != 200 || !strings.HasPrefix(msg, "Library hour is playing") {
+		t.Fatalf("scenario: %d %q", code, msg)
+	}
+	st := c.state()
+	if st.Scenario != "library" || !st.Traffic.Running || st.Traffic.Users != 16 || st.Traffic.Mix["search"] != 8 || st.Knobs.Limit != 50 || st.Knobs.Scope != "college" {
+		t.Errorf("after library: scenario %q, traffic %+v, knobs %+v", st.Scenario, st.Traffic, st.Knobs)
+	}
+	if srv.reg.Search.Active().Name != "cached" {
+		t.Error("a scenario changed a version")
+	}
+	if len(st.Scenarios) != len(scenarios) || st.Scenarios[0].Label == "" || st.Scenarios[0].About == "" {
+		t.Errorf("scenarios in state: %+v", st.Scenarios)
+	}
+	c.postJSON("/staff-room/api/scenario", map[string]string{"name": "review"})
+	if st := c.state(); st.Knobs.Scope != "course" || st.Traffic.Mix["report"] != 5 {
+		t.Errorf("after review: %+v %+v", st.Knobs, st.Traffic.Mix)
+	}
+	c.postJSON("/staff-room/api/traffic", trafficIn{Action: "apply", Users: 3, Mix: map[string]int{"search": 1}})
+	if st := c.state(); st.Scenario != "" || st.Traffic.Users != 3 {
+		t.Errorf("manual change kept scenario %q", st.Scenario)
+	}
+	if code, _ := c.postJSON("/staff-room/api/scenario", map[string]string{"name": "party"}); code != http.StatusBadRequest {
+		t.Errorf("unknown scenario: %d", code)
+	}
+	// Every scenario is valid traffic, with a known busiest feature and its mix's top action.
+	for _, sc := range scenarios {
+		if _, err := load.ParseMix(sc.Mix.String()); err != nil || sc.Users < 1 || sc.Users > maxUsers || sc.Limit < 1 || sc.Limit > maxLimit {
+			t.Errorf("%s: %v", sc.Name, err)
 		}
-		if code, _, _ := c.post("/staff-room/traffic", f); code != http.StatusBadRequest {
-			t.Errorf("%v: %d", bad, code)
+		top := ""
+		for _, a := range load.Actions {
+			if top == "" || sc.Mix.Weight(a) > sc.Mix.Weight(load.Action(top)) {
+				top = string(a)
+			}
+		}
+		if sc.Busiest != top {
+			t.Errorf("%s: busiest %q, mix says %q", sc.Name, sc.Busiest, top)
 		}
 	}
 }
@@ -189,33 +375,31 @@ func TestStaffRoomReseed(t *testing.T) {
 	defer func() { dataSizes = []int{500, 5000, 50000} }()
 	c, srv := adminClient(t, Options{})
 	old := srv.corpus.Load()
-	if code, _, _ := c.post("/staff-room/reseed", url.Values{"students": {"123"}}); code != http.StatusBadRequest {
+	if code, _ := c.postJSON("/staff-room/api/reseed", map[string]int{"students": 123}); code != http.StatusBadRequest {
 		t.Errorf("odd size: %d", code)
 	}
-	if code, loc, _ := c.post("/staff-room/reseed", url.Values{"students": {"60"}}); code != http.StatusSeeOther || !strings.Contains(loc, "Reseeding") {
-		t.Fatalf("reseed: %d %q", code, loc)
+	if code, msg := c.postJSON("/staff-room/api/reseed", map[string]int{"students": 60}); code != 200 || !strings.HasPrefix(msg, "Reloading with 60") {
+		t.Fatalf("reseed: %d %q", code, msg)
 	}
-	waitFor(t, "the reseed", func() bool {
-		srv.staff.mu.Lock()
-		defer srv.staff.mu.Unlock()
-		return srv.staff.busy == ""
-	})
+	waitFor(t, "the reseed", func() bool { return c.state().Busy == "" })
 	var n int
 	srv.db.QueryRow(`SELECT COUNT(*) FROM students`).Scan(&n)
 	if n != 60 || srv.students.Load() != 60 || srv.corpus.Load() == old {
 		t.Errorf("after reseed: %d students, counter %d, corpus replaced %v", n, srv.students.Load(), srv.corpus.Load() != old)
 	}
-	_, _, live := c.get("/staff-room/live?part=data")
-	mustContain(t, "data frame", live, "holds 60 students", "last reseed took")
+	if st := c.state(); st.Students != 60 || !st.Reseed.Finished || st.Reseed.Pct != 100 || st.Reseed.Seconds <= 0 || st.Reseed.Err != "" {
+		t.Errorf("state after reseed: %d students, %+v", st.Students, st.Reseed)
+	}
 	_, _, login := c.get("/login")
 	mustContain(t, "login page accounts", login, "s0060")
-	// The admin stays logged in; a student session for a student that still exists stays too.
+	// The admin stays logged in.
 	if code, _, _ := c.get("/staff-room"); code != 200 {
 		t.Errorf("admin logged out by the reseed: %d", code)
 	}
 }
 
-// While a reseed holds the data, other pages answer 503 and the Staff Room still works.
+// While a reseed holds the data, other pages answer 503 and the Staff Room still
+// works; changes wait (409).
 func TestReseedGate(t *testing.T) {
 	c, srv := adminClient(t, Options{})
 	srv.reseeding.Store(true)
@@ -223,29 +407,28 @@ func TestReseedGate(t *testing.T) {
 	if code, _, body := c.get("/"); code != http.StatusServiceUnavailable || !strings.Contains(body, "reloading its data") {
 		t.Errorf("notice board during reseed: %d", code)
 	}
-	if code, _, _ := c.get("/staff-room/live?part=data"); code != 200 {
-		t.Errorf("staff room during reseed: %d", code)
-	}
-	if code, _, _ := c.get("/static/style.css"); code != 200 {
+	c.state() // fails the test unless 200
+	if code, _, _ := c.get("/static/staffroom/app.js"); code != 200 {
 		t.Errorf("static during reseed: %d", code)
 	}
 	srv.staff.mu.Lock()
 	srv.staff.busy = busyReseed
 	srv.staff.mu.Unlock()
-	for path, f := range map[string]url.Values{
-		"/staff-room/knobs":   {"cost": {"9"}, "limit": {"3"}, "scope": {"course"}},
-		"/staff-room/reseed":  {"students": {"500"}},
-		"/staff-room/compare": {"pair": {"search:naive:optimized"}, "settle": {"0"}, "run": {"5"}},
-		"/staff-room/traffic": {"users": {"2"}, "login": {"0"}, "search": {"1"}, "attendance": {"0"}, "report": {"0"}, "rate": {"0"}, "action": {"start"}},
+	for path, in := range map[string]any{
+		"knobs":    knobs{Cost: 9, Limit: 3, Scope: "course"},
+		"reseed":   map[string]int{"students": 500},
+		"race":     raceIn{Slot: "search", A: "naive", B: "optimized", Run: 5},
+		"traffic":  trafficIn{Action: "start", Users: 2, Mix: map[string]int{"search": 1}},
+		"scenario": map[string]string{"name": "quiet"},
 	} {
-		if _, loc, _ := c.post(path, f); !strings.Contains(loc, "reseed+is") {
-			t.Errorf("%s while busy: %q", path, loc)
+		if code, msg := c.postJSON("/staff-room/api/"+path, in); code != http.StatusConflict || !strings.Contains(msg, "reseed") {
+			t.Errorf("%s while busy: %d %q", path, code, msg)
 		}
 	}
 }
 
 // fakeEcoBPF answers like the agent for On Campus's pid: each search costs Naive
-// 2 J and Optimized 0.5 J, so a variant's joules follow its searches, as they do
+// 2 J and Optimized 0.5 J, so a version's joules follow its searches, as they do
 // for the real agent. Charging per window second instead made the winner depend on
 // how many requests each 1 s phase got, which swings 5x under -race on CI runners.
 type fakeEcoBPF struct {
@@ -319,12 +502,44 @@ func (f *fakeEcoBPF) Functions(ctx context.Context, q api.Query) (api.FunctionsR
 	for _, v := range search.Variants()[:2] {
 		fn := "github.com/AkileshD/Eco-BPF-real-/demo/app/search." + map[string]string{"naive": "rankNaive", "optimized": "rankOptimized"}[v.Name]
 		bill[fn] = fakePrice[v.Name] * searches
-		r.Functions = append(r.Functions, api.Function{Function: fn, PID: q.PID, TotalJ: bill[fn]})
+		r.Functions = append(r.Functions, api.Function{Function: fn, PID: q.PID, TotalJ: bill[fn], SelfJ: bill[fn]})
 	}
 	return r, nil
 }
 
-func TestStaffRoomCompare(t *testing.T) {
+// The live gauges: CPU from the OS, and watts per feature from EcoBPF.
+func TestStaffRoomLiveEnergy(t *testing.T) {
+	eco := &fakeEcoBPF{}
+	c, srv := adminClient(t, Options{Energy: eco, EnergyURL: "http://fake"})
+	eco.watch(t, srv.served(EndpointSearch))
+	st := newClientURL(t, c.base)
+	st.login(store.StudentUser(1), store.StudentPassword)
+	for i := 0; i < 5; i++ {
+		st.get("/search?q=binary+trees")
+	}
+	time.Sleep(10 * time.Millisecond) // let the fake sample the counter
+	s := c.state()
+	if !s.Energy.OK || s.Energy.Text != "EcoBPF ok: mock energy, cpu-clock sampling" || s.Live == nil {
+		t.Fatalf("energy %+v, live %+v", s.Energy, s.Live)
+	}
+	// 5 Naive searches at 2 J over the 5 s window = 2 W.
+	if w := s.Live.Slots["search"]; w < 1.9 || w > 2.1 || s.Live.Slots["report"] != 0 || s.Live.AppW < w || len(s.Live.Top) == 0 || s.Live.Top[0].Function != "search.rankNaive" {
+		t.Errorf("live energy %+v", s.Live)
+	}
+	if s.Cores < 1 || (s.CPUS <= 0 && processCPUWorks()) {
+		t.Errorf("cores %d, cpu %v s", s.Cores, s.CPUS)
+	}
+	eco.mu.Lock()
+	eco.down = true
+	eco.mu.Unlock()
+	if s := c.state(); s.Energy.OK || s.Energy.Text != "EcoBPF not running" || s.Live != nil {
+		t.Errorf("down: %+v %+v", s.Energy, s.Live)
+	}
+}
+
+func processCPUWorks() bool { _, ok := processCPU(); return ok }
+
+func TestStaffRoomRace(t *testing.T) {
 	minRun = 1
 	defer func() { minRun = 5 }()
 	eco := &fakeEcoBPF{}
@@ -335,26 +550,23 @@ func TestStaffRoomCompare(t *testing.T) {
 	srv.staff.mu.Lock()
 	srv.staff.traffic.Mix = load.Mix{Search: 1}
 	srv.staff.mu.Unlock()
-	_, _, page := c.get("/staff-room")
-	mustContain(t, "status", page, "EcoBPF ok: mock energy, cpu-clock sampling")
 
 	srv.reg.Search.Set("cached")
-	code, loc, _ := c.post("/staff-room/compare", url.Values{"pair": {"search:naive:optimized"}, "settle": {"0"}, "run": {"1"}})
-	if code != http.StatusSeeOther || !strings.Contains(loc, "Compare+started") {
-		t.Fatalf("compare: %d %q", code, loc)
+	code, msg := c.postJSON("/staff-room/api/race", raceIn{Slot: "search", A: "naive", B: "optimized", Settle: 0, Run: 1})
+	if code != 200 || !strings.HasPrefix(msg, "Race started") {
+		t.Fatalf("race: %d %q", code, msg)
 	}
-	// Variant swaps and new long tasks wait for it.
-	if _, loc, _ := c.post("/staff-room/variant", url.Values{"slot": {"search"}, "variant": {"naive"}}); !strings.Contains(loc, "Compare+is+running") {
-		t.Errorf("swap during compare: %q", loc)
+	// Swaps and new long tasks wait for it.
+	if code, msg := c.postJSON("/staff-room/api/variant", map[string]string{"slot": "search", "variant": "naive"}); code != http.StatusConflict || !strings.Contains(msg, "race is running") {
+		t.Errorf("swap during race: %d %q", code, msg)
 	}
-	if _, loc, _ := c.post("/staff-room/traffic", url.Values{"action": {"stop"}}); !strings.Contains(loc, "cancel+it+first") {
-		t.Errorf("stop during compare: %q", loc)
+	if code, _ := c.postJSON("/staff-room/api/traffic", trafficIn{Action: "stop"}); code != http.StatusConflict {
+		t.Errorf("stop during race: %d", code)
 	}
-	_, _, live := c.get("/staff-room/live?part=compare")
-	if !strings.Contains(live, "Running:") && !strings.Contains(live, "Winner") {
-		t.Errorf("live frame during compare:\n%s", live)
+	if st := c.state(); st.Busy != "race" || !st.Compare.Running || st.Compare.Pair != "search:naive:optimized" {
+		t.Errorf("state during race: busy %q, %+v", st.Busy, st.Compare)
 	}
-	waitFor(t, "the compare", func() bool {
+	waitFor(t, "the race", func() bool {
 		srv.staff.mu.Lock()
 		defer srv.staff.mu.Unlock()
 		return srv.staff.cmp.Result != nil || srv.staff.cmp.Err != ""
@@ -366,24 +578,31 @@ func TestStaffRoomCompare(t *testing.T) {
 		t.Fatal(cerr)
 	}
 	if running {
-		t.Error("traffic started for the compare is still running")
+		t.Error("traffic started for the race is still running")
 	}
 	if srv.reg.Search.Active().Name != "cached" {
-		t.Errorf("compare left %s active", srv.reg.Search.Active().Name)
+		t.Errorf("race left %s active", srv.reg.Search.Active().Name)
 	}
 	for i, p := range res.Phases {
-		if p.Requests == 0 || !p.HaveEnergy || p.JPerRequest <= 0 {
+		if p.Requests == 0 || !p.HaveEnergy || p.JPerRequest <= 0 || p.MsPerRequest <= 0 {
 			t.Errorf("phase %d: %+v", i, p)
 		}
 		// J/request is the fake's energy over the window ÷ the app's searches in it.
-		// Each phase asks EcoBPF once, so query i is phase i.
+		// Each phase asks EcoBPF once, so race query i is phase i (the state's live
+		// gauge asks too, always for liveWindow).
 		eco.mu.Lock()
-		billed := eco.billed[i][p.Variant.Func]
+		var raceBills []map[string]float64
+		for k, q := range eco.queries {
+			if q.Window != liveWindow {
+				raceBills = append(raceBills, eco.billed[k])
+			}
+		}
+		billed := raceBills[i][p.Variant.Func]
 		eco.mu.Unlock()
 		if p.EnergyJ != billed || p.JPerRequest != p.EnergyJ/p.WindowRequests {
 			t.Errorf("%s: %v J over %v searches = %v J/request, fake billed %v J", p.Variant.Name, p.EnergyJ, p.WindowRequests, p.JPerRequest, billed)
 		}
-		// The fake counts searches every 2 ms, Compare every 100 ms, so the price comes
+		// The fake counts searches every 2 ms, the race every 100 ms, so the price comes
 		// back close to, not exactly, the fake's.
 		if price := fakePrice[p.Variant.Name]; p.JPerRequest < price/1.5 || p.JPerRequest > price*1.5 {
 			t.Errorf("%s: %v J/request, fake price %v", p.Variant.Name, p.JPerRequest, price)
@@ -397,157 +616,117 @@ func TestStaffRoomCompare(t *testing.T) {
 			t.Errorf("query for pid %d, want On Campus's %d", q.PID, os.Getpid())
 		}
 	}
-	_, _, live = c.get("/staff-room/live?part=compare")
-	mustContain(t, "result frame", live, "Winner: <strong>Optimized</strong>", "search.rankNaive", "J / request", "Search ranking")
 
-	// The public status shows the result and Compare's own swaps.
-	st, _ := getStatus(t, c.base)
-	if l := st.Compare.Last; l == nil || l.Winner != "Optimized" || len(l.Phases) != 2 || l.Phases[0].Variant.Name != "naive" || l.Phases[1].JPerRequest <= 0 || st.Compare.Running {
-		t.Errorf("status compare: %+v", st.Compare)
+	// The state (and the public status) show the result and the race's own swaps.
+	st := c.state()
+	if l := st.Compare.Last; l == nil || l.Winner != "Optimized" || len(l.Phases) != 2 || l.Phases[0].Variant.Name != "naive" ||
+		l.Phases[1].JPerRequest <= 0 || l.Phases[1].MSPerReq <= 0 || st.Compare.Running || st.Busy != "" {
+		t.Errorf("state race: %+v", st.Compare)
 	}
-	byCompare := 0
+	byRace := 0
 	for _, w := range st.Swaps {
 		if w.By == "compare" {
-			byCompare++
+			byRace++
 		}
 	}
-	if byCompare != 3 { // cached → naive → optimized → cached
-		t.Errorf("compare swaps: %+v", st.Swaps)
+	if byRace != 3 { // cached → naive → optimized → cached
+		t.Errorf("race swaps: %+v", st.Swaps)
 	}
 
-	// A mix without searches cannot compare search variants.
+	// A mix without searches cannot race search versions.
 	srv.staff.mu.Lock()
 	srv.staff.traffic.Mix.Search = 0
+	srv.staff.traffic.Mix.Report = 1
 	srv.staff.mu.Unlock()
-	if _, loc, _ := c.post("/staff-room/compare", url.Values{"pair": {"search:naive:cached"}, "settle": {"0"}, "run": {"1"}}); !strings.Contains(loc, "sends+no+search") {
-		t.Errorf("no searches: %q", loc)
+	if code, msg := c.postJSON("/staff-room/api/race", raceIn{Slot: "search", A: "naive", B: "cached", Run: 1}); code != http.StatusConflict || !strings.Contains(msg, "sends no search") {
+		t.Errorf("no searches: %d %q", code, msg)
 	}
-	for _, f := range []url.Values{{"pair": {"nope:a:b"}, "settle": {"0"}, "run": {"5"}}, {"pair": {"search:naive"}, "settle": {"0"}, "run": {"5"}},
-		{"pair": {"search:naive:cached"}, "settle": {"31"}, "run": {"5"}}, {"pair": {"search:naive:cached"}, "settle": {"1"}, "run": {"0"}}} {
-		if code, _, _ := c.post("/staff-room/compare", f); code != http.StatusBadRequest {
-			t.Errorf("%v: %d", f, code)
+	for _, in := range []raceIn{{Slot: "nope", A: "a", B: "b", Run: 5}, {Slot: "search", A: "naive", B: "naive", Run: 5},
+		{Slot: "search", A: "naive", B: "nope", Run: 5}, {Slot: "search", A: "naive", B: "cached", Settle: 31, Run: 5},
+		{Slot: "search", A: "naive", B: "cached", Settle: 1, Run: 0}} {
+		if code, _ := c.postJSON("/staff-room/api/race", in); code != http.StatusBadRequest {
+			t.Errorf("%+v: %d", in, code)
 		}
 	}
 }
 
-// EcoBPF down: the page says so, a Compare still runs and reports app-side numbers.
+// EcoBPF down: the state says so, a race still runs and reports app-side numbers.
 func TestStaffRoomEcoBPFDown(t *testing.T) {
 	minRun = 1
 	defer func() { minRun = 5 }()
 	eco := &fakeEcoBPF{down: true}
 	c, srv := adminClient(t, Options{Energy: eco})
-	_, _, page := c.get("/staff-room")
-	mustContain(t, "down", page, "EcoBPF not running", "everything else here still works")
-	// Course reports only: with the default mix (1 report in 10, college scope) a 1 s
+	if st := c.state(); st.Energy.OK || st.Energy.Text != "EcoBPF not running" {
+		t.Errorf("energy %+v", st.Energy)
+	}
+	// Course reports only: with the default mix (1 report in 12, college scope) a 1 s
 	// phase on a slow CI runner could end before any report finished.
 	srv.courseOnly.Store(true)
 	srv.staff.mu.Lock()
 	srv.staff.traffic.Mix = load.Mix{Report: 1}
 	srv.staff.mu.Unlock()
-	c.post("/staff-room/compare", url.Values{"pair": {"report:rowbyrow:batched"}, "settle": {"0"}, "run": {"1"}})
-	waitFor(t, "the compare", func() bool {
-		srv.staff.mu.Lock()
-		defer srv.staff.mu.Unlock()
-		return srv.staff.cmp.Result != nil
-	})
-	_, _, live := c.get("/staff-room/live?part=compare")
-	mustContain(t, "no winner", live, "No winner", "EcoBPF not running: connection refused")
-	srv.staff.mu.Lock()
-	res := srv.staff.cmp.Result
-	srv.staff.mu.Unlock()
-	if res.Phases[0].Requests == 0 || res.Phases[1].Requests == 0 {
-		t.Errorf("report phases served nothing: %+v", res.Phases)
+	if code, msg := c.postJSON("/staff-room/api/race", raceIn{Slot: "report", A: "rowbyrow", B: "batched", Run: 1}); code != 200 {
+		t.Fatalf("race: %d %q", code, msg)
+	}
+	waitFor(t, "the race", func() bool { return c.state().Compare.Last != nil })
+	l := c.state().Compare.Last
+	if l.Winner != "" || !strings.Contains(l.Note, "No winner") || !strings.Contains(l.Phases[0].Note, "EcoBPF not running: connection refused") {
+		t.Errorf("result %+v", l)
+	}
+	if l.Phases[0].Requests == 0 || l.Phases[1].Requests == 0 || l.Phases[0].MSPerReq <= 0 {
+		t.Errorf("report phases served nothing: %+v", l.Phases)
 	}
 }
 
-func TestStaffRoomCancelCompare(t *testing.T) {
+func TestStaffRoomCancelRace(t *testing.T) {
 	c, srv := adminClient(t, Options{Energy: &fakeEcoBPF{}})
-	c.post("/staff-room/compare", url.Values{"pair": {"search:naive:optimized"}, "settle": {"5"}, "run": {"20"}})
-	if _, loc, _ := c.post("/staff-room/compare/cancel", url.Values{}); !strings.Contains(loc, "cancelled") {
-		t.Errorf("cancel: %q", loc)
+	if _, msg := c.postJSON("/staff-room/api/race/cancel", nil); msg != "No race is running." {
+		t.Errorf("cancel with nothing running: %q", msg)
 	}
-	waitFor(t, "the cancel", func() bool {
-		srv.staff.mu.Lock()
-		defer srv.staff.mu.Unlock()
-		return !srv.staff.cmp.Running
-	})
-	_, _, live := c.get("/staff-room/live?part=compare")
-	mustContain(t, "cancelled", live, "Compare stopped: context canceled")
-}
-
-func TestJoules(t *testing.T) {
-	for j, want := range map[float64]string{0: "0 J", 2.5: "2.500 J", 0.0123: "12.300 mJ", 4.2e-6: "4.200 µJ"} {
-		if got := joules(j); got != want {
-			t.Errorf("joules(%v) = %q, want %q", j, got, want)
-		}
+	c.postJSON("/staff-room/api/race", raceIn{Slot: "search", A: "naive", B: "optimized", Settle: 5, Run: 20})
+	if _, msg := c.postJSON("/staff-room/api/race/cancel", nil); msg != "Race stopped." {
+		t.Errorf("cancel: %q", msg)
+	}
+	waitFor(t, "the cancel", func() bool { return !c.state().Compare.Running })
+	if st := c.state(); st.Compare.Error != "context canceled" || st.Busy != "" || srv.reg.Search.Active().Name != "naive" {
+		t.Errorf("after cancel: %+v", st.Compare)
 	}
 }
 
-// The data frame while a reseed runs: a progress bar, and "saving" on the last step.
-func TestReseedProgressFrame(t *testing.T) {
+// The reseed progress in the state, and a failed reseed.
+func TestReseedProgressState(t *testing.T) {
 	c, srv := adminClient(t, Options{})
 	srv.staff.mu.Lock()
 	srv.staff.busy = busyReseed
 	srv.staff.reseed.Target, srv.staff.reseed.Done, srv.staff.reseed.Total = 5000, 5020, 5021
 	srv.staff.reseed.Started = time.Now()
 	srv.staff.mu.Unlock()
-	_, _, live := c.get("/staff-room/live?part=data")
-	mustContain(t, "reseed frame", live, `<progress max="100" value="99">`, "99%, saving to disk", "answer 503")
+	if st := c.state(); st.Busy != "reseed" || st.Reseed.Pct != 99 || st.Reseed.Finished || st.Reseed.Target != 5000 {
+		t.Errorf("reseed state %q %+v", st.Busy, st.Reseed)
+	}
 	srv.staff.mu.Lock()
 	srv.staff.busy = ""
 	srv.staff.reseed.Err = "disk full"
+	srv.staff.reseed.Finished = time.Now()
 	srv.staff.mu.Unlock()
-	_, _, live = c.get("/staff-room/live?part=data")
-	mustContain(t, "failed reseed", live, "Reseed failed: disk full")
+	if st := c.state(); st.Reseed.Err != "disk full" || !st.Reseed.Finished {
+		t.Errorf("failed reseed state %+v", st.Reseed)
+	}
 }
 
-// M1: the page outside the live frames went stale after a reseed or Compare. Each frame
-// carries the state the page was rendered with and reloads the page when it changed.
-func TestStaffRoomStaleFrames(t *testing.T) {
-	c, srv := adminClient(t, Options{})
-	_, _, page := c.get("/staff-room")
-	m := regexp.MustCompile(`live\?part=data&amp;v=([^"]+)"`).FindStringSubmatch(page)
-	if m == nil {
-		t.Fatal("data frame has no state token")
-	}
-	v := html.UnescapeString(m[1])
-	frame := func() string {
-		_, _, body := c.get("/staff-room/live?part=data&v=" + url.QueryEscape(v))
-		return body
-	}
-	if f := frame(); strings.Contains(f, "top.location.replace") {
-		t.Fatal("fresh page reported stale")
-	}
-	// A busy flag the page didn't show (a reseed started elsewhere or finished).
-	srv.staff.mu.Lock()
-	srv.staff.busy = busyReseed
-	srv.staff.mu.Unlock()
-	mustContain(t, "busy changed", frame(), "top.location.replace", `target="_top"`)
-	srv.staff.mu.Lock()
-	srv.staff.busy = ""
-	srv.staff.mu.Unlock()
-	if strings.Contains(frame(), "top.location.replace") {
-		t.Error("stale after the state went back")
-	}
-	// The student count (data-size radio).
-	old := srv.students.Load()
-	srv.students.Store(old + 1)
-	mustContain(t, "students changed", frame(), "top.location.replace")
-	srv.students.Store(old)
-	// The active variant (a Compare swaps them).
-	sw := srv.reg.Switches()[0]
-	was := sw.Active().Name
-	for _, vr := range sw.Variants() {
-		if vr.Name != was {
-			if err := sw.Set(vr.Name); err != nil {
-				t.Fatal(err)
-			}
-			break
+// The page's pure helpers (static/staffroom/logic.js), checked with node like the
+// dashboard's logic.js. CI sets ECOBPF_REQUIRE_NODE=1, so a missing node fails there.
+func TestStaffRoomLogicJS(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		if os.Getenv("ECOBPF_REQUIRE_NODE") == "1" {
+			t.Fatal("node not found and ECOBPF_REQUIRE_NODE=1")
 		}
+		t.Skip("node not installed")
 	}
-	mustContain(t, "variant changed", frame(), "top.location.replace")
-	// No token (an old page or a direct visit): never stale.
-	if _, _, body := c.get("/staff-room/live?part=data"); strings.Contains(body, "top.location.replace") {
-		t.Error("frame without a token reported stale")
+	out, err := exec.Command(node, "staffroom_logic_test.js").CombinedOutput()
+	if err != nil {
+		t.Fatalf("staffroom_logic_test.js: %v\n%s", err, out)
 	}
+	t.Logf("%s", out)
 }

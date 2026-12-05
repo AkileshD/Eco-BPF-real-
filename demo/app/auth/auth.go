@@ -1,6 +1,10 @@
 // Package auth is On Campus login: bcrypt password checks and in-memory sessions.
 //
-// Hot function: CheckPassword (bcrypt; the CPU spike of a login).
+// Hot function: the password check (bcrypt; the CPU spike of a login), in two
+// compiled-in versions (see Variants):
+//   - CheckPassword (check_password.go): one bcrypt comparison.
+//   - checkEveryCore (check_everycore.go): the same comparison again on every other
+//     core, ignored (energy-redundant).
 package auth
 
 import (
@@ -32,16 +36,8 @@ func Hash(password string, cost int) (string, error) {
 	return string(b), err
 }
 
-// CheckPassword reports whether password matches hash. This is the hot function of
-// a login: bcrypt is slow on purpose, so its cost shows up as a clear spike.
-//
-// go:noinline keeps it a frame of its own in every build, so EcoBPF can name it
-// (an inlined function is attributed to its caller).
-//
-//go:noinline
-func CheckPassword(hash, password string) bool {
-	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
-}
+// CheckFunc is the signature every password-check version implements (see Variants).
+type CheckFunc func(hash, password string) bool
 
 // User is a logged-in account.
 type User struct {
@@ -52,8 +48,13 @@ type User struct {
 	StudentID int // 0 for staff
 }
 
-// Login looks up username and checks password.
+// Login looks up username and checks password with CheckPassword.
 func Login(db *sql.DB, username, password string) (User, error) {
+	return LoginWith(db, username, password, CheckPassword)
+}
+
+// LoginWith is Login with the password check given (the Staff Room's active variant).
+func LoginWith(db *sql.DB, username, password string, check CheckFunc) (User, error) {
 	var u User
 	var hash string
 	var sid sql.NullInt64
@@ -66,7 +67,7 @@ func Login(db *sql.DB, username, password string) (User, error) {
 	if err != nil {
 		return User{}, err
 	}
-	if !CheckPassword(hash, password) {
+	if !check(hash, password) {
 		return User{}, ErrBadLogin
 	}
 	u.StudentID = int(sid.Int64)

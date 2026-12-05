@@ -3,7 +3,6 @@ package web
 import (
 	"encoding/json"
 	"net/http"
-	"net/url"
 	"os"
 	"testing"
 	"time"
@@ -34,17 +33,23 @@ func TestStatusJSON(t *testing.T) {
 	if h.Get("Access-Control-Allow-Origin") != "*" || h.Get("Content-Type") != "application/json" {
 		t.Errorf("headers: %v", h)
 	}
-	if st.App != "On Campus" || st.PID != os.Getpid() || len(st.Slots) != 2 || len(st.Swaps) != 0 || st.Compare.Last != nil || st.Compare.Running {
+	if st.App != "On Campus" || st.PID != os.Getpid() || len(st.Slots) != 5 || len(st.Swaps) != 0 || st.Compare.Last != nil || st.Compare.Running {
 		t.Fatalf("fresh status: %+v", st)
 	}
-	if s := st.Slots[0]; s.Name != "search" || s.Endpoint != EndpointSearch || s.Active.Name != "naive" || len(s.Variants) != 3 || s.Active.Func == "" {
+	if s := st.Slots[2]; s.Name != "search" || s.Endpoint != EndpointSearch || s.Active.Name != "naive" || len(s.Variants) != 5 || s.Active.Func == "" ||
+		s.Active.Kind != "baseline" || s.Variants[3].Kind != "redundant" || len(s.Variants[3].Helpers) != 1 || s.Variants[3].File != "rank_allcores.go" {
 		t.Errorf("search slot: %+v", s)
+	}
+	for i, name := range []string{"notices", "login", "search", "attendance", "report"} {
+		if st.Slots[i].Name != name || st.Slots[i].Endpoint != name {
+			t.Errorf("slot %d: %s (endpoint %s), want %s", i, st.Slots[i].Name, st.Slots[i].Endpoint, name)
+		}
 	}
 
 	c := newClient(t, ts)
 	c.login("admin", "admin")
-	c.post("/staff-room/variant", url.Values{"slot": {"report"}, "variant": {"batched"}})
-	c.post("/staff-room/variant", url.Values{"slot": {"report"}, "variant": {"batched"}}) // no change: not logged
+	c.postJSON("/staff-room/api/variant", map[string]string{"slot": "report", "variant": "batched"})
+	c.postJSON("/staff-room/api/variant", map[string]string{"slot": "report", "variant": "batched"}) // no change: not logged
 	st, _ = getStatus(t, ts.URL)
 	if len(st.Swaps) != 1 {
 		t.Fatalf("swaps: %+v", st.Swaps)
@@ -52,8 +57,8 @@ func TestStatusJSON(t *testing.T) {
 	if w := st.Swaps[0]; w.Slot != "report" || w.From != "Row-by-row" || w.To != "Batched" || w.By != "staff-room" || w.Func != srv.reg.Report.Active().Func || time.Since(w.Time) > time.Minute {
 		t.Errorf("swap: %+v", w)
 	}
-	if st.Slots[1].Active.Name != "batched" {
-		t.Errorf("report active: %+v", st.Slots[1].Active)
+	if st.Slots[4].Active.Name != "batched" {
+		t.Errorf("report active: %+v", st.Slots[4].Active)
 	}
 
 	srv.reseeding.Store(true)

@@ -14,7 +14,7 @@ import (
 // TestVariantsNotInlined guards the //go:noinline convention (M1). EcoBPF names the
 // function whose frame a sample lands in; an inlined variant has no frame of its own,
 // so its energy would go to the caller and Compare would find nothing. For every
-// registered variant it checks that
+// registered variant, and every goroutine helper of one, it checks that
 //   - the compiler does not consider the function inlinable (go build -gcflags=-m), and
 //   - the On Campus binary has it as a text symbol under the name EcoBPF reports
 //     (go tool nm), i.e. variant.Info.Func.
@@ -27,9 +27,10 @@ func TestVariantsNotInlined(t *testing.T) {
 	for _, sw := range web.NewRegistry().Switches() {
 		for _, v := range sw.Variants() {
 			funcs = append(funcs, v.Func)
+			funcs = append(funcs, v.Helpers...) // goroutine helpers are named by EcoBPF too (M2)
 		}
 	}
-	if len(funcs) < 5 {
+	if len(funcs) < 20 {
 		t.Fatalf("only %d variants registered: %v", len(funcs), funcs)
 	}
 

@@ -145,7 +145,7 @@ func TestVariantsAgree(t *testing.T) {
 
 func TestVariantsList(t *testing.T) {
 	vs := Variants()
-	if len(vs) != 2 || vs[0].Name != "rowbyrow" || vs[1].Name != "batched" {
+	if len(vs) != 3 || vs[0].Name != "rowbyrow" || vs[1].Name != "batched" || vs[2].Name != "rebuildall" {
 		t.Fatalf("variants %+v", vs)
 	}
 	for _, v := range vs {

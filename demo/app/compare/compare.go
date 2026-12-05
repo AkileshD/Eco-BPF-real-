@@ -10,9 +10,13 @@
 // end, and the counter samples are interpolated to it).
 //
 // Only the variant's own function is counted (its inclusive total, which takes in
-// what it calls, such as SQLite for a report), so the HTTP and template work that
-// every variant shares does not blur the difference. Every joule figure is an
-// estimate.
+// what it calls, such as SQLite for a report), plus the helpers it runs on its own
+// goroutines (variant.Info.Helpers: a goroutine's stack does not hold the variant's
+// frame), so the HTTP and template work that every variant shares does not blur the
+// difference. Every joule figure is an estimate.
+//
+// Each phase also reports the time per request spent in the variant (from the app's
+// own timer, Config.Busy), so a Race shows speed next to energy.
 package compare
 
 import (
@@ -62,15 +66,16 @@ const (
 
 // Config is one comparison.
 type Config struct {
-	Switch      variant.Switch // the hot function's slot
-	A, B        string         // variant names, run in this order
-	Settle, Run time.Duration  // per variant; zero = the defaults
-	Count       func() uint64  // requests the app counted for Switch.Endpoint()
-	API         EnergyAPI      // nil: no joules (the result says so)
-	PID         uint32         // On Campus's process id, as EcoBPF sees it
-	Step        time.Duration  // counter sampling step; zero = DefaultStep
-	Clock       Clock          // nil = the real clock
-	Progress    func(Status)   // optional
+	Switch      variant.Switch       // the hot function's slot
+	A, B        string               // variant names, run in this order
+	Settle, Run time.Duration        // per variant; zero = the defaults
+	Count       func() uint64        // requests the app counted for Switch.Endpoint()
+	Busy        func() time.Duration // optional: time the app spent in the hot function, summed
+	API         EnergyAPI            // nil: no joules (the result says so)
+	PID         uint32               // On Campus's process id, as EcoBPF sees it
+	Step        time.Duration        // counter sampling step; zero = DefaultStep
+	Clock       Clock                // nil = the real clock
+	Progress    func(Status)         // optional
 }
 
 // Status is what a running comparison is doing.
@@ -83,10 +88,11 @@ type Status struct {
 
 // Phase is one variant's run.
 type Phase struct {
-	Variant   variant.Info
-	Requests  uint64  // the app's count during the measured run
-	Seconds   float64 // length of the measured run
-	ReqPerSec float64
+	Variant      variant.Info
+	Requests     uint64  // the app's count during the measured run
+	Seconds      float64 // length of the measured run
+	ReqPerSec    float64
+	MsPerRequest float64 // mean time in the variant per request during the run (needs Config.Busy); 0 if unknown
 
 	HaveEnergy     bool       // EcoBPF answered for this run
 	Window         api.Window // the intervals EcoBPF summed
@@ -153,10 +159,11 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 	return res, nil
 }
 
-// point is one sample of the app's request counter.
+// point is one sample of the app's request counter (and busy time).
 type point struct {
-	t time.Time
-	n uint64
+	t    time.Time
+	n    uint64
+	busy time.Duration
 }
 
 // countAt is the counter at t, linear between samples and clamped to the ends.
@@ -187,8 +194,12 @@ func runPhase(ctx context.Context, cfg Config, num int, name string) (Phase, err
 	}
 	p := Phase{Variant: cfg.Switch.Active()}
 	clock := cfg.Clock
-	series := []point{{clock.Now(), cfg.Count()}}
-	sample := func() { series = append(series, point{clock.Now(), cfg.Count()}) }
+	busy := cfg.Busy
+	if busy == nil {
+		busy = func() time.Duration { return 0 }
+	}
+	series := []point{{clock.Now(), cfg.Count(), busy()}}
+	sample := func() { series = append(series, point{clock.Now(), cfg.Count(), busy()}) }
 	report := func(stage string, left time.Duration) {
 		if cfg.Progress != nil {
 			cfg.Progress(Status{Phase: num, Variant: p.Variant.Label, Stage: stage, Left: max(left, 0)})
@@ -218,6 +229,9 @@ func runPhase(ctx context.Context, cfg Config, num int, name string) (Phase, err
 	p.Seconds = last.t.Sub(first.t).Seconds()
 	if p.Seconds > 0 {
 		p.ReqPerSec = float64(p.Requests) / p.Seconds
+	}
+	if p.Requests > 0 && last.busy > first.busy {
+		p.MsPerRequest = float64(last.busy-first.busy) / float64(time.Millisecond) / float64(p.Requests)
 	}
 	if cfg.API == nil {
 		p.Note = "EcoBPF is not configured, so there are no joules."
@@ -271,7 +285,7 @@ func runPhase(ctx context.Context, cfg Config, num int, name string) (Phase, err
 	p.HaveEnergy = true
 	p.Window = resp.Window
 	for _, f := range resp.Functions {
-		if f.Function == p.Variant.Func && f.PID == cfg.PID {
+		if p.Variant.Owns(f.Function) && f.PID == cfg.PID {
 			p.EnergyJ += f.TotalJ
 		}
 	}

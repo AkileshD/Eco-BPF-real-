@@ -17,8 +17,8 @@ func two() string { return "two" }
 
 func newTestSlot() *Slot[fn] {
 	return NewSlot("demo", "Demo function", "demo",
-		Variant[fn]{Name: "one", Label: "One", Fn: one, File: "one.go", Source: "func one"},
-		Variant[fn]{Name: "two", Label: "Two", Fn: two})
+		Variant[fn]{Name: "one", Label: "One", Kind: KindBaseline, Fn: one, File: "one.go", Source: "func one"},
+		Variant[fn]{Name: "two", Label: "Two", Kind: KindRedundant, Fn: two, Helpers: []any{one}})
 }
 
 func TestSlot(t *testing.T) {
@@ -39,9 +39,21 @@ func TestSlot(t *testing.T) {
 	if len(infos) != 2 || infos[0].Func != "github.com/AkileshD/Eco-BPF-real-/demo/app/variant.one" || infos[0].Short() != "variant.one" {
 		t.Errorf("infos %+v", infos)
 	}
+	if infos[0].Kind != KindBaseline || len(infos[0].Helpers) != 0 || infos[1].Kind != KindRedundant ||
+		len(infos[1].Helpers) != 1 || infos[1].Helpers[0] != infos[0].Func {
+		t.Errorf("kinds and helpers %+v", infos)
+	}
 	infos[0].Name = "changed"
-	if s.Variants()[0].Name != "one" {
-		t.Error("Variants returned the slot's own slice")
+	infos[1].Helpers[0] = "changed"
+	if v := s.Variants(); v[0].Name != "one" || v[1].Helpers[0] != infos[0].Func {
+		t.Error("Variants returned the slot's own slices")
+	}
+	// Owns: the function and its helpers, nothing else.
+	two := s.Variants()[1]
+	for fn, want := range map[string]bool{two.Func: true, infos[0].Func: true, "": false, two.Func + ".func1": false} {
+		if two.Owns(fn) != want {
+			t.Errorf("Owns(%q) = %v", fn, !want)
+		}
 	}
 	var sw Switch = s // a Slot is a Switch
 	_ = sw
@@ -49,8 +61,12 @@ func TestSlot(t *testing.T) {
 
 func TestNewSlotPanics(t *testing.T) {
 	for name, build := range map[string]func(){
-		"empty":    func() { NewSlot[fn]("x", "X", "x") },
-		"repeated": func() { NewSlot("x", "X", "x", Variant[fn]{Name: "a", Fn: one}, Variant[fn]{Name: "a", Fn: two}) },
+		"empty": func() { NewSlot[fn]("x", "X", "x") },
+		"repeated": func() {
+			NewSlot("x", "X", "x", Variant[fn]{Name: "a", Kind: KindBaseline, Fn: one}, Variant[fn]{Name: "a", Kind: KindBaseline, Fn: two})
+		},
+		"no kind":  func() { NewSlot("x", "X", "x", Variant[fn]{Name: "a", Fn: one}) },
+		"odd kind": func() { NewSlot("x", "X", "x", Variant[fn]{Name: "a", Kind: "fast", Fn: one}) },
 	} {
 		func() {
 			defer func() {

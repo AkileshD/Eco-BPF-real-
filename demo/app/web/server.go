@@ -1,10 +1,10 @@
 // Package web is On Campus's HTTP layer: routes, handlers and server-rendered pages.
 //
 // Handlers stay thin: each feature's work is in its own package's hot function
-// (auth.CheckPassword, the search and report variants, attendance.Mark,
-// notices.Latest), so EcoBPF shows them as separate frames. The search and report
-// handlers call whichever variant the Registry holds (see registry.go); the Staff
-// Room (staffroom.go) switches it.
+// (the notice board, password check, search ranking, check-in and report builder,
+// plus attendance.Mark), so EcoBPF shows them as separate frames. Handlers call
+// whichever variant the Registry holds (see registry.go); the Staff Room
+// (staffroom.go) switches it.
 package web
 
 import (
@@ -15,7 +15,6 @@ import (
 	"html/template"
 	"io/fs"
 	"log"
-	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -57,13 +56,11 @@ type Server struct {
 	sessions *auth.Sessions
 	reg      *Registry
 	pages    map[string]*template.Template
-	live     *template.Template
 	now      func() time.Time // tests fix "today"
 	opts     Options
 
-	corpus   atomic.Pointer[search.Corpus] // rebuilt on reseed
-	searched atomic.Uint64                 // requests served per endpoint (Compare)
-	reported atomic.Uint64
+	corpus atomic.Pointer[search.Corpus] // rebuilt on reseed
+	hot    hotCounters                   // requests served per endpoint (Compare)
 
 	// Knobs (Staff Room).
 	cost       atomic.Int32 // bcrypt cost of the stored hashes
@@ -89,10 +86,6 @@ func New(db *sql.DB, reg *Registry, opts Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	live, err := template.New("staffroom_live").Funcs(funcs).ParseFS(templateFS, "templates/staffroom_live.html")
-	if err != nil {
-		return nil, err
-	}
 	if opts.Students <= 0 {
 		opts.Students = store.DefaultStudents
 	}
@@ -103,7 +96,7 @@ func New(db *sql.DB, reg *Registry, opts Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{db: db, sessions: auth.NewSessions(), reg: reg, pages: pages, live: live, now: time.Now, opts: opts}
+	s := &Server{db: db, sessions: auth.NewSessions(), reg: reg, pages: pages, now: time.Now, opts: opts, hot: newHotCounters()}
 	s.corpus.Store(corpus)
 	s.cost.Store(int32(opts.Cost))
 	s.limit.Store(search.DefaultLimit)
@@ -113,7 +106,7 @@ func New(db *sql.DB, reg *Registry, opts Options) (*Server, error) {
 }
 
 // pageNames are the page templates; each is parsed together with base.html.
-var pageNames = []string{"notices", "notice", "login", "search", "attendance_student", "attendance_staff", "rollcall", "reports", "report", "error", "staffroom"}
+var pageNames = []string{"notices", "notice", "login", "search", "attendance_student", "attendance_staff", "rollcall", "reports", "report", "error"}
 
 var funcs = template.FuncMap{
 	"pct":   func(p float64) string { return strconv.FormatFloat(p, 'f', 1, 64) + "%" },
@@ -129,11 +122,6 @@ var funcs = template.FuncMap{
 	"admin": func(u *auth.User) bool { return u != nil && u.Role == store.RoleAdmin },
 	"low":   func(p float64) bool { return p < report.ShortageBelow },
 	"inc":   func(i int) int { return i + 1 },
-	"ms": func(d time.Duration) string {
-		return strconv.FormatFloat(float64(d)/float64(time.Millisecond), 'f', 1, 64) + " ms"
-	},
-	"secs":   func(d time.Duration) string { return strconv.Itoa(int(d.Round(time.Second)/time.Second)) + " s" },
-	"joules": joules,
 }
 
 func parsePages() (map[string]*template.Template, error) {
@@ -191,16 +179,8 @@ func (s *Server) gated(h http.Handler) http.Handler {
 	})
 }
 
-// served returns the request counter of an endpoint ("search", "report").
-func (s *Server) served(endpoint string) func() uint64 {
-	switch endpoint {
-	case EndpointSearch:
-		return s.searched.Load
-	case EndpointReport:
-		return s.reported.Load
-	}
-	return func() uint64 { return 0 }
-}
+// served returns the request counter of an endpoint (see Endpoints).
+func (s *Server) served(endpoint string) func() uint64 { return s.hot.count(endpoint) }
 
 // page is what every template gets.
 type page struct {
@@ -284,7 +264,10 @@ func (s *Server) noticeBoard(w http.ResponseWriter, r *http.Request) {
 	if kind != store.KindNotice && kind != store.KindNote {
 		kind = ""
 	}
-	list, err := notices.Latest(s.db, kind, notices.PageSize)
+	latest := s.reg.Notices.Get() // the active variant, read once per request
+	start := time.Now()
+	list, err := latest(s.db, kind, notices.PageSize)
+	s.hot.done(EndpointNotices, start)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
@@ -335,7 +318,12 @@ func (s *Server) loginForm(w http.ResponseWriter, r *http.Request) {
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	username := strings.TrimSpace(r.FormValue("username"))
 	next := safeNext(r.FormValue("next"))
-	u, err := auth.Login(s.db, username, r.FormValue("password"))
+	check := s.reg.Login.Get() // the active variant, read once per request
+	start := time.Now()
+	u, err := auth.LoginWith(s.db, username, r.FormValue("password"), check)
+	if err == nil {
+		s.hot.done(EndpointLogin, start)
+	}
 	if errors.Is(err, auth.ErrBadLogin) {
 		s.render(w, r, http.StatusUnauthorized, "login", "Log in",
 			loginData{Next: next, Username: username, Error: "Wrong username or password.", Accounts: s.demoAccounts()})
@@ -372,8 +360,9 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	var results []search.Result
 	if q != "" {
 		rank := s.reg.Search.Get() // the active variant, read once per request
+		start := time.Now()
 		results = rank(s.corpus.Load(), q, int(s.limit.Load()))
-		s.searched.Add(1)
+		s.hot.done(EndpointSearch, start)
 	}
 	s.render(w, r, http.StatusOK, "search", "Search", struct {
 		Query   string
@@ -409,7 +398,12 @@ func (s *Server) checkIn(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusBadRequest, "Only students can check in, to one of their own courses.")
 		return
 	}
-	err = attendance.CheckIn(s.db, u.StudentID, cid, s.today())
+	checkIn := s.reg.Attendance.Get() // the active variant, read once per request
+	start := time.Now()
+	err = checkIn(s.db, u.StudentID, cid, s.today())
+	if err == nil {
+		s.hot.done(EndpointAttendance, start)
+	}
 	if errors.Is(err, attendance.ErrNotEnrolled) {
 		s.fail(w, r, http.StatusBadRequest, "You are not enrolled in that course.")
 		return
@@ -512,9 +506,10 @@ type reportView struct {
 
 func (s *Server) showReport(w http.ResponseWriter, r *http.Request, scope report.Scope) {
 	build := s.reg.Report.Get() // the active variant, read once per request
+	start := time.Now()
 	rep, err := build(s.db, scope)
 	if err == nil {
-		s.reported.Add(1)
+		s.hot.done(EndpointReport, start)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		s.fail(w, r, http.StatusNotFound, "No such course.")
@@ -529,19 +524,6 @@ func (s *Server) showReport(w http.ResponseWriter, r *http.Request, scope report
 		v.CourseChart = courseChart(rep.Courses)
 	}
 	s.render(w, r, http.StatusOK, "report", rep.Title, v)
-}
-
-// joules prints an energy with a unit that keeps three significant digits.
-func joules(j float64) string {
-	switch a := math.Abs(j); {
-	case a == 0:
-		return "0 J"
-	case a >= 1:
-		return strconv.FormatFloat(j, 'f', 3, 64) + " J"
-	case a >= 1e-3:
-		return strconv.FormatFloat(j*1e3, 'f', 3, 64) + " mJ"
-	}
-	return strconv.FormatFloat(j*1e6, 'f', 3, 64) + " µJ"
 }
 
 func shorten(s string, n int) string {

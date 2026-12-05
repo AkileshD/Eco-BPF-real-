@@ -1,13 +1,15 @@
 // Package search ranks notice-board documents (notices and lecture notes) for a query
 // with BM25 over title and body.
 //
-// The hot function ships in three compiled-in versions (see Variants), each in its own
+// The hot function ships in five compiled-in versions (see Variants), each in its own
 // file and each its own named function, so EcoBPF can tell them apart:
 //   - rankNaive (rank_naive.go): tokenizes every document again on every call.
 //   - rankOptimized (rank_optimized.go): uses an index built once per Corpus.
 //   - rankCached (rank_cached.go): rankOptimized plus a bounded result cache.
+//   - rankAllCores (rank_allcores.go): rankNaive split over every core (energy-redundant).
+//   - rankPrefetch (rank_prefetch.go): rankOptimized plus guessed next searches (energy-redundant).
 //
-// All three return exactly the same results for the same Corpus.
+// All of them return exactly the same results for the same Corpus.
 package search
 
 import (
