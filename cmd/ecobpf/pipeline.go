@@ -21,13 +21,15 @@ type pipelineFlags struct {
 	event     sampler.Event
 	eventName string
 	idleWatts float64 // < 0: not given
+	calib     string  // calibration file; "" = calibrate.DefaultPath
 }
 
 func (p *pipelineFlags) register(fl *flag.FlagSet) {
 	p.sf.register(fl)
 	fl.IntVar(&p.freq, "freq", sampler.DefaultFreqHz, "samples per second per CPU")
 	fl.StringVar(&p.eventName, "event", "auto", "perf event: auto (cycles, fall back to cpu-clock), cycles or cpu-clock")
-	fl.Float64Var(&p.idleWatts, "idle-watts", -1, "idle power in watts (default: from calibration.json, see ecobpf calibrate)")
+	fl.Float64Var(&p.idleWatts, "idle-watts", -1, "idle power in watts (default: from the calibration file, see ecobpf calibrate)")
+	fl.StringVar(&p.calib, "calibration", "", "calibration file to read the idle baseline from\n(default $XDG_CONFIG_HOME or ~/.config, then ecobpf/calibration.json)")
 }
 
 func (p *pipelineFlags) validate() error {
@@ -61,7 +63,7 @@ type pipeline struct {
 // the same window. Close it when done.
 func openPipeline(f pipelineFlags, stderr io.Writer) (*pipeline, error) {
 	p := &pipeline{warn: newWarner(stderr), stderr: stderr}
-	p.idleWatts, p.idleSource = idleWatts(f.idleWatts, p.warn)
+	p.idleWatts, p.idleSource = idleWatts(f.idleWatts, f.calib, p.warn)
 	var err error
 	p.s, p.sym, p.comm, err = openEnergySampler(f, stderr)
 	if err != nil {

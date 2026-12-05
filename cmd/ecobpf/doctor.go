@@ -13,9 +13,8 @@ import (
 // report is printed: it describes the machine, it does not gate anything.
 func runDoctor(args []string, stdout, stderr io.Writer) int {
 	fl := flag.NewFlagSet("doctor", flag.ContinueOnError)
-	fl.SetOutput(stderr)
 	root := fl.String("root", "/", "filesystem root to inspect (tests point this at a fake tree)")
-	if err := fl.Parse(args); err != nil {
+	if !parseFlags(fl, args, stderr, func() error { return nil }) {
 		return 2
 	}
 	doctor.Write(stdout, doctor.Run(doctor.Env{

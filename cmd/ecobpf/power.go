@@ -5,8 +5,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"time"
 
+	"github.com/AkileshD/Eco-BPF-real-/internal/config"
 	"github.com/AkileshD/Eco-BPF-real-/internal/rapl"
 )
 
@@ -55,10 +57,18 @@ func (s *sourceFlags) meter() (*rapl.Meter, string, error) {
 	return m, src.Name(), err
 }
 
-// parseFlags parses args and reports flag errors (exit 2) to stderr.
+// parseFlags parses args, fills the flags not given there from the config file (see
+// internal/config; -config FILE, default ~/.config/ecobpf/config.json when it exists),
+// then runs validate. Errors go to stderr; false means exit 2.
 func parseFlags(fl *flag.FlagSet, args []string, stderr io.Writer, validate func() error) bool {
 	fl.SetOutput(stderr)
+	cfg := fl.String(config.FlagName, "", "config file, JSON with one section per command; flags given here win\n"+
+		"(default $XDG_CONFIG_HOME or ~/.config, then ecobpf/config.json, if it exists)")
 	if err := fl.Parse(args); err != nil {
+		return false
+	}
+	if err := applyConfig(fl, *cfg); err != nil {
+		fmt.Fprintf(stderr, "ecobpf %s: %v\n", fl.Name(), err)
 		return false
 	}
 	if err := validate(); err != nil {
@@ -66,6 +76,27 @@ func parseFlags(fl *flag.FlagSet, args []string, stderr io.Writer, validate func
 		return false
 	}
 	return true
+}
+
+// applyConfig loads the config file and applies fl's section. An explicit path must
+// exist; the default one is optional.
+func applyConfig(fl *flag.FlagSet, path string) error {
+	explicit := path != ""
+	if !explicit {
+		p, err := config.DefaultPath(getenv)
+		if err != nil {
+			return nil // no HOME: no default config
+		}
+		path = p
+	}
+	f, err := config.Load(path, order)
+	if !explicit && errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return f.Apply(fl)
 }
 
 // runPower prints package power once per interval until -count readings (0 = forever).

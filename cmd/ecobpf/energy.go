@@ -131,13 +131,18 @@ type energyInterval struct {
 	energy.Result
 }
 
-// idleWatts picks the idle baseline: the -idle-watts flag, else calibration.json,
-// else 0 with a warning (then all package energy counts as active).
-func idleWatts(flagW float64, warn warner) (float64, string) {
+// idleWatts picks the idle baseline: the -idle-watts flag, else the calibration file
+// (-calibration, or the default path), else 0 with a warning (then all package energy
+// counts as active).
+func idleWatts(flagW float64, calib string, warn warner) (float64, string) {
 	if flagW >= 0 {
 		return flagW, "-idle-watts"
 	}
-	p, err := calibrate.DefaultPath(getenv)
+	p := calib
+	var err error
+	if p == "" {
+		p, err = calibrate.DefaultPath(getenv)
+	}
 	if err == nil {
 		c, lerr := calibrate.Load(p)
 		if lerr == nil {
