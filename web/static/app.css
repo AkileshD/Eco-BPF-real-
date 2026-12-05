@@ -118,8 +118,11 @@ svg.flame { display: block; width: 100%; }
 .notset { max-width: 640px; margin-top: 24px; }
 .notset h2 { font-size: 14px; color: var(--fg); }
 
-.status { flex: none; height: 22px; padding: 3px 12px; border-top: 1px solid var(--line); color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; }
-.status .bad { color: var(--bad); }
+/* The estimate note is pinned right and never cut; the rest ellipsizes. */
+.status { flex: none; display: flex; gap: 12px; height: 22px; padding: 3px 12px; border-top: 1px solid var(--line); color: var(--dim); font-size: 11px; white-space: nowrap; }
+#status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#status.bad { color: var(--bad); }
+.status .est { flex: none; color: var(--fg); }
 .tip { position: fixed; z-index: 10; pointer-events: none; background: var(--bg2); border: 1px solid var(--line); padding: 4px 7px; font-size: 12px; max-width: 520px; }
 .tip .mono { word-break: break-all; }
 details summary { cursor: pointer; color: var(--dim); margin: 10px 0 4px; }

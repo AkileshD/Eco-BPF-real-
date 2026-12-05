@@ -229,9 +229,9 @@
     ];
     if (last) parts.push(last.invariant_ok ? "invariant ok" : "INVARIANT VIOLATED");
     if (h.skipped) parts.push(h.skipped + " skipped");
-    parts.push("per-function joules are estimates");
     const text = (S.down ? "agent not reachable · " : "") + parts.join(" · ");
     setText(st, text);
+    st.title = text;
     st.classList.toggle("bad", S.down || (last && !last.invariant_ok));
   }
 
