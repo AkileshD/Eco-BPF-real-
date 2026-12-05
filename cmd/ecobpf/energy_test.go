@@ -162,7 +162,7 @@ func TestEnergyJSON(t *testing.T) {
 		t.Errorf("top-level keys:\n got %v\nwant %v", got, wantKeys)
 	}
 	rows := m["rows"].([]any)
-	wantRow := []string{"comm", "function", "module", "pid", "rank", "self_j", "self_pct", "total_j", "total_pct"}
+	wantRow := []string{"comm", "function", "module", "pid", "rank", "self_j", "self_pct", "self_weight", "total_j", "total_pct", "total_weight"}
 	if got := keys(rows[0].(map[string]any)); strings.Join(got, ",") != strings.Join(wantRow, ",") {
 		t.Errorf("row keys: %v", got)
 	}

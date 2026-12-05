@@ -120,6 +120,11 @@ type Function struct {
 	Module   string  `json:"module"`
 	PID      uint32  `json:"pid"`
 	Comm     string  `json:"comm"`
+	// SelfWeight and TotalWeight are the summed sample weights behind SelfJ and
+	// TotalJ, in the unit of the interval's event: CPU cycles, or ns on cpu-clock.
+	// There is no per-function sample count: the eBPF map sums weight per stack.
+	SelfWeight  uint64 `json:"self_weight"`
+	TotalWeight uint64 `json:"total_weight"`
 }
 
 // FunctionsResponse is GET /functions?window=&pid=&comm=&n=.

@@ -263,7 +263,8 @@ func TestJSONKeysPinned(t *testing.T) {
 		},
 		api.PathFunctions: append([]string{
 			"count", "functions", "functions[].comm", "functions[].function", "functions[].module", "functions[].pid",
-			"functions[].rank", "functions[].self_j", "functions[].self_pct", "functions[].total_j", "functions[].total_pct",
+			"functions[].rank", "functions[].self_j", "functions[].self_pct", "functions[].self_weight", "functions[].total_j",
+			"functions[].total_pct", "functions[].total_weight",
 		}, windowKeys...),
 		api.PathProcesses: append([]string{
 			"count", "processes", "processes[].comm", "processes[].energy_j", "processes[].pct", "processes[].pid",

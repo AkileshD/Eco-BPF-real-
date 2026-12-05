@@ -285,10 +285,12 @@
       td._spark.append(svg("path", { class: "line" }));
       td._stack = td.appendChild(el("div", "stack mono"));
     }
+    // The function's own sample weight over the window (M1: this used to be the whole
+    // interval's sample count, the same for every row).
     const last = S.ivs[S.ivs.length - 1];
-    const samples = last ? last.health.cpu_samples : 0;
+    const ev = last ? last.event : "cycles";
     const kv = [["process", f.comm + " (" + f.pid + ")"], ["module", f.module || "–"], ["total", L.fmtJ(f.total_j)],
-      ["interval samples (all CPUs)", String(samples)]];
+      ["self weight (10 s)", L.fmtWeight(f.self_weight, ev)], ["total weight (10 s)", L.fmtWeight(f.total_weight, ev)]];
     td._kv.replaceChildren();
     for (const p of kv) {
       const s = el("span", "", p[0] + " ");

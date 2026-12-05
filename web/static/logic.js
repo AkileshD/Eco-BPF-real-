@@ -27,6 +27,21 @@
     return p.toFixed(1) + "%";
   }
 
+  // fmtWeight shows a sample weight in its event's unit: CPU cycles for "cycles",
+  // CPU time for "cpu-clock" (its weight is ns). The eBPF map sums weight per stack,
+  // so the weight is what a function's share of the energy comes from.
+  function fmtWeight(w, event) {
+    if (!isFinite(w) || w < 0) return "–";
+    if (event === "cpu-clock") {
+      if (w >= 1e9) return (w / 1e9).toFixed(2) + " s CPU";
+      if (w >= 1e6) return (w / 1e6).toFixed(1) + " ms CPU";
+      return (w / 1e3).toFixed(0) + " µs CPU";
+    }
+    const units = [[1e12, "T"], [1e9, "G"], [1e6, "M"], [1e3, "k"]];
+    for (const u of units) if (w >= u[0]) return (w / u[0]).toFixed(2) + " " + u[1] + " cycles";
+    return String(w) + " cycles";
+  }
+
   // shortName drops the import path of a Go symbol:
   // "github.com/a/b/search.rankNaive" → "search.rankNaive". Slashes inside
   // parentheses or brackets (receivers, type parameters) are kept.
@@ -330,7 +345,7 @@
   }
 
   const L = {
-    fmtJ, fmtW, fmtPct, shortName, fnKey, sortRows, frameKind, buildFlameTree, findPath, flameLayout,
+    fmtJ, fmtW, fmtPct, fmtWeight, shortName, fnKey, sortRows, frameKind, buildFlameTree, findPath, flameLayout,
     searchFlame, matches, frameColor, callersCallees, heaviestStack, newSeries, seriesAdd, seriesOf,
     wattsOf, niceMax, linePath, bandPath, TABS, parseHash, makeHash,
   };

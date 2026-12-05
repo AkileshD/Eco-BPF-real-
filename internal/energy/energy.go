@@ -45,6 +45,11 @@ type Row struct {
 	Module   string  `json:"module"`
 	PID      uint32  `json:"pid"`
 	Comm     string  `json:"comm"`
+	// SelfWeight and TotalWeight are the sample weights behind SelfJ and TotalJ: CPU
+	// cycles (or ns with the cpu-clock fallback). The eBPF counts map sums weight per
+	// stack, so there is no per-function sample count; the weight is the exact share.
+	SelfWeight  uint64 `json:"self_weight"`
+	TotalWeight uint64 `json:"total_weight"`
 }
 
 // Process is one process's estimated energy (all its threads), in joules.
@@ -129,6 +134,7 @@ func Compute(in Input, sym symbol.Symbolizer, comm top.CommFunc, opt Options) Re
 			SelfJ: f.SelfUJ / 1e6, TotalJ: f.TotalUJ / 1e6,
 			Function: f.Name, Module: rec.module(f.TGID, f.Name),
 			PID: f.TGID, Comm: commOf(f.TGID),
+			SelfWeight: f.SelfWeight, TotalWeight: f.TotalWeight,
 		}
 		if shownUJ > 0 {
 			r.SelfPct = 100 * f.SelfUJ / shownUJ

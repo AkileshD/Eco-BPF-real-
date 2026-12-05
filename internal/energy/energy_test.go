@@ -51,16 +51,17 @@ func TestComputeAllProcesses(t *testing.T) {
 		t.Fatalf("result = %+v", res)
 	}
 	want := []Row{
-		{1, 4.8, 4.8, 60, 60, "main.hot", "/bin/busyloop", 42, "busyloop"},
-		{2, 1.6, 2.4, 20, 30, "main.warm", "/bin/busyloop", 42, "busyloop"},
-		{3, 0.8, 0.8, 10, 10, "other.fn", "/usr/lib/libother.so", 7, "other"}, // tie: lower pid first
-		{4, 0.8, 0.8, 10, 10, "[kernel]", "[kernel]", 42, "busyloop"},
-		{5, 0, 7.2, 0, 90, "main.round", "/bin/busyloop", 42, "busyloop"},
+		{1, 4.8, 4.8, 60, 60, "main.hot", "/bin/busyloop", 42, "busyloop", 60, 60},
+		{2, 1.6, 2.4, 20, 30, "main.warm", "/bin/busyloop", 42, "busyloop", 20, 30},
+		{3, 0.8, 0.8, 10, 10, "other.fn", "/usr/lib/libother.so", 7, "other", 10, 10}, // tie: lower pid first
+		{4, 0.8, 0.8, 10, 10, "[kernel]", "[kernel]", 42, "busyloop", 10, 10},
+		{5, 0, 7.2, 0, 90, "main.round", "/bin/busyloop", 42, "busyloop", 0, 90},
 	}
 	for i, w := range want {
 		g := res.Rows[i]
 		if g.Rank != w.Rank || g.Function != w.Function || g.Module != w.Module || g.PID != w.PID || g.Comm != w.Comm ||
-			!near(g.SelfJ, w.SelfJ) || !near(g.TotalJ, w.TotalJ) || !near(g.SelfPct, w.SelfPct) || !near(g.TotalPct, w.TotalPct) {
+			!near(g.SelfJ, w.SelfJ) || !near(g.TotalJ, w.TotalJ) || !near(g.SelfPct, w.SelfPct) || !near(g.TotalPct, w.TotalPct) ||
+			g.SelfWeight != w.SelfWeight || g.TotalWeight != w.TotalWeight {
 			t.Errorf("row %d = %+v, want %+v", i, g, w)
 		}
 	}

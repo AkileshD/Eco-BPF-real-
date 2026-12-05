@@ -28,6 +28,11 @@ test("format", () => {
   assert.equal(L.fmtW(Infinity), "– W");
   assert.equal(L.fmtPct(46.666), "46.7%");
   assert.equal(L.fmtPct(NaN), "–");
+  assert.equal(L.fmtWeight(1234567890, "cycles"), "1.23 G cycles");
+  assert.equal(L.fmtWeight(999, "cycles"), "999 cycles");
+  assert.equal(L.fmtWeight(2500000, "cpu-clock"), "2.5 ms CPU");
+  assert.equal(L.fmtWeight(3e9, "cpu-clock"), "3.00 s CPU");
+  assert.equal(L.fmtWeight(NaN, "cycles"), "–");
 });
 
 test("shortName", () => {

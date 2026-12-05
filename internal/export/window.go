@@ -26,6 +26,8 @@ type Func struct {
 	Comm          string
 	Name, Module  string
 	SelfJ, TotalJ float64
+	// SelfWeight, TotalWeight are the sample weights (cycles, or ns on cpu-clock).
+	SelfWeight, TotalWeight uint64
 }
 
 // Meta is what the collector knows about an interval besides energy.Compute's result.
@@ -67,7 +69,8 @@ func NewInterval(m Meta, res energy.Result) Interval {
 		iv.Processes = append(iv.Processes, pe)
 	}
 	for _, r := range res.Rows {
-		iv.Funcs = append(iv.Funcs, Func{PID: r.PID, Comm: r.Comm, Name: r.Function, Module: r.Module, SelfJ: r.SelfJ, TotalJ: r.TotalJ})
+		iv.Funcs = append(iv.Funcs, Func{PID: r.PID, Comm: r.Comm, Name: r.Function, Module: r.Module, SelfJ: r.SelfJ, TotalJ: r.TotalJ,
+			SelfWeight: r.SelfWeight, TotalWeight: r.TotalWeight})
 	}
 	for _, s := range res.Report.Stacks {
 		iv.Stacks = append(iv.Stacks, api.Stack{PID: s.TGID, Comm: comms[s.TGID], Frames: s.Frames, EnergyJ: s.EnergyUJ / 1e6})
@@ -169,6 +172,8 @@ func Functions(ivs []Interval, window time.Duration, f api.Filter, n int) api.Fu
 			r := &resp.Functions[i]
 			r.SelfJ += fn.SelfJ
 			r.TotalJ += fn.TotalJ
+			r.SelfWeight = addSat(r.SelfWeight, fn.SelfWeight)
+			r.TotalWeight = addSat(r.TotalWeight, fn.TotalWeight)
 			r.Comm, r.Module = fn.Comm, fn.Module
 		}
 	}
@@ -198,6 +203,14 @@ func Functions(ivs []Interval, window time.Duration, f api.Filter, n int) api.Fu
 		}
 	}
 	return resp
+}
+
+// addSat adds two weights, saturating at MaxUint64 like attrib does.
+func addSat(a, b uint64) uint64 {
+	if s := a + b; s >= a {
+		return s
+	}
+	return math.MaxUint64
 }
 
 // Processes sums joules per process over the window, by energy descending; n > 0

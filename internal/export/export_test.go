@@ -264,6 +264,18 @@ func TestFunctionsWindow(t *testing.T) {
 		!near(f.SelfJ, hot) || !near(f.TotalJ, hot) || !near(f.SelfPct, 100*hot/25) {
 		t.Errorf("top row: %+v (want self %v)", f, hot)
 	}
+	// Weights sum over the window like joules (M1: the dashboard showed the interval's
+	// sample count for every function).
+	if f.SelfWeight != 1400 || f.TotalWeight != 1400 {
+		t.Errorf("top row weights: self %d total %d, want 1400 1400", f.SelfWeight, f.TotalWeight)
+	}
+	var selfW uint64
+	for _, f := range r.Functions {
+		selfW += f.SelfWeight
+	}
+	if selfW != 1500+1600 {
+		t.Errorf("Σ self weight = %d, want 3100 (Σw of seq 4 and 5)", selfW)
+	}
 	var self float64
 	for i, f := range r.Functions {
 		self += f.SelfJ
@@ -431,5 +443,11 @@ func TestInvariantCheck(t *testing.T) {
 	invariant(s, 0, 6)
 	if !sort.Float64sAreSorted(s) {
 		t.Error("selfs not sorted")
+	}
+}
+
+func TestAddSat(t *testing.T) {
+	if addSat(2, 3) != 5 || addSat(math.MaxUint64-1, 5) != math.MaxUint64 || addSat(math.MaxUint64, 0) != math.MaxUint64 {
+		t.Error("addSat")
 	}
 }
