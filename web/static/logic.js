@@ -42,6 +42,20 @@
     return String(w) + " cycles";
   }
 
+  // --- On Campus status polling ---
+
+  // After a failed status fetch the dashboard waits OC_RETRY_MS before the next one
+  // (a down On Campus would otherwise log a network error every second).
+  const OC_RETRY_MS = 10000;
+
+  function ocRetryAt(now, ok) {
+    return ok ? 0 : now + OC_RETRY_MS;
+  }
+
+  function ocDue(now, retryAt) {
+    return now >= retryAt;
+  }
+
   // shortName drops the import path of a Go symbol:
   // "github.com/a/b/search.rankNaive" → "search.rankNaive". Slashes inside
   // parentheses or brackets (receivers, type parameters) are kept.
@@ -345,7 +359,7 @@
   }
 
   const L = {
-    fmtJ, fmtW, fmtPct, fmtWeight, shortName, fnKey, sortRows, frameKind, buildFlameTree, findPath, flameLayout,
+    fmtJ, fmtW, fmtPct, fmtWeight, OC_RETRY_MS, ocRetryAt, ocDue, shortName, fnKey, sortRows, frameKind, buildFlameTree, findPath, flameLayout,
     searchFlame, matches, frameColor, callersCallees, heaviestStack, newSeries, seriesAdd, seriesOf,
     wattsOf, niceMax, linePath, bandPath, TABS, parseHash, makeHash,
   };

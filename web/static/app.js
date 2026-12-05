@@ -15,7 +15,7 @@
     expanded: new Set(),                 // Live rows opened
     sort: { col: "self_j", desc: true }, fnWindow: "10s", fnRows: [], selected: null,
     zoom: [], flame: null, procs: [],
-    ocURL: localStorage.getItem("ecobpf.oncampus") || "http://127.0.0.1:8080", oc: null, ocErr: "",
+    ocURL: localStorage.getItem("ecobpf.oncampus") || "http://127.0.0.1:8080", oc: null, ocErr: "", ocRetryAt: 0,
   };
 
   // --- Small DOM helpers ---
@@ -549,22 +549,30 @@
 
   // --- Variants (read-only, from On Campus's status endpoint) ---
 
+  // Only the Live and Variants views call this. While On Campus is down, the browser
+  // logs every failed fetch, so after a failure it waits L.OC_RETRY_MS before trying
+  // again (changing the URL retries at once).
   async function pollOnCampus() {
+    const now = Date.now();
+    if (!L.ocDue(now, S.ocRetryAt)) return;
+    let ok = false;
     try {
       const r = await fetch(S.ocURL.replace(/\/+$/, "") + "/staff-room/status.json", { cache: "no-store" });
       if (!r.ok) throw new Error("HTTP " + r.status);
       S.oc = await r.json();
       S.ocErr = "";
+      ok = true;
     } catch (e) {
       S.oc = null;
       S.ocErr = e.message;
     }
+    S.ocRetryAt = L.ocRetryAt(now, ok);
   }
 
   async function viewVariants() {
     await pollOnCampus();
     const oc = S.oc;
-    setText($("oc-state"), oc ? "ok · pid " + oc.pid + " · " + oc.students + " students" : "not reachable (" + S.ocErr + ")");
+    setText($("oc-state"), oc ? "ok · pid " + oc.pid + " · " + oc.students + " students" : "not reachable (" + S.ocErr + "), retrying every " + L.OC_RETRY_MS / 1000 + " s");
     let fns = [];
     if (oc) fns = (await get(API + "/functions?window=10s&n=0&pid=" + oc.pid)).functions;
     const slots = oc ? oc.slots : [];
@@ -631,6 +639,7 @@
     $("oc-url").onchange = function (e) {
       S.ocURL = e.target.value.trim() || "http://127.0.0.1:8080";
       localStorage.setItem("ecobpf.oncampus", S.ocURL);
+      S.ocRetryAt = 0;
       tick();
     };
     $("swap-details").ontoggle = tick;

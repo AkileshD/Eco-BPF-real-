@@ -35,6 +35,16 @@ test("format", () => {
   assert.equal(L.fmtWeight(NaN, "cycles"), "–");
 });
 
+test("On Campus backoff", () => {
+  assert.equal(L.ocRetryAt(1000, true), 0);
+  assert.equal(L.ocRetryAt(1000, false), 1000 + L.OC_RETRY_MS);
+  assert.ok(L.ocDue(5, 0));
+  const at = L.ocRetryAt(0, false);
+  assert.ok(!L.ocDue(at - 1, at), "polled again before the backoff");
+  assert.ok(L.ocDue(at, at));
+  assert.equal(L.OC_RETRY_MS, 10000);
+});
+
 test("shortName", () => {
   assert.equal(L.shortName("github.com/AkileshD/Eco-BPF-real-/demo/app/search.rankNaive"), "search.rankNaive");
   assert.equal(L.shortName("main.hot"), "main.hot");
