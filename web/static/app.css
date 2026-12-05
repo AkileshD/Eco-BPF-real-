@@ -65,6 +65,22 @@ main { flex: 1; min-height: 0; position: relative; }
 .sw.swap { width: 2px; background: var(--swap); }
 .empty { color: var(--dim); }
 
+/* Live overview: power now, what's using energy, what changed */
+.now { display: flex; align-items: baseline; gap: 18px; margin: 4px 0 10px; }
+#now-w { font-size: 34px; color: var(--accent); line-height: 1; }
+.now-split { display: flex; gap: 16px; color: var(--dim); }
+.now-split b { color: var(--fg); font-weight: 500; }
+.cols { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 24px; margin-bottom: 8px; }
+.name span { display: block; overflow: hidden; text-overflow: ellipsis; }
+.name small:empty { display: none; }
+.name small { display: block; font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+.name.app span { color: var(--fg); font-weight: 500; }
+.changes { list-style: none; margin: 0; padding: 0; }
+.changes li { display: flex; gap: 10px; padding: 3px 0; border-bottom: 1px solid var(--line); }
+.changes .t { flex: none; min-width: 64px; }
+.small { font-size: 12px; }
+@media (max-width: 900px) { .cols { grid-template-columns: 1fr; gap: 8px; } }
+
 /* Tables: dense rows, thin rules */
 table.grid { border-collapse: collapse; width: 100%; }
 .grid th, .grid td { padding: 2px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }

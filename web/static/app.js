@@ -12,6 +12,7 @@
   const S = {
     tab: "live", pid: 0, lastSeq: 0, ivs: [], health: null, ticks: 0, busy: false, down: false,
     series: L.newSeries(300),            // per-function self J per interval
+    fnMeta: new Map(),                   // series key -> newest function row (for names)
     expanded: new Set(),                 // Live rows opened
     sort: { col: "self_j", desc: true }, fnWindow: "10s", fnRows: [], selected: null,
     zoom: [], flame: null, procs: [],
@@ -73,9 +74,10 @@
     });
   }
 
-  // syncRows keeps tbody's rows in step with items, reusing rows by key and moving
-  // them only when the order changed, so a refresh never flickers.
-  function syncRows(tbody, items, keyOf, fill) {
+  // syncRows keeps tbody's rows (or a list's items: tag "li") in step with items,
+  // reusing rows by key and moving them only when the order changed, so a refresh
+  // never flickers.
+  function syncRows(tbody, items, keyOf, fill, tag) {
     const old = tbody._rows || new Map();
     const next = new Map();
     let prev = null;
@@ -83,7 +85,7 @@
       const k = keyOf(it);
       let tr = old.get(k);
       if (!tr) {
-        tr = el("tr");
+        tr = el(tag || "tr");
         tr.dataset.key = k;
       }
       fill(tr, it);
@@ -199,6 +201,7 @@
     if (r.window.intervals !== 1) return;
     const m = new Map();
     for (const f of r.functions) {
+      S.fnMeta.set(L.fnKey(f), f);
       m.set(L.fnKey(f), f.self_j);
       m.set(L.fnKey(f) + "|total", f.total_j);
     }
@@ -243,11 +246,15 @@
 
   async function viewLive() {
     const fr = await get(fnQuery("10s", 10));
-    const rows = fr.functions;
+    // "What's using energy" lists only functions that used some (self J > 0);
+    // callers with only inclusive energy are in Functions.
+    const rows = fr.functions.filter(function (f) { return f.self_j > 0; });
     let flame = null;
     if (S.expanded.size) flame = await get(API + "/flame?window=10s" + (S.pid ? "&pid=" + S.pid : ""));
     await pollOnCampus();
     renderWatts();
+    renderNow();
+    renderChanges();
     renderLiveVariant();
     $("live-empty").hidden = rows.length > 0;
     const items = [];
@@ -255,8 +262,6 @@
       items.push(f);
       if (S.expanded.has(L.fnKey(f))) items.push({ detailOf: f });
     }
-    const labels = new Map();
-    L.rowLabels(rows).forEach(function (lbl, i) { labels.set(L.fnKey(rows[i]), lbl); });
     syncRows($("live-top").tBodies[0], items, function (it) {
       return it.detailOf ? "d:" + L.fnKey(it.detailOf) : L.fnKey(it);
     }, function (tr, it) {
@@ -267,7 +272,7 @@
       }
       tr.classList.toggle("sel", S.expanded.has(L.fnKey(it)));
       setCells(tr, [
-        { text: labels.get(L.fnKey(it)), cls: "fn mono", title: it.function + "\n" + it.comm + " (" + it.pid + ")" },
+        { node: nameCell(tr, L.friendlyName(it, S.oc)), cls: "fn", title: it.function + "\n" + it.comm + " (" + it.pid + ")" },
         L.fmtJ(it.self_j),
         { text: L.fmtPct(it.self_pct), cls: "share num", bar: it.self_pct },
       ]);
@@ -277,6 +282,44 @@
         tick();
       };
     });
+  }
+
+  // nameCell is the overview's two-line name: plain label, function name small under
+  // it. The node is kept on the row so a refresh only changes its text.
+  function nameCell(tr, n) {
+    if (!tr._name) {
+      tr._name = el("div", "name");
+      tr._name.append(el("span"), el("small", "mono dim"));
+    }
+    setText(tr._name.firstChild, n.label);
+    setText(tr._name.lastChild, n.app ? n.sub : "");
+    tr._name.classList.toggle("app", n.app);
+    return tr._name;
+  }
+
+  // renderChanges lists On Campus version switches in the last 2 min and the
+  // functions whose energy moved most (last 10 s vs the 10 s before).
+  function renderChanges() {
+    const items = [];
+    for (const w of L.recentSwaps(S.oc, Date.now(), 120000)) {
+      items.push({ k: "s" + w.time + w.feature, time: new Date(w.time).toLocaleTimeString([], { hour12: false }),
+        text: w.feature + ": " + w.from + " → " + w.to + (w.by === "compare" ? " (race)" : "") });
+    }
+    for (const m of L.movers(S.series, 10, 3, 0.05)) {
+      const f = S.fnMeta.get(m.key);
+      if (!f) continue;
+      items.push({ k: "m" + m.key, time: m.delta > 0 ? "▲" : "▼",
+        text: L.friendlyName(f, S.oc).label + ": " + L.fmtJ(m.before) + " → " + L.fmtJ(m.after) + " per 10 s" });
+    }
+    if (!items.length) items.push({ k: "none", time: "", text: S.series.seqs.length < 20 ? "Watching… (needs 20 s of data)" : "Nothing changed in the last 20 s." });
+    syncRows($("changes"), items, function (x) { return x.k; }, function (li, x) {
+      if (!li._t) {
+        li._t = li.appendChild(el("span", "t num dim"));
+        li._x = li.appendChild(el("span"));
+      }
+      setText(li._t, x.time);
+      setText(li._x, x.text);
+    }, "li");
   }
 
   function fillLiveDetail(tr, f, flame) {
@@ -316,18 +359,22 @@
     }
   }
 
+  function renderNow() {
+    const last = S.ivs[S.ivs.length - 1];
+    if (!last) return;
+    const w = L.wattsOf(last);
+    setText($("now-w"), L.fmtW(w.pkg));
+    setText($("now-active"), L.fmtW(w.active));
+    setText($("now-idle"), L.fmtW(w.idle));
+  }
+
   function renderLiveVariant() {
-    const e = $("live-variant");
-    if (!S.oc) {
-      setText(e, "On Campus not reachable (" + S.ocURL + ")");
-      return;
-    }
-    setText(e, "On Campus: " + S.oc.slots.map(function (s) { return s.label + " " + s.active.label; }).join(" · "));
+    setText($("live-variant"), S.oc ? "" : "On Campus not reachable at " + S.ocURL + ": its functions show by name only.");
   }
 
   function renderWatts() {
     const box = $("watts-chart");
-    const W = box.clientWidth || 800, H = 150, pad = 22, ph = H - 14;
+    const W = box.clientWidth || 800, H = +box.getAttribute("height") || 110, pad = 22, ph = H - 14;
     if (!box._init) {
       box._init = true;
       box.append(svg("g", { class: "swaps" }), svg("path", { class: "idle" }), svg("path", { class: "active" }),

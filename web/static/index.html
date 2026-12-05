@@ -32,20 +32,30 @@
 
 <main>
   <section id="view-live" class="view">
+    <div class="now" title="Package power of the newest interval (from RAPL; mock on a Mac)">
+      <span id="now-w" class="num">– W</span>
+      <span class="now-split num"><span><i class="sw active"></i>active <b id="now-active">–</b></span><span><i class="sw idle"></i>idle <b id="now-idle">–</b></span></span>
+    </div>
+    <div class="cols">
+      <div>
+        <div class="caption"><span>What's using energy, last 10 s <span class="dim">(estimated)</span></span></div>
+        <table class="grid" id="live-top">
+          <thead><tr><th class="l">Function</th><th>J</th><th class="share">Share</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <p class="empty" id="live-empty" hidden>No functions in the window yet.</p>
+      </div>
+      <div>
+        <div class="caption"><span>What changed</span></div>
+        <ul id="changes" class="changes"></ul>
+        <p id="live-variant" class="dim small"></p>
+      </div>
+    </div>
     <div class="caption">
       <span>Package power, last 2 min</span>
-      <span class="legend"><i class="sw active"></i>active <i class="sw idle"></i>idle <i class="sw swap"></i>variant swap</span>
+      <span class="legend"><i class="sw active"></i>active <i class="sw idle"></i>idle <i class="sw swap"></i>version switch</span>
     </div>
-    <svg id="watts-chart" class="chart" height="150" role="img" aria-label="Package power over time"></svg>
-    <div class="caption">
-      <span>Top functions, last 10 s <span class="dim">(self, estimated)</span></span>
-      <span id="live-variant" class="dim"></span>
-    </div>
-    <table class="grid" id="live-top">
-      <thead><tr><th class="l">Function</th><th>Self J</th><th class="share">Share</th></tr></thead>
-      <tbody></tbody>
-    </table>
-    <p class="empty" id="live-empty" hidden>No functions in the window yet.</p>
+    <svg id="watts-chart" class="chart" height="110" role="img" aria-label="Package power over time"></svg>
   </section>
 
   <section id="view-flame" class="view">

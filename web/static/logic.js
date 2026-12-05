@@ -89,6 +89,63 @@
     return f.pid + "|" + f.function + "|" + f.module;
   }
 
+  // --- Plain-language overview (Live) ---
+
+  // friendlyName names a function row for the overview. On Campus functions (its
+  // pid, from status.json) are named by feature and version, e.g. "Search ranking:
+  // Naive"; a version's background helper adds "(background)". Everything else gets
+  // its short name without a "main." prefix, and the process. sub is the function's
+  // short name, shown under On Campus labels only (elsewhere the label already is it).
+  function friendlyName(f, oc) {
+    const sub = shortName(f.function);
+    if (oc && f.pid === oc.pid) {
+      for (const sl of oc.slots || []) {
+        for (const v of sl.variants || []) {
+          if (v.func === f.function) return { label: sl.label + ": " + v.label, sub: sub, app: true };
+          if ((v.helpers || []).indexOf(f.function) >= 0) return { label: sl.label + ": " + v.label + " (background)", sub: sub, app: true };
+        }
+      }
+    }
+    if (f.function === "[kernel]") return { label: "Kernel work for " + f.comm, sub: sub, app: false };
+    const short = sub.indexOf("main.") === 0 ? sub.slice(5) : sub;
+    return { label: short + " · " + f.comm, sub: sub, app: false };
+  }
+
+  // movers compares the last n intervals of each series key with the n before them
+  // and returns the biggest changes, largest first: {key, before, after, delta} in
+  // joules. Needs 2n intervals; changes under minShare of the busier window's total
+  // are dropped, so a steady machine shows none.
+  function movers(st, n, top, minShare) {
+    if (st.seqs.length < 2 * n) return [];
+    const out = [];
+    let totA = 0, totB = 0;
+    st.data.forEach(function (_, key) {
+      if (key.endsWith("|total")) return;
+      const v = seriesOf(st, key);
+      let b = 0, a = 0;
+      for (let i = v.length - 2 * n; i < v.length - n; i++) b += v[i];
+      for (let i = v.length - n; i < v.length; i++) a += v[i];
+      totB += b;
+      totA += a;
+      out.push({ key: key, before: b, after: a, delta: a - b });
+    });
+    const floor = Math.max(totA, totB) * (minShare || 0);
+    return out.filter(function (m) { return Math.abs(m.delta) > floor && m.delta !== 0; })
+      .sort(function (x, y) { return Math.abs(y.delta) - Math.abs(x.delta) || (x.key < y.key ? -1 : 1); })
+      .slice(0, top);
+  }
+
+  // recentSwaps lists On Campus version switches newer than now − ms, newest first,
+  // with the feature's label instead of its slot name.
+  function recentSwaps(oc, now, ms) {
+    if (!oc || !oc.swaps) return [];
+    const label = {};
+    for (const sl of oc.slots || []) label[sl.name] = sl.label;
+    return oc.swaps.filter(function (w) { return now - Date.parse(w.time) <= ms; })
+      .map(function (w) { return { time: w.time, feature: label[w.slot] || w.slot, from: w.from, to: w.to, by: w.by }; })
+      .reverse();
+  }
+
   // --- Sorting ---
 
   // sortRows returns a sorted copy. Numbers sort numerically, everything else as
@@ -375,7 +432,7 @@
   }
 
   const L = {
-    fmtJ, fmtW, fmtPct, fmtWeight, OC_RETRY_MS, ocRetryAt, ocDue, shortName, rowLabels, fnKey, sortRows, frameKind, buildFlameTree, findPath, flameLayout,
+    fmtJ, fmtW, fmtPct, fmtWeight, OC_RETRY_MS, ocRetryAt, ocDue, shortName, rowLabels, fnKey, friendlyName, movers, recentSwaps, sortRows, frameKind, buildFlameTree, findPath, flameLayout,
     searchFlame, matches, frameColor, callersCallees, heaviestStack, newSeries, seriesAdd, seriesOf,
     wattsOf, niceMax, linePath, bandPath, TABS, parseHash, makeHash,
   };

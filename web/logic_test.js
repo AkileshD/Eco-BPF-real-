@@ -207,6 +207,44 @@ test("watts and chart paths", () => {
   assert.equal(L.bandPath([], [], 10, 10, 10), "");
 });
 
+test("friendly names", () => {
+  const oc = { pid: 7, slots: [{ name: "search", label: "Search ranking", variants: [
+    { name: "naive", label: "Naive", func: "x/search.rankNaive", helpers: [] },
+    { name: "prefetch", label: "Energy-redundant (prefetch)", func: "x/search.rankPrefetch", helpers: ["x/search.prefetchWorker"] }] }] };
+  assert.deepEqual(L.friendlyName({ pid: 7, comm: "oncampus", function: "x/search.rankNaive" }, oc),
+    { label: "Search ranking: Naive", sub: "search.rankNaive", app: true });
+  assert.equal(L.friendlyName({ pid: 7, comm: "oncampus", function: "x/search.prefetchWorker" }, oc).label,
+    "Search ranking: Energy-redundant (prefetch) (background)");
+  // Same symbol in another process is not On Campus.
+  assert.equal(L.friendlyName({ pid: 8, comm: "other", function: "x/search.rankNaive" }, oc).label, "search.rankNaive · other");
+  assert.equal(L.friendlyName({ pid: 9, comm: "busyloop", function: "main.hot" }, null).label, "hot · busyloop");
+  assert.equal(L.friendlyName({ pid: 9, comm: "busyloop", function: "[kernel]" }, oc).label, "Kernel work for busyloop");
+});
+
+test("movers", () => {
+  const st = L.newSeries(100);
+  for (let i = 1; i <= 4; i++) L.seriesAdd(st, i, new Map([["a", 1], ["b", 1], ["a|total", 9]]));
+  assert.deepEqual(L.movers(st, 4, 3, 0.05), []); // not enough history
+  for (let i = 5; i <= 8; i++) L.seriesAdd(st, i, new Map([["a", 3], ["b", 1]]));
+  const m = L.movers(st, 4, 3, 0.05);
+  assert.equal(m.length, 1);
+  assert.deepEqual(m[0], { key: "a", before: 4, after: 12, delta: 8 });
+  // A steady machine shows no movers.
+  const s2 = L.newSeries(100);
+  for (let i = 1; i <= 8; i++) L.seriesAdd(s2, i, new Map([["a", 1]]));
+  assert.deepEqual(L.movers(s2, 4, 3, 0.05), []);
+});
+
+test("recent swaps", () => {
+  const oc = { slots: [{ name: "search", label: "Search ranking" }], swaps: [
+    { time: "2026-12-05T10:00:00Z", slot: "search", from: "Naive", to: "Optimized", by: "staff-room" },
+    { time: "2026-12-05T10:01:50Z", slot: "report", from: "A", to: "B", by: "compare" }] };
+  const now = Date.parse("2026-12-05T10:02:00Z");
+  assert.deepEqual(L.recentSwaps(oc, now, 60000), [{ time: "2026-12-05T10:01:50Z", feature: "report", from: "A", to: "B", by: "compare" }]);
+  assert.equal(L.recentSwaps(oc, now, 600000)[1].feature, "Search ranking");
+  assert.deepEqual(L.recentSwaps(null, now, 1), []);
+});
+
 test("hash", () => {
   assert.deepEqual(L.parseHash("#functions;pid=123"), { tab: "functions", pid: 123 });
   assert.deepEqual(L.parseHash(""), { tab: "live", pid: 0 });
