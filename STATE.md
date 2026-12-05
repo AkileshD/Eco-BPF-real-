@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-12-04 · **Current milestone:** M5 · **Next session:** Mac: M1 fix batch (PLAN.md → "M1: Mac fix batch") or the Advisor · Victus: V1–V10 (VICTUS.md §4), fixing what fails, then S12
 
-**In progress** _(claim before starting, clear when done; see CLAUDE.md "Two machines")_: Mac: — · Victus: —
+**In progress** _(claim before starting, clear when done; see CLAUDE.md "Two machines")_: Mac: M1 fix batch (cmd/ecobpf, internal/doctor, internal/energy, internal/export, internal/attrib, internal/config, web/, demo/app, demo/loadgen, Makefile) · Victus: —
 
 ## Context (short)
 - Goal: function-level energy attribution on Linux via eBPF stack sampling + RAPL. Always-on, no app changes.
