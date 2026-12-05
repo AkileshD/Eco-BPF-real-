@@ -12,11 +12,16 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    # TestLogicJS fails instead of skipping when node is missing.
+    env:
+      ECOBPF_REQUIRE_NODE: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: node version (web/logic_test.js runs under it)
+        run: node --version
       - name: make check
         run: make check
 

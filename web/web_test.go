@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -80,11 +81,15 @@ func TestPageContract(t *testing.T) {
 	}
 }
 
-// TestLogicJS runs web/logic_test.js under node when node is installed (CI runners
-// have it); otherwise it is skipped.
+// TestLogicJS runs web/logic_test.js under node. Without node it is skipped, unless
+// ECOBPF_REQUIRE_NODE=1 (set in CI), where a missing node fails the test: a silent skip
+// would make a green CI run say nothing about the dashboard logic.
 func TestLogicJS(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
+		if os.Getenv("ECOBPF_REQUIRE_NODE") == "1" {
+			t.Fatal("node not found and ECOBPF_REQUIRE_NODE=1")
+		}
 		t.Skip("node not installed")
 	}
 	out, err := exec.Command(node, "logic_test.js").CombinedOutput()
