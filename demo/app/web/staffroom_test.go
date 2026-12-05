@@ -515,24 +515,24 @@ func TestStaffRoomStaleFrames(t *testing.T) {
 		_, _, body := c.get("/staff-room/live?part=data&v=" + url.QueryEscape(v))
 		return body
 	}
-	if f := frame(); strings.Contains(f, "top.location.reload") {
+	if f := frame(); strings.Contains(f, "top.location.replace") {
 		t.Fatal("fresh page reported stale")
 	}
 	// A busy flag the page didn't show (a reseed started elsewhere or finished).
 	srv.staff.mu.Lock()
 	srv.staff.busy = busyReseed
 	srv.staff.mu.Unlock()
-	mustContain(t, "busy changed", frame(), "top.location.reload", `target="_top"`)
+	mustContain(t, "busy changed", frame(), "top.location.replace", `target="_top"`)
 	srv.staff.mu.Lock()
 	srv.staff.busy = ""
 	srv.staff.mu.Unlock()
-	if strings.Contains(frame(), "top.location.reload") {
+	if strings.Contains(frame(), "top.location.replace") {
 		t.Error("stale after the state went back")
 	}
 	// The student count (data-size radio).
 	old := srv.students.Load()
 	srv.students.Store(old + 1)
-	mustContain(t, "students changed", frame(), "top.location.reload")
+	mustContain(t, "students changed", frame(), "top.location.replace")
 	srv.students.Store(old)
 	// The active variant (a Compare swaps them).
 	sw := srv.reg.Switches()[0]
@@ -545,9 +545,9 @@ func TestStaffRoomStaleFrames(t *testing.T) {
 			break
 		}
 	}
-	mustContain(t, "variant changed", frame(), "top.location.reload")
+	mustContain(t, "variant changed", frame(), "top.location.replace")
 	// No token (an old page or a direct visit): never stale.
-	if _, _, body := c.get("/staff-room/live?part=data"); strings.Contains(body, "top.location.reload") {
+	if _, _, body := c.get("/staff-room/live?part=data"); strings.Contains(body, "top.location.replace") {
 		t.Error("frame without a token reported stale")
 	}
 }

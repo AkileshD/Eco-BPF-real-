@@ -559,7 +559,8 @@ func (s *Server) cancelCompare(w http.ResponseWriter, r *http.Request) {
 // --- Live frames ---
 
 // Each live section is a small page in an iframe that reloads itself every second.
-// Its only script reloads the parent page when pageState changed (Stale is set);
+// Its only script reloads the parent page when pageState changed (Stale is set),
+// dropping the old ?flash= message;
 // without script, the frame shows a link that does the same.
 
 type liveData struct {
