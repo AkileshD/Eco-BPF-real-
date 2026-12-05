@@ -13,6 +13,8 @@ import (
 	"io/fs"
 	"strconv"
 	"strings"
+
+	"github.com/AkileshD/Eco-BPF-real-/internal/rapl"
 )
 
 // Status is the outcome of one check.
@@ -45,7 +47,6 @@ const minMajor, minMinor = 5, 15
 // Paths relative to the filesystem root.
 const (
 	pathOSRelease = "proc/sys/kernel/osrelease"
-	pathRAPLDir   = "sys/class/powercap/intel-rapl:0"
 	pathParanoid  = "proc/sys/kernel/perf_event_paranoid"
 	pathBTF       = "sys/kernel/btf/vmlinux"
 	pathCPUInfo   = "proc/cpuinfo"
@@ -65,7 +66,7 @@ func Run(env Env) []Check {
 			Check{"cpu vendor", Missing, why},
 		)
 	}
-	return append(checks, kernel(env), rapl(env), root(env), paranoid(env), btf(env), vendor(env))
+	return append(checks, kernel(env), raplCheck(env), root(env), paranoid(env), btf(env), vendor(env))
 }
 
 // Write prints the checks as aligned lines.
@@ -99,25 +100,20 @@ func kernel(env Env) Check {
 	return Check{"kernel", OK, release}
 }
 
-func rapl(env Env) Check {
-	energy := pathRAPLDir + "/energy_uj"
-	_, err := fs.ReadFile(env.FS, energy)
+// raplCheck uses the same zone discovery as the energy source (rapl.NewSysfs), so
+// doctor reports exactly what `power`, `energy` and `serve` will find.
+func raplCheck(env Env) Check {
+	src, err := rapl.NewSysfs(env.FS)
 	switch {
 	case err == nil:
-		detail := "/" + energy + " readable"
-		if name, err := fs.ReadFile(env.FS, pathRAPLDir+"/name"); err == nil {
-			detail += " (" + strings.TrimSpace(string(name)) + ")"
-		}
-		if max, err := fs.ReadFile(env.FS, pathRAPLDir+"/max_energy_range_uj"); err == nil {
-			detail += ", max range " + strings.TrimSpace(string(max)) + " uJ"
-		}
-		return Check{"rapl", OK, detail}
-	case errors.Is(err, fs.ErrNotExist):
-		return Check{"rapl", Missing, "no /" + energy}
+		return Check{"rapl", OK, fmt.Sprintf("%s readable (%s), max range %d uJ",
+			src.Name(), "/"+strings.Join(src.Dirs(), ", /"), src.MaxRangeUJ())}
+	case errors.Is(err, rapl.ErrNoPackage):
+		return Check{"rapl", Missing, "no package-N zone under /" + rapl.PowercapDir}
 	case errors.Is(err, fs.ErrPermission):
-		return Check{"rapl", Warn, "/" + energy + " exists but is not readable (run as root)"}
+		return Check{"rapl", Warn, "package zone exists but energy_uj is not readable (run as root)"}
 	default:
-		return Check{"rapl", Warn, "/" + energy + ": " + err.Error()}
+		return Check{"rapl", Warn, err.Error()}
 	}
 }
 

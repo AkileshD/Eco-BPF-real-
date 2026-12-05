@@ -120,6 +120,15 @@ func (s *Sysfs) ReadUJ() (uint64, error) {
 // MaxRangeUJ is the wrap point of the virtual counter: the sum of the zones' ranges.
 func (s *Sysfs) MaxRangeUJ() uint64 { return s.maxRange }
 
+// Dirs lists the zone directories, relative to the filesystem root, in Name order.
+func (s *Sysfs) Dirs() []string {
+	dirs := make([]string, len(s.zones))
+	for i, z := range s.zones {
+		dirs[i] = z.dir
+	}
+	return dirs
+}
+
 // Name lists the summed zones, e.g. "package-0" or "package-0+package-1".
 func (s *Sysfs) Name() string {
 	names := make([]string, len(s.zones))

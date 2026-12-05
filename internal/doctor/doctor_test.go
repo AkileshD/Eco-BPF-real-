@@ -6,7 +6,21 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/AkileshD/Eco-BPF-real-/internal/rapl"
 )
+
+// pathRAPLDir is the usual package-0 zone; doctor itself does not assume it.
+const pathRAPLDir = rapl.PowercapDir + "/intel-rapl:0"
+
+// addZone adds a powercap zone to a fake tree.
+func addZone(m fstest.MapFS, dir, name string) {
+	f := func(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
+	d := rapl.PowercapDir + "/" + dir
+	m[d+"/name"] = f(name + "\n")
+	m[d+"/energy_uj"] = f("1000\n")
+	m[d+"/max_energy_range_uj"] = f("262143328850\n")
+}
 
 // goodLinux is a fake root of a machine where every check passes.
 func goodLinux() fstest.MapFS {
@@ -84,9 +98,43 @@ func TestChecks(t *testing.T) {
 		}, 1000, "rapl", Warn, "not readable"},
 		{"rapl absent", func() fs.FS {
 			m := goodLinux()
+			for _, f := range []string{"energy_uj", "name", "max_energy_range_uj"} {
+				delete(m, pathRAPLDir+"/"+f)
+			}
+			return m
+		}, 0, "rapl", Missing, "no package-N zone"},
+		{"package zone without energy_uj", func() fs.FS {
+			m := goodLinux()
 			delete(m, pathRAPLDir+"/energy_uj")
 			return m
-		}, 0, "rapl", Missing, "no /"},
+		}, 0, "rapl", Warn, "energy_uj"},
+		// The bug M1 fixed: doctor read intel-rapl:0 whatever it was.
+		{"psys at :0, package at :1", func() fs.FS {
+			m := goodLinux()
+			addZone(m, "intel-rapl:0", "psys")
+			addZone(m, "intel-rapl:1", "package-0")
+			return m
+		}, 0, "rapl", OK, "package-0 readable (/sys/class/powercap/intel-rapl:1)"},
+		{"only psys", func() fs.FS {
+			m := goodLinux()
+			addZone(m, "intel-rapl:0", "psys")
+			return m
+		}, 0, "rapl", Missing, "no package-N zone"},
+		{"mmio duplicate skipped", func() fs.FS {
+			m := goodLinux()
+			addZone(m, "intel-rapl-mmio:0", "package-0")
+			return m
+		}, 0, "rapl", OK, "package-0 readable (/sys/class/powercap/intel-rapl:0)"},
+		{"two packages", func() fs.FS {
+			m := goodLinux()
+			addZone(m, "intel-rapl:1", "package-1")
+			return m
+		}, 0, "rapl", OK, "package-0+package-1"},
+		{"zero range", func() fs.FS {
+			m := goodLinux()
+			m[pathRAPLDir+"/max_energy_range_uj"] = &fstest.MapFile{Data: []byte("0\n")}
+			return m
+		}, 0, "rapl", Warn, "range"},
 		{"not root", func() fs.FS { return goodLinux() }, 1000, "root", Warn, "euid 1000"},
 		{"paranoid 2 non-root", func() fs.FS { return goodLinux() }, 1000, "perf_event_paranoid", Warn, ">1"},
 		{"paranoid 1", func() fs.FS {
