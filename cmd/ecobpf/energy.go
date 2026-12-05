@@ -164,7 +164,7 @@ func openEnergySampler(o pipelineFlags, stderr io.Writer) (sampler.Sampler, ener
 	})
 	if errors.Is(err, sampler.ErrUnsupported) && o.sf.mockWatts > 0 {
 		fmt.Fprintln(stderr, "note: no eBPF sampler here; -mock-watts uses a built-in fake workload (made-up stacks)")
-		s, sym, comm := mockWorkload()
+		s, sym, comm := mockWorkloadOf(o.workload)
 		return s, sym, comm, nil
 	}
 	if err != nil {

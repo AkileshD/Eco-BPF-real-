@@ -1,0 +1,86 @@
+package main
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/AkileshD/Eco-BPF-real-/internal/api"
+	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
+	"github.com/AkileshD/Eco-BPF-real-/internal/export"
+)
+
+// heavyRing attributes the heavy workload for n 1 s intervals at 15 W and keeps them,
+// the way serve does.
+func heavyRing(t testing.TB, n int) []export.Interval {
+	s, sym, comm := mockWorkloadOf(workloadHeavy)
+	t0 := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	var ivs []export.Interval
+	for i := 1; i <= n; i++ {
+		b, err := s.Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		end := t0.Add(time.Duration(i) * time.Second)
+		res := energy.Compute(energy.Input{Start: end.Add(-time.Second), End: end, PackageUJ: 15_000_000, IdleWatts: 5, Samples: b.Samples()}, sym, comm, energy.Options{})
+		if !res.InvariantOK {
+			t.Fatalf("interval %d: invariant off by %v µJ", i, res.InvariantErrUJ)
+		}
+		ivs = append(ivs, export.NewInterval(export.Meta{Seq: uint64(i), End: end, Dt: time.Second, Event: "cycles"}, res))
+	}
+	return ivs
+}
+
+// M1: the heavy workload has the sizes the dashboard stress test needs, is the same on
+// every run, and keeps the invariant over a 10 s window.
+func TestHeavyWorkload(t *testing.T) {
+	ivs := heavyRing(t, 10)
+	fr := export.Functions(ivs, 10*time.Second, api.Filter{}, 0)
+	flame := export.Flame(ivs, 10*time.Second, api.Filter{})
+	procs := export.Processes(ivs, 10*time.Second, api.Filter{}, 0)
+	if fr.Count < 500 || flame.Count < 3000 || procs.Count < 30 {
+		t.Errorf("too small: %d functions, %d stacks, %d processes", fr.Count, flame.Count, procs.Count)
+	}
+	if !fr.Window.InvariantOK || fr.Window.Intervals != 10 {
+		t.Errorf("window: %+v", fr.Window)
+	}
+	deep := 0
+	for _, s := range flame.Stacks {
+		deep = max(deep, len(s.Frames))
+	}
+	if deep < 20 {
+		t.Errorf("deepest stack %d frames, want >= 20", deep)
+	}
+	// Deterministic: a second build gives the same answer.
+	again := export.Functions(heavyRing(t, 10), 10*time.Second, api.Filter{}, 0)
+	a, _ := json.Marshal(fr.Functions)
+	b, _ := json.Marshal(again.Functions)
+	if string(a) != string(b) {
+		t.Error("heavy workload is not deterministic")
+	}
+	fj, _ := json.Marshal(fr)
+	sj, _ := json.Marshal(flame)
+	t.Logf("heavy: %d processes, %d functions (%d KB JSON at n=0), %d stacks (%d KB JSON), deepest %d frames",
+		procs.Count, fr.Count, len(fj)/1024, flame.Count, len(sj)/1024, deep)
+}
+
+// The agent's side of a dashboard refresh on the heavy workload, with a 300-interval
+// ring (serve's default keep): attribution of one interval, then the requests a Live
+// and a Functions (n=0) refresh make.
+func BenchmarkHeavyRefresh(b *testing.B) {
+	ivs := heavyRing(b, 300)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		export.Functions(ivs, 10*time.Second, api.Filter{}, 10)
+		export.Functions(ivs, time.Second, api.Filter{}, 500)
+		export.Functions(ivs, 10*time.Second, api.Filter{}, 0)
+		export.Flame(ivs, 10*time.Second, api.Filter{})
+	}
+}
+
+func TestMockWorkloadFlag(t *testing.T) {
+	energyEnv(t, nil, nil) // no eBPF: -mock-watts uses the fake workload
+	checkCLI(t, cliCase{"unknown workload", []string{"energy", "-mock-watts", "15", "-mock-workload", "huge"}, 2, "", "want small or heavy"})
+	checkCLI(t, cliCase{"heavy", []string{"energy", "-interval", "100ms", "-mock-watts", "15", "-idle-watts", "5", "-mock-workload", "heavy", "-count", "1", "-n", "3"},
+		0, "svc", "fake workload"})
+}

@@ -1,11 +1,107 @@
 package main
 
 import (
+	"fmt"
+	"math/rand"
+
 	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
 	"github.com/AkileshD/Eco-BPF-real-/internal/sampler"
 	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
 	"github.com/AkileshD/Eco-BPF-real-/internal/top"
 )
+
+// Mock workloads for -mock-workload (with -mock-watts, where there is no eBPF).
+const (
+	workloadSmall = "small" // 2 processes, 8 functions: the default
+	workloadHeavy = "heavy" // 40 processes, ~1,500 functions, 5,000 stacks: dashboard stress
+)
+
+// mockWorkloadOf returns the named fake workload.
+func mockWorkloadOf(name string) (sampler.Sampler, energySymbolizer, top.CommFunc) {
+	if name == workloadHeavy {
+		return heavyWorkload(heavyProcs, heavyFuncs, heavyStacks, 2026)
+	}
+	return mockWorkload()
+}
+
+// Size of the heavy workload.
+const heavyProcs, heavyFuncs, heavyStacks = 40, 40, 5000
+
+// heavyWorkload is a made-up, deterministic (seeded) workload much bigger than the
+// default one, to check the dashboard with realistic sizes: procs processes with
+// funcs functions each, and stacks distinct stacks (3 to 30 frames) built as random
+// walks down each process's call graph, so the flame graph has shared prefixes.
+// Weights are heavy-tailed (a few hot stacks, a long tail); about one stack in ten
+// ends in the kernel. Every interval returns the same stacks.
+func heavyWorkload(procs, funcs, stacks int, seed int64) (sampler.Sampler, energySymbolizer, top.CommFunc) {
+	rng := rand.New(rand.NewSource(seed))
+	const base, fnSize = 0x10_0000, 0x100
+	var syms []symbol.StaticSym
+	comms := map[uint32]string{}
+	callees := make([][][]int, procs) // [proc][func] → callee funcs
+	for p := 0; p < procs; p++ {
+		svc := fmt.Sprintf("svc%02d", p)
+		comms[uint32(5000+p)] = svc
+		callees[p] = make([][]int, funcs)
+		for f := 0; f < funcs; f++ {
+			pkg := []string{"main", "store", "cache", "codec", "net/rpc", "crypto/sha256", "compress/flate"}[f%7]
+			syms = append(syms, symbol.StaticSym{
+				Addr: uint64(base + (p*funcs+f)*fnSize), Size: fnSize,
+				Name:   fmt.Sprintf("example.com/%s/%s.Func%03d", svc, pkg, f),
+				Module: "/mock/" + svc,
+			})
+			// Each function calls 2 to 4 of the next few (an acyclic call graph rooted
+			// at 0, deep enough for 30-frame stacks).
+			for k := 2 + rng.Intn(3); k > 0 && f+1 < funcs; k-- {
+				callees[p][f] = append(callees[p][f], f+1+rng.Intn(min(3, funcs-f-1)))
+			}
+		}
+	}
+	addr := func(p, f int) uint64 { return uint64(base+(p*funcs+f)*fnSize) + 0x10 }
+	seen := map[string]bool{}
+	var b sampler.Batch
+	var total uint64
+	for tries := 0; len(b.Records) < stacks && tries < stacks*20; tries++ {
+		p := rng.Intn(procs)
+		path := []int{0}
+		depth := 3 + rng.Intn(28)
+		for len(path) < depth {
+			next := callees[p][path[len(path)-1]]
+			if len(next) == 0 {
+				break
+			}
+			path = append(path, next[rng.Intn(len(next))])
+		}
+		key := fmt.Sprint(p, path)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		user := make([]uint64, len(path)) // leaf first, as the sampler gives them
+		for i, f := range path {
+			user[len(path)-1-i] = addr(p, f)
+		}
+		var kernel []uint64
+		if rng.Intn(10) == 0 {
+			kernel = []uint64{0xffffffff81000100}
+		}
+		w := uint64(1000 / (0.01 + rng.Float64()*rng.Float64()) * 10) // heavy tail
+		total += w
+		b.Records = append(b.Records, sampler.Record{Sample: attrib.Sample{
+			TGID: uint32(5000 + p), PID: uint32(5000 + p), User: user, Kernel: kernel, Weight: w}})
+	}
+	b.CPUs = []sampler.CPUStats{
+		{CPU: 0, Samples: 99, Weight: total / 2},
+		{CPU: 1, Samples: 99, Weight: total - total/2},
+	}
+	comm := func(pid uint32) string {
+		if c, ok := comms[pid]; ok {
+			return c
+		}
+		return "?"
+	}
+	return sampler.NewMock(b, sampler.EventCycles, []int{0, 1}), symbol.NewStatic(syms), comm
+}
 
 // mockWorkload is the fake sampler data for `ecobpf energy -mock-watts` on a system
 // without eBPF (the Mac). It is made up: a busyloop-like process (main.hot and

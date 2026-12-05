@@ -22,6 +22,7 @@ type pipelineFlags struct {
 	eventName string
 	idleWatts float64 // < 0: not given
 	calib     string  // calibration file; "" = calibrate.DefaultPath
+	workload  string  // fake workload with -mock-watts where eBPF is missing
 }
 
 func (p *pipelineFlags) register(fl *flag.FlagSet) {
@@ -29,6 +30,7 @@ func (p *pipelineFlags) register(fl *flag.FlagSet) {
 	fl.IntVar(&p.freq, "freq", sampler.DefaultFreqHz, "samples per second per CPU")
 	fl.StringVar(&p.eventName, "event", "auto", "perf event: auto (cycles, fall back to cpu-clock), cycles or cpu-clock")
 	fl.Float64Var(&p.idleWatts, "idle-watts", -1, "idle power in watts (default: from the calibration file, see ecobpf calibrate)")
+	fl.StringVar(&p.workload, "mock-workload", workloadSmall, "fake workload when -mock-watts runs without eBPF (dev only): small or heavy\n(heavy: 40 processes, ~1,500 functions, 5,000 stacks, for dashboard stress tests)")
 	fl.StringVar(&p.calib, "calibration", "", "calibration file to read the idle baseline from\n(default $XDG_CONFIG_HOME or ~/.config, then ecobpf/calibration.json)")
 }
 
@@ -38,6 +40,9 @@ func (p *pipelineFlags) validate() error {
 	}
 	if p.freq < 1 {
 		return errors.New("-freq must be >= 1")
+	}
+	if p.workload != workloadSmall && p.workload != workloadHeavy {
+		return fmt.Errorf("-mock-workload %q: want %s or %s", p.workload, workloadSmall, workloadHeavy)
 	}
 	var err error
 	p.event, err = sampler.ParseEvent(p.eventName)

@@ -45,6 +45,16 @@ test("On Campus backoff", () => {
   assert.equal(L.OC_RETRY_MS, 10000);
 });
 
+test("rowLabels", () => {
+  const rows = [
+    { function: "a/runtime.mallocgc", comm: "web", pid: 1 },
+    { function: "b/runtime.mallocgc", comm: "db", pid: 2 },
+    { function: "main.hot", comm: "web", pid: 1 },
+  ];
+  assert.deepEqual(L.rowLabels(rows), ["runtime.mallocgc · web (1)", "runtime.mallocgc · db (2)", "main.hot"]);
+  assert.deepEqual(L.rowLabels([]), []);
+});
+
 test("shortName", () => {
   assert.equal(L.shortName("github.com/AkileshD/Eco-BPF-real-/demo/app/search.rankNaive"), "search.rankNaive");
   assert.equal(L.shortName("main.hot"), "main.hot");

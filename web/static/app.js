@@ -253,6 +253,8 @@
       items.push(f);
       if (S.expanded.has(L.fnKey(f))) items.push({ detailOf: f });
     }
+    const labels = new Map();
+    L.rowLabels(rows).forEach(function (lbl, i) { labels.set(L.fnKey(rows[i]), lbl); });
     syncRows($("live-top").tBodies[0], items, function (it) {
       return it.detailOf ? "d:" + L.fnKey(it.detailOf) : L.fnKey(it);
     }, function (tr, it) {
@@ -263,7 +265,7 @@
       }
       tr.classList.toggle("sel", S.expanded.has(L.fnKey(it)));
       setCells(tr, [
-        { text: L.shortName(it.function), cls: "fn mono", title: it.function + "\n" + it.comm + " (" + it.pid + ")" },
+        { text: labels.get(L.fnKey(it)), cls: "fn mono", title: it.function + "\n" + it.comm + " (" + it.pid + ")" },
         L.fmtJ(it.self_j),
         { text: L.fmtPct(it.self_pct), cls: "share num", bar: it.self_pct },
       ]);

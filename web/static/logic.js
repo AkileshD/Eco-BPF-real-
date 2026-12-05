@@ -69,6 +69,22 @@
     return slash >= 0 ? name.slice(slash + 1) : name;
   }
 
+  // rowLabels names each function row by its short name, adding the process
+  // ("name · comm (pid)") when the same short name appears for more than one row, so
+  // rows of one shared function in many processes (e.g. runtime.mallocgc) can be told
+  // apart. Returns labels in row order.
+  function rowLabels(rows) {
+    const n = new Map();
+    for (const r of rows) {
+      const s = shortName(r.function);
+      n.set(s, (n.get(s) || 0) + 1);
+    }
+    return rows.map(function (r) {
+      const s = shortName(r.function);
+      return n.get(s) > 1 ? s + " · " + r.comm + " (" + r.pid + ")" : s;
+    });
+  }
+
   function fnKey(f) {
     return f.pid + "|" + f.function + "|" + f.module;
   }
@@ -359,7 +375,7 @@
   }
 
   const L = {
-    fmtJ, fmtW, fmtPct, fmtWeight, OC_RETRY_MS, ocRetryAt, ocDue, shortName, fnKey, sortRows, frameKind, buildFlameTree, findPath, flameLayout,
+    fmtJ, fmtW, fmtPct, fmtWeight, OC_RETRY_MS, ocRetryAt, ocDue, shortName, rowLabels, fnKey, sortRows, frameKind, buildFlameTree, findPath, flameLayout,
     searchFlame, matches, frameColor, callersCallees, heaviestStack, newSeries, seriesAdd, seriesOf,
     wattsOf, niceMax, linePath, bandPath, TABS, parseHash, makeHash,
   };
