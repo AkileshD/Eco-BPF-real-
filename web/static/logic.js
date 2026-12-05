@@ -141,6 +141,25 @@
       .slice(0, top);
   }
 
+  // variantJ is an On Campus version's estimated joules in a /functions list: its
+  // function's inclusive J plus each background helper's (a helper never runs on the
+  // version's own stack, so nothing counts twice; Race counts the same way).
+  function variantJ(fns, v) {
+    const names = [v.func].concat(v.helpers || []);
+    let j = 0, seen = false;
+    for (const f of fns) {
+      if (names.indexOf(f.function) >= 0) {
+        j += f.total_j;
+        seen = true;
+      }
+    }
+    return { j: j, seen: seen };
+  }
+
+  function kindLabel(k) {
+    return { efficient: "Efficient", baseline: "Baseline", redundant: "Energy-redundant" }[k] || "–";
+  }
+
   // recentSwaps lists On Campus version switches newer than now − ms, newest first,
   // with the feature's label instead of its slot name.
   function recentSwaps(oc, now, ms) {
@@ -438,7 +457,7 @@
   }
 
   const L = {
-    fmtJ, fmtW, fmtPct, fmtWeight, fmtSpan, OC_RETRY_MS, ocRetryAt, ocDue, shortName, rowLabels, fnKey, friendlyName, movers, recentSwaps, sortRows, frameKind, buildFlameTree, findPath, flameLayout,
+    fmtJ, fmtW, fmtPct, fmtWeight, fmtSpan, OC_RETRY_MS, ocRetryAt, ocDue, shortName, rowLabels, fnKey, friendlyName, movers, recentSwaps, variantJ, kindLabel, sortRows, frameKind, buildFlameTree, findPath, flameLayout,
     searchFlame, matches, frameColor, callersCallees, heaviestStack, newSeries, seriesAdd, seriesOf,
     wattsOf, niceMax, linePath, bandPath, TABS, parseHash, makeHash,
   };

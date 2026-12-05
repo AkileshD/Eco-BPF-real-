@@ -632,19 +632,22 @@
     if (oc) fns = (await get(API + "/functions?window=10s&n=0&pid=" + oc.pid)).functions;
     const slots = oc ? oc.slots : [];
     syncRows($("var-table").tBodies[0], slots, function (s) { return s.name; }, function (tr, s) {
-      const f = fns.find(function (x) { return x.function === s.active.func; });
-      setCells(tr, [{ text: s.label, cls: "l" }, { text: s.active.label, cls: "l", title: s.active.about },
-        { text: L.shortName(s.active.func), cls: "fn mono", title: s.active.func },
-        { text: f ? L.fmtJ(f.total_j) : "–", title: f ? "estimate, inclusive" : "EcoBPF has no samples of this function in the window" },
-        { text: s.variants.filter(function (v) { return v.name !== s.active.name; }).map(function (v) { return v.label; }).join(", "), cls: "l dim" }]);
+      const e = L.variantJ(fns, s.active);
+      const others = s.variants.filter(function (v) { return v.name !== s.active.name; }).map(function (v) { return v.label; });
+      setCells(tr, [{ text: s.label, cls: "l" },
+        { text: s.active.label, cls: "l", title: s.active.about + (others.length ? "\nOther versions: " + others.join(", ") : "") },
+        { text: L.kindLabel(s.active.kind), cls: "l dim" },
+        { text: L.shortName(s.active.func), cls: "fn mono", title: [s.active.func].concat(s.active.helpers || []).join("\n") },
+        { text: e.seen ? L.fmtJ(e.j) : "–", title: e.seen ? "estimate: the function and " + (s.active.helpers || []).length + " helper(s), inclusive" : "EcoBPF has no samples of this version in the window" }]);
     });
     const c = oc ? oc.compare : null;
     const last = c && c.last;
     setText($("cmp-state"), !c ? "" : c.running ? "running: phase " + c.phase + ", " + c.variant + ", " + c.stage + ", " + Math.round(c.left_s) + " s left"
-      : last ? last.slot_label + ", finished " + new Date(last.finished).toLocaleTimeString() : "no Compare run yet");
+      : last ? last.slot_label + ", finished " + new Date(last.finished).toLocaleTimeString() : "no race run yet");
     syncRows($("cmp-table").tBodies[0], last ? last.phases : [], function (p) { return p.variant.name; }, function (tr, p) {
       setCells(tr, [{ text: p.variant.label, cls: "l", title: p.variant.func }, String(p.requests), p.req_per_s.toFixed(1),
-        p.have_energy ? L.fmtJ(p.energy_j) : "–", p.have_energy && p.j_per_request > 0 ? L.fmtJ(p.j_per_request) : "–", { text: p.note || "", cls: "l dim" }]);
+        p.ms_per_request > 0 ? p.ms_per_request.toFixed(2) + " ms" : "–",
+        p.have_energy ? L.fmtJ(p.energy_j) : "–", p.have_energy && p.j_per_request > 0 ? L.fmtJ(p.j_per_request) : "–", { text: p.note || "", cls: "l dim note", title: p.note || "" }]);
     });
     setText($("cmp-winner"), !last ? "" : last.winner ? "Winner: " + last.winner + ", " + last.saving_pct.toFixed(1) + "% fewer joules per request (estimate)" : (last.note || "No winner: no joules"));
     if ($("swap-details").open) {

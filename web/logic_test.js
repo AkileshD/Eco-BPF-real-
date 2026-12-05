@@ -238,6 +238,14 @@ test("movers", () => {
   assert.deepEqual(L.movers(s2, 4, 3, 0.05), []);
 });
 
+test("variant joules", () => {
+  const fns = [{ function: "s.rankPrefetch", total_j: 2 }, { function: "s.prefetchWorker", total_j: 3 }, { function: "other", total_j: 9 }];
+  assert.deepEqual(L.variantJ(fns, { func: "s.rankPrefetch", helpers: ["s.prefetchWorker"] }), { j: 5, seen: true });
+  assert.deepEqual(L.variantJ(fns, { func: "s.rankNaive" }), { j: 0, seen: false });
+  assert.equal(L.kindLabel("redundant"), "Energy-redundant");
+  assert.equal(L.kindLabel(undefined), "–");
+});
+
 test("recent swaps", () => {
   const oc = { slots: [{ name: "search", label: "Search ranking" }], swaps: [
     { time: "2026-12-05T10:00:00Z", slot: "search", from: "Naive", to: "Optimized", by: "staff-room" },

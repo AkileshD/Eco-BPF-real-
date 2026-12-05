@@ -86,6 +86,7 @@ table.grid { border-collapse: collapse; width: 100%; }
 .grid th, .grid td { padding: 2px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
 .grid th { font-weight: 500; color: var(--dim); position: sticky; top: 0; background: var(--bg); }
 .grid .l { text-align: left; }
+.grid td.note { max-width: 30vw; overflow: hidden; text-overflow: ellipsis; }
 .grid td.fn { text-align: left; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; }
 .grid tbody tr:not(.detail):hover { background: var(--hover); cursor: pointer; }
 .grid tr.sel { background: var(--sel); }
