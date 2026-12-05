@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-12-05 · **Current milestone:** M5 · **Next session:** Mac: the Advisor (or S13 drafts) · Victus: V1–V11 (VICTUS.md §4), fixing what fails, then S12
 
-**In progress** _(claim before starting, clear when done; see CLAUDE.md "Two machines")_: Mac: — · Victus: —
+**In progress** _(claim before starting, clear when done; see CLAUDE.md "Two machines")_: Mac: M2 Staff Room revamp (demo/app/**, demo/loadgen/**, PLAN.md M2 section) · Victus: —
 
 ## Context (short)
 - Goal: function-level energy attribution on Linux via eBPF stack sampling + RAPL. Always-on, no app changes.
