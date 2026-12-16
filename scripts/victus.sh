@@ -1,0 +1,390 @@
+#!/usr/bin/env bash
+# One-shot hardware run of the Victus tasks (victus/tasks/). Linux only, as root.
+#
+#   make build busyloop demo loadgen   # first, as your user (root often has no Go)
+#   sudo scripts/victus.sh             # V1-V9, V11, V14 (~12 min)
+#   sudo scripts/victus.sh V12         # the six energy-redundant races (~6 min)
+#   sudo scripts/victus.sh V2 V4       # any subset, in the order given
+#
+# Every command's output goes to victus/results/<UTC time>-<commit>/, plus summary.md:
+# one line per task, PASS (the automatic criteria hold), FAIL (the reason says which
+# broke) or CHECK (nothing broke, but a person must look). The checks themselves are in
+# scripts/victus_check.py. This script never uses -mock-watts (VICTUS_SELFTEST_MOCK_WATTS
+# exists only to test the script in a VM without RAPL; such a run is marked NOT EVIDENCE).
+# V10 and V13 need a browser and are listed as CHECK with a pointer to their task file.
+set -u
+
+cd "$(dirname "$0")/.." || exit 1
+REPO=$PWD
+CHECK="python3 $REPO/scripts/victus_check.py"
+U=http://127.0.0.1:8080
+API=http://127.0.0.1:7070/api/v1
+DEFAULT_TASKS="V1 V2 V3 V4 V5 V6 V7 V8 V9 V11 V14 V10 V13"
+TASKS=${*:-$DEFAULT_TASKS} # before any `set --` below
+
+die() { echo "victus.sh: $*" >&2; exit 1; }
+[ "$(uname -s)" = Linux ] || die "Linux only"
+[ "$(id -u)" -eq 0 ] || die "run as root: sudo scripts/victus.sh"
+command -v python3 >/dev/null || die "needs python3"
+command -v curl >/dev/null || die "needs curl"
+USER_NAME=${SUDO_USER:-}
+
+# Binaries are built by the user beforehand. A stale binary would test old code.
+# Embedded static files (dashboard, Staff Room, templates) count as sources too.
+stale() {
+	[ -n "$(find "${@:2}" -type f \( -name '*.go' -o -path '*/static/*' -o -path '*/templates/*' \) -newer "bin/$1" 2>/dev/null | head -n 1)" ]
+}
+for b in "ecobpf cmd internal web" "busyloop demo/busyloop" "oncampus demo/app" "loadgen demo/loadgen"; do
+	set -- $b
+	[ -x "bin/$1" ] || die "bin/$1 is missing: run 'make build busyloop demo loadgen' as your user first"
+	if stale "$@"; then
+		[ -n "${VICTUS_ALLOW_STALE:-}" ] || die "bin/$1 is older than its sources: run 'make build busyloop demo loadgen' as your user (or VICTUS_ALLOW_STALE=1)"
+	fi
+done
+
+MW=()
+if [ -n "${VICTUS_SELFTEST_MOCK_WATTS:-}" ]; then
+	MW=(-mock-watts "$VICTUS_SELFTEST_MOCK_WATTS")
+	echo "SELF-TEST WITH MOCK WATTS: these results are NOT evidence" >&2
+fi
+ecobpf() { bin/ecobpf "$1" ${MW[@]+"${MW[@]}"} "${@:2}"; }
+
+gitq() { git -c safe.directory="$REPO" "$@"; } # root in a user's repo: git refuses it otherwise
+COMMIT=$(gitq rev-parse --short HEAD 2>/dev/null || echo nogit)
+[ -z "$(gitq status --porcelain --untracked-files=no 2>/dev/null | head -n 1)" ] || COMMIT="$COMMIT-dirty"
+OUT=victus/results/$(date -u +%Y%m%dT%H%M%SZ)-$COMMIT
+mkdir -p "$OUT" || die "cannot create $OUT"
+CFG_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/ecobpf
+
+# ---- background processes, config backup, cleanup ----
+PIDS=()
+start_bg() { # start_bg LOG CMD... : runs CMD in the background, output to $OUT/LOG
+	local log=$1
+	shift
+	"$@" >"$OUT/$log" 2>&1 &
+	PIDS+=("$!")
+	LAST=$!
+}
+stop() { # stop PID...: SIGINT, then wait (SIGKILL after 10 s)
+	local p n
+	for p in "$@"; do kill -INT "$p" 2>/dev/null; done
+	for p in "$@"; do
+		n=0
+		while kill -0 "$p" 2>/dev/null && [ $n -lt 20 ]; do sleep 0.5; n=$((n + 1)); done
+		kill -KILL "$p" 2>/dev/null
+		wait "$p" 2>/dev/null
+	done
+}
+CFG_BACKUP=""
+restore_config() {
+	if [ -n "$CFG_BACKUP" ]; then
+		if [ "$CFG_BACKUP" = none ]; then rm -f "$CFG_DIR/config.json"; else mv -f "$CFG_BACKUP" "$CFG_DIR/config.json"; fi
+		CFG_BACKUP=""
+	fi
+}
+cleanup() {
+	local p
+	for p in ${PIDS[@]+"${PIDS[@]}"}; do kill -KILL "$p" 2>/dev/null; done
+	restore_config
+	[ -n "$USER_NAME" ] && chown -R "$USER_NAME:" "$OUT" 2>/dev/null
+}
+trap cleanup EXIT
+trap 'echo; echo "interrupted; partial results in $OUT"; exit 130' INT TERM
+
+wait_http() { # wait_http URL: up to 30 s
+	local n=0
+	until curl -s -o /dev/null "$1"; do
+		n=$((n + 1))
+		[ $n -ge 60 ] && return 1
+		sleep 0.5
+	done
+}
+load_cpus() { # load_cpus SECONDS LOG: every CPU busy for SECONDS, in the background
+	if command -v stress-ng >/dev/null; then
+		start_bg "$2" stress-ng --cpu 0 --timeout "$1"s
+	else
+		start_bg "$2" bash -c 'for i in $(seq "$(nproc)"); do timeout '"$1"' bin/busyloop & done; wait'
+	fi
+}
+
+# ---- results ----
+ORDER=()
+declare -A RES NOTE
+record() { # record TASK "RESULT<TAB>notes"
+	local r=${2%%$'\t'*} n=${2#*$'\t'}
+	[ "$n" = "$2" ] && n=""
+	ORDER+=("$1")
+	RES[$1]=$r
+	NOTE[$1]=$n
+	printf '%-4s %-5s %s\n' "$1" "$r" "$n"
+}
+
+# ---- tasks ----
+V1() {
+	if [ -n "$USER_NAME" ]; then sudo -u "$USER_NAME" bin/ecobpf doctor >"$OUT/v1-doctor-user.txt" 2>&1; fi
+	bin/ecobpf doctor >"$OUT/v1-doctor-root.txt" 2>&1
+	scripts/doctor.sh >"$OUT/v1-doctor-sh.txt" 2>&1
+	record V1 "$($CHECK doctor "$OUT/v1-doctor-root.txt" "$OUT/v1-doctor-user.txt")"
+}
+
+V2() {
+	for z in /sys/class/powercap/*/; do echo "$z $(cat "$z/name" 2>/dev/null)"; done >"$OUT/v2-zones.txt" 2>&1
+	sleep 5
+	ecobpf power -count 10 >"$OUT/v2-power-idle.txt" 2>&1
+	load_cpus 20 v2-stress.txt
+	local l=$LAST
+	sleep 4
+	ecobpf power -count 10 >"$OUT/v2-power-load.txt" 2>&1
+	stop "$l"
+	record V2 "$($CHECK power "$OUT/v2-power-idle.txt" "$OUT/v2-power-load.txt")"
+}
+
+V3() {
+	sleep 15 # let the machine settle after V2's load
+	ecobpf calibrate >"$OUT/v3-calibration.json" 2>"$OUT/v3-calibrate.txt"
+	record V3 "$($CHECK calibrate "$OUT/v3-calibration.json" "$OUT/v2-power-idle.txt")"
+}
+
+V4() {
+	uname -r >"$OUT/v4-kernel.txt"
+	{ ls -l /sys/kernel/btf/vmlinux; cat /proc/sys/kernel/perf_event_paranoid; ls /sys/bus/event_source/devices; } >>"$OUT/v4-kernel.txt" 2>&1
+	load_cpus 12 v4-stress.txt
+	local l=$LAST
+	sleep 2
+	bin/ecobpf top -raw -count 5 -n 5 >"$OUT/v4-top-raw-load.txt" 2>&1
+	stop "$l"
+	sleep 2
+	bin/ecobpf top -raw -count 3 -n 5 >"$OUT/v4-top-raw-idle.txt" 2>&1
+	load_cpus 6 v4-stress2.txt
+	l=$LAST
+	bin/ecobpf top -raw -event cpu-clock -count 3 >"$OUT/v4-top-raw-cpuclock.txt" 2>&1
+	stop "$l"
+	bin/ecobpf top -raw -event cycles -count 1 >"$OUT/v4-top-raw-cycles.txt" 2>&1
+	local rc=$?
+	record V4 "$($CHECK sampler "$OUT/v4-top-raw-load.txt" "$OUT/v4-top-raw-idle.txt" "$OUT/v4-top-raw-cpuclock.txt" "$OUT/v4-top-raw-cycles.txt" "$rc")"
+}
+
+V5() {
+	start_bg v5-busyloop.txt bin/busyloop
+	local bl=$LAST
+	sleep 2
+	bin/ecobpf top -comm busyloop -count 5 -json >"$OUT/v5-top.json" 2>"$OUT/v5-top-err.txt"
+	if command -v perf >/dev/null; then
+		perf record -F 99 -p "$(pgrep -n -x busyloop)" -o "$OUT/v5-perf.data" -- sleep 5 >"$OUT/v5-perf-record.txt" 2>&1
+		perf report -i "$OUT/v5-perf.data" --stdio --no-children >"$OUT/v5-perf-report.txt" 2>&1
+		rm -f "$OUT/v5-perf.data"
+	fi
+	bin/ecobpf top -comm busyloop -count 1 -kernel-detail -n 15 >"$OUT/v5-top-kernel-detail.txt" 2>&1
+	bin/ecobpf top -count 2 -n 15 -json >"$OUT/v5-top-system.json" 2>&1
+	stop "$bl"
+	record V5 "$($CHECK top "$OUT/v5-top.json" "$OUT/v5-perf-report.txt" "$OUT/v5-top-system.json")"
+}
+
+V6() {
+	start_bg v6-busyloop.txt bin/busyloop
+	local bl=$LAST
+	sleep 2
+	ecobpf energy -count 5 -n 30 -json >"$OUT/v6-energy.json" 2>"$OUT/v6-energy-err.txt"
+	ecobpf energy -comm busyloop -count 2 >"$OUT/v6-energy-busyloop.txt" 2>&1
+	stop "$bl"
+	record V6 "$($CHECK energy "$OUT/v6-energy.json" "$OUT/v6-energy-err.txt")"
+}
+
+oncampus_up() { # starts On Campus (default versions: Naive, Row-by-row) and waits for it
+	start_bg "$1" bin/oncampus
+	OC=$LAST
+	wait_http "$U/" || echo "On Campus did not come up (see $OUT/$1)" >&2
+}
+serve_up() { # starts the agent and waits for its first interval
+	start_bg "$1" bin/ecobpf serve ${MW[@]+"${MW[@]}"}
+	SV=$LAST
+	wait_http "$API/health" || echo "ecobpf serve did not come up (see $OUT/$1)" >&2
+}
+
+V7() {
+	oncampus_up v7-oncampus.txt
+	local jar=$OUT/.v7-teacher.jar
+	curl -s -c "$jar" -o /dev/null -d username=teacher -d password=teacher "$U/login"
+	start_bg v7-traffic.txt bash -c 'for i in $(seq 150); do
+		curl -s -b "$1" -o /dev/null "$2/reports/college"
+		curl -s -b "$1" -o /dev/null "$2/search?q=binary+trees"
+		curl -s -o /dev/null -d username=teacher -d password=teacher "$2/login"
+	done' _ "$jar" "$U"
+	local tr=$LAST
+	sleep 2
+	bin/ecobpf top -comm oncampus -count 3 -n 30 >"$OUT/v7-top.txt" 2>&1
+	ecobpf energy -comm oncampus -count 3 -n 200 -json >"$OUT/v7-energy.json" 2>"$OUT/v7-energy-err.txt"
+	stop "$tr" "$OC"
+	rm -f "$jar"
+	record V7 "$($CHECK frames "$OUT/v7-energy.json")"
+}
+
+V8() {
+	start_bg v8-busyloop.txt bin/busyloop
+	local bl=$LAST
+	serve_up v8-serve.txt
+	sleep 12
+	curl -s "$API/health" >"$OUT/v8-health.json"
+	curl -s "$API/functions?window=10s&comm=busyloop&n=5" >"$OUT/v8-functions-busyloop.json"
+	curl -s "$API/flame?window=10s&comm=busyloop" >"$OUT/v8-flame-busyloop.json"
+	curl -s "$API/functions?window=10s&n=0" >"$OUT/v8-functions-all.json"
+	curl -s "$API/processes?window=10s&n=5" >"$OUT/v8-processes.json"
+	for p in 'flame?window=10s' 'functions?window=1s&n=500' 'intervals?since=0'; do
+		curl -s -o /dev/null -w "$p %{time_total}s %{size_download}B\n" "$API/$p"
+	done >"$OUT/v8-timings.txt"
+	stop "$SV" "$bl"
+	record V8 "$($CHECK serve "$OUT")"
+}
+
+staffroom_login() {
+	JAR=$OUT/.admin.jar
+	curl -s -c "$JAR" -o /dev/null -d username=admin -d password=admin "$U/login"
+}
+post() { # post PATH JSON
+	curl -s -b "$JAR" -H 'Content-Type: application/json' -d "$2" "$U/staff-room/api/$1"
+	echo
+}
+race() { # race SLOT A B: runs a race and waits for it to finish (up to 3 min)
+	post race "{\"slot\":\"$1\",\"a\":\"$2\",\"b\":\"$3\",\"settle\":3,\"run\":20}"
+	local n=0
+	sleep 2
+	while curl -s "$U/staff-room/status.json" | grep -q '"running":true' && [ $n -lt 90 ]; do
+		sleep 2
+		n=$((n + 1))
+	done
+}
+
+V9() {
+	serve_up v9-serve.txt
+	oncampus_up v9-oncampus.txt
+	sleep 5
+	staffroom_login
+	{
+		post traffic '{"action":"apply","users":4,"rate":0,"mix":{"search":8,"attendance":1,"report":1}}'
+		race search naive optimized
+	} >>"$OUT/v9-api.txt" 2>&1
+	curl -s "$U/staff-room/status.json" >"$OUT/v9-race-search.json"
+	race report rowbyrow batched >>"$OUT/v9-api.txt" 2>&1
+	curl -s "$U/staff-room/status.json" >"$OUT/v9-race-report.json"
+	start_bg v9-loadgen.txt bin/loadgen -duration 20s -every 5s
+	local lg=$LAST
+	sleep 5
+	ecobpf energy -comm oncampus -count 3 -n 200 -json >"$OUT/v9-energy.json" 2>&1
+	wait "$lg" 2>/dev/null
+	stop "$OC" "$SV"
+	rm -f "$JAR"
+	local a b c d
+	a=$($CHECK race "$OUT/v9-race-search.json" search - optimized)
+	b=$($CHECK race "$OUT/v9-race-report.json" report - batched)
+	c=$($CHECK loadgen "$OUT/v9-loadgen.txt")
+	d=$($CHECK frames "$OUT/v9-energy.json")
+	record V9 "$(worst "$a" "$b" "$c" "$d")"
+}
+
+V12() {
+	serve_up v12-serve.txt
+	oncampus_up v12-oncampus.txt
+	sleep 5
+	staffroom_login
+	local results=() slot a b act
+	for spec in "notices standard precompress notices" "login standard everycore login" "search optimized prefetch search" \
+		"search naive allcores search" "attendance standard recount attendance" "report batched rebuildall report"; do
+		set -- $spec
+		slot=$1 a=$2 b=$3 act=$4
+		{
+			post traffic "{\"action\":\"start\",\"users\":8,\"rate\":40,\"mix\":{\"$act\":4,\"notices\":1}}"
+			race "$slot" "$a" "$b"
+		} >>"$OUT/v12-api.txt" 2>&1
+		curl -s "$U/staff-room/status.json" >"$OUT/v12-race-$slot-$b.json"
+		results+=("$($CHECK race "$OUT/v12-race-$slot-$b.json" "$slot" redundant -)")
+	done
+	post traffic '{"action":"stop"}' >>"$OUT/v12-api.txt" 2>&1
+	stop "$OC" "$SV"
+	rm -f "$JAR"
+	record V12 "$(worst "${results[@]}")"
+}
+
+V11() {
+	bin/ecobpf doctor >"$OUT/v11-doctor.txt" 2>&1
+	ecobpf power -count 2 >"$OUT/v11-power.txt" 2>&1
+	mkdir -p "$CFG_DIR"
+	if [ -e "$CFG_DIR/config.json" ]; then
+		CFG_BACKUP=$CFG_DIR/config.json.victus-backup
+		cp -p "$CFG_DIR/config.json" "$CFG_BACKUP"
+	else
+		CFG_BACKUP=none
+	fi
+	echo '{"power": {"interval": "500ms"}}' >"$CFG_DIR/config.json"
+	ecobpf power -count 4 >"$OUT/v11-power-config.txt" 2>&1
+	ecobpf power -count 3 -interval 1s >"$OUT/v11-power-flag.txt" 2>&1
+	restore_config
+	echo "config dir used: $CFG_DIR" >>"$OUT/v11-power-config.txt"
+	record V11 "$($CHECK config "$OUT/v11-doctor.txt" "$OUT/v11-power.txt" "$OUT/v11-power-config.txt" "$OUT/v11-power-flag.txt")"
+}
+
+V14() {
+	bin/ecobpf doctor >"$OUT/v14-doctor-root.txt" 2>&1
+	if [ -n "$USER_NAME" ]; then sudo -u "$USER_NAME" bin/ecobpf doctor >"$OUT/v14-doctor-user.txt" 2>&1; fi
+	serve_up v14-serve.txt
+	oncampus_up v14-oncampus.txt
+	start_bg v14-loadgen.txt bin/loadgen -duration 40s -rate 40
+	local lg=$LAST
+	sleep 25
+	curl -s "$API/endpoints?window=10s&comm=oncampus&n=0" >"$OUT/v14-endpoints.json"
+	curl -s "$API/endpoints?window=10s&n=0" >"$OUT/v14-endpoints-all.json"
+	wait "$lg" 2>/dev/null
+	stop "$OC" "$SV"
+	record V14 "$($CHECK endpoints "$OUT/v14-endpoints.json" "$OUT/v14-doctor-root.txt" "$OUT/v14-doctor-user.txt")"
+}
+
+V10() { record V10 $'CHECK	needs a browser: victus/tasks/V10-dashboard.md'; }
+V13() { record V13 $'CHECK	needs a browser: victus/tasks/V13-overview-staffroom.md'; }
+
+worst() { # worst LINE...: FAIL > CHECK > PASS; notes joined
+	local r=PASS l notes=()
+	for l in "$@"; do
+		case ${l%%$'\t'*} in
+		FAIL) r=FAIL ;;
+		CHECK) [ $r = PASS ] && r=CHECK ;;
+		esac
+		notes+=("${l#*$'\t'}")
+	done
+	local IFS='|'
+	printf '%s\t%s' "$r" "${notes[*]}"
+}
+
+# ---- run ----
+for t in $TASKS; do
+	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12)"
+done
+{
+	echo "# Victus run $(date -u +%Y-%m-%dT%H:%M:%SZ), commit $COMMIT"
+	[ ${#MW[@]} -gt 0 ] && echo "**SELF-TEST WITH MOCK WATTS ($VICTUS_SELFTEST_MOCK_WATTS W): NOT EVIDENCE**"
+} >"$OUT/summary.md"
+scripts/doctor.sh >"$OUT/conditions.txt" 2>&1
+echo "results in $OUT"
+for t in $TASKS; do
+	echo "== $t ($(date +%H:%M:%S))"
+	"$t"
+done
+
+{
+	echo
+	echo "Conditions (scripts/doctor.sh context):"
+	echo '```'
+	sed -n '/^== context/,$p' "$OUT/conditions.txt" | grep -v -E '^(Flags|Vulnerability)'
+	echo '```'
+	echo
+	echo "| Task | Result | Key numbers and reasons |"
+	echo "|---|---|---|"
+	for t in "${ORDER[@]}"; do
+		printf '| %s | %s | %s |\n' "$t" "${RES[$t]}" "${NOTE[$t]//|/\\|}"
+	done
+	echo
+	echo "PASS: the automatic criteria hold. FAIL: fix it (VICTUS.md section 5, the task's file in victus/tasks/). CHECK: look at the logs."
+} >>"$OUT/summary.md"
+echo
+cat "$OUT/summary.md"
+fails=0
+for t in "${ORDER[@]}"; do [ "${RES[$t]}" = FAIL ] && fails=$((fails + 1)); done
+exit $((fails > 0))
