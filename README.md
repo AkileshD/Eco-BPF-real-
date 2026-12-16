@@ -5,7 +5,31 @@ It samples stacks with eBPF on the hardware CPU-cycles event and splits RAPL pac
 
 Every per-function number is an estimate, not a measurement.
 
-> Status: early scaffolding. Only `ecobpf doctor` runs so far. See `PLAN.md` for the build plan and `STATE.md` for progress.
+> Status (2026-12-16): every command, the `/api/v1` API, the dashboard and the On Campus demo work; tested on macOS with mock energy and in CI. Validation on real RAPL and PMU hardware (the Victus) is pending: `sudo scripts/victus.sh`. Plan: `PLAN.md`; shared state: `STATE.md`; each machine's log: `state/`.
+
+## Quickstart
+
+On Linux 5.15+ with RAPL and a hardware PMU (the agent runs as root):
+
+```sh
+make build demo loadgen
+sudo bin/ecobpf doctor                     # every line OK? (cycles, rapl, kallsyms, ...)
+sudo bin/ecobpf calibrate                  # 30 s idle baseline -> root's ~/.config/ecobpf/calibration.json
+sudo bin/ecobpf serve &                    # API + dashboard on http://127.0.0.1:7070/
+bin/oncampus &                             # demo college portal on http://127.0.0.1:8080/
+bin/loadgen -duration 5m &                 # fake students and a teacher
+```
+
+Open `http://127.0.0.1:7070/`: Live (power now, what uses energy), Flamegraph, Functions, Processes (with joules per endpoint), Variants. On Campus's Staff Room (admin / admin, or click the crest 5 times) switches function versions and races them on joules per request.
+
+On a Mac (no eBPF, no RAPL), the same pages run on mock energy and a made-up workload:
+
+```sh
+make dev                                   # binaries in $TMPDIR/ecobpf-dev (outside ~/Desktop)
+cd "$TMPDIR/ecobpf-dev"
+./ecobpf serve -mock-watts 15 -idle-watts 5 &   # a made-up workload, mock watts
+./oncampus & ./loadgen -duration 5m &
+```
 
 ## Build
 
@@ -44,9 +68,13 @@ Under `sudo`, `~` is usually root's home.
 | `internal/symbol/` | Address to function name (ELF, Go pclntab) |
 | `internal/doctor/` | Hardware and permission checks behind `ecobpf doctor` |
 | `internal/attrib/` | Pure attribution engine |
+| `internal/energy/` | One interval: RAPL delta + samples → joules per function (shared by `energy` and `serve`) |
+| `internal/endpoint/` | Joules per endpoint: the request handler frame in each sampled stack |
+| `internal/top/`, `internal/calibrate/` | `top`'s aggregation; the idle baseline |
 | `internal/export/` | Ring buffer of intervals, window sums, `/api/v1` HTTP handler (`ecobpf serve`) |
 | `internal/config/` | Config file: one JSON section per command, keys are flag names |
 | `internal/api/` | `/api/v1` wire types and a read-only Go client (standard library only) |
-| `demo/` | Demo web service and load generator |
+| `demo/` | On Campus demo app (with the Staff Room), load generator, busyloop (a known 70/30 split) |
 | `web/` | Dashboard |
-| `scripts/` | `doctor.sh`: runs `ecobpf doctor` plus raw machine context (`make doctor`) |
+| `scripts/` | `doctor.sh` (doctor plus machine context), `victus.sh` (one-shot hardware run of the Victus tasks) |
+| `state/`, `victus/` | Two-machine handoff: each machine's log, decisions, backlog; Victus task files and raw results |

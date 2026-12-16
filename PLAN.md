@@ -82,6 +82,9 @@ Agreed 2026-12-05 (Mac). Look: friendly and lively but professional; no glassmor
 - Energy-redundant versions: quick for the user, wasteful on energy, compiled in, each with `//go:noinline` (the M1 guard covers them). Search: all-cores, speculative. Reports: rebuild-everything. New slots: login (parallel pre-warm hashing), attendance (re-check the whole roster per mark), notices (re-render + re-compress per visit).
 - On the Mac the mock agent never sees On Campus: races show latency, joules stay 0 with a note. Real numbers: V12.
 
+## M4: review-eve batch
+**Done (2026-12-16, Mac),** on branch `m4/fixes-and-handoff`; see `state/mac.md` → M4. Items: 1 per-machine handoff files (`state/`, one file per Victus task, union-merged decisions and backlog, machine-local files ignored, `make bpf-check`); 2 doctor pre-flight checks (`pmu`, `cycles`, `kallsyms`) and the doctor.sh stale/root-built binary fix; 3 per-endpoint joules (S12's userspace part: `internal/endpoint`, `/api/v1/endpoints`, Endpoints table in Processes); 4 `scripts/victus.sh` + `victus_check.py` (one-shot hardware run with PASS/FAIL/CHECK); 5 CI actions on Node 24, `make dev`, README quickstart. Victus task V14.
+
 ## M3: Dashboard revamp
 Agreed 2026-12-05 (Mac). Default view: big power now (active/idle), "What's using energy" (ranked culprits; app names such as "Student search: Naive version" from On Campus's status endpoint, function name small underneath; other programs get a cleaned-up function name), "What changed" (swaps, biggest movers). Details toggle: flame graph, full Functions table, Processes (everything S11 has). Advisor stays. Dark default, bigger, minimal. API unchanged. Runs after M2.
 
