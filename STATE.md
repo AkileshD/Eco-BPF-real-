@@ -27,10 +27,10 @@ To see what the other machine is doing, `git pull` and read its `state/<machine>
 Run the demo app under load and show a live table + flamegraph of joules per function and per endpoint. Per-interval sums must equal RAPL active energy.
 
 ## Status snapshot (2026-12-16, Mac)
-- **Victus: start with VICTUS.md §0.** M4 is merged into `main` (2026-12-16) and M5 follows the same day; the next Victus session must run on them.
+- **Victus: start with VICTUS.md §0.** M4 and M5 are merged into `main` (2026-12-16); the next Victus session must run on them (tasks V1–V15).
 - **Userspace is complete and green:** S1–S11, M1–M4 done on the Mac; CI green on every push; `make check` passes with the host Go and go1.25.0. Per-endpoint joules (S12's userspace part) landed in M4: `/api/v1/endpoints` + an Endpoints table in the dashboard's Processes tab.
-- **No hardware evidence yet:** none of V1–V14 has run on the Victus, so the eBPF sampler has never run on a real PMU and RAPL was never read on real hardware. This is the biggest risk for the review. `scripts/victus.sh` runs every task that needs no browser in one go (about 12 minutes plus V12's races) and writes PASS / FAIL / CHECK with the key numbers.
-- **Open sessions:** Victus: V1–V14, then S13 (demo script, recording, slide numbers). Mac: the Advisor, S13 drafts.
+- **No hardware evidence yet:** none of V1–V15 has run on the Victus, so the eBPF sampler has never run on a real PMU and RAPL was never read on real hardware. This is the biggest risk for the review. `scripts/victus.sh` runs every task that needs no browser in one go (about 12 minutes plus V12's races) and writes PASS / FAIL / CHECK with the key numbers.
+- **Open sessions:** Victus: V1–V15, then S13 (demo script, recording, slide numbers). Mac: the Advisor, S13 drafts.
 - **If the Victus is not ready for the review:** demo on the Mac with `ecobpf serve -mock-watts 15 -idle-watts 5` + On Campus + loadgen. Everything works except real joules for On Campus (the mock agent samples a made-up workload), so say so on the slide.
 
 ## Open items
