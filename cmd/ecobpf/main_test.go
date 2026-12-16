@@ -95,6 +95,7 @@ func TestHint(t *testing.T) {
 		want string // substring of the hint; "" = no hint
 	}{
 		{"power", rapl.ErrUnsupported, "-mock-watts 15"},
+		{"energy", fmt.Errorf("open: %w", rapl.ErrNoPackage), "-mock-watts 15"}, // a Linux VM
 		{"energy", fmt.Errorf("open: %w", sampler.ErrUnsupported), "-mock-watts 15"},
 		{"top", sampler.ErrUnsupported, "ecobpf energy -mock-watts 15"},
 		{"top", fmt.Errorf("load: %w", syscall.EPERM), "sudo"},

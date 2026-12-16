@@ -3,6 +3,7 @@ package rapl
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"time"
 )
 
@@ -22,6 +23,9 @@ var (
 	ErrZeroRange = errors.New("rapl: max range is 0")
 	// ErrImplausible means a reading or delta cannot be real energy use.
 	ErrImplausible = errors.New("rapl: implausible energy reading")
+	// ErrUnsupported is what Open returns off Linux: no RAPL powercap interface.
+	// It is declared for every OS so callers can test for it anywhere.
+	ErrUnsupported = errors.New("rapl: no RAPL on " + runtime.GOOS + " (Linux only)")
 )
 
 // Delta returns the energy used between two counter readings, in microjoules.

@@ -3,9 +3,21 @@ package rapl
 import (
 	"errors"
 	"math"
+	"runtime"
 	"testing"
 	"time"
 )
+
+// ErrUnsupported is declared for every OS (the CLI tests for it on Linux too);
+// only Open off Linux returns it.
+func TestOpenOffLinux(t *testing.T) {
+	if runtime.GOOS == "linux" {
+		t.Skip("Open reads the real powercap tree on Linux")
+	}
+	if _, err := Open(); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("Open() error = %v, want ErrUnsupported", err)
+	}
+}
 
 func TestDelta(t *testing.T) {
 	const max = uint64(1_000_000)

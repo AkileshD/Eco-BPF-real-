@@ -72,7 +72,7 @@ func usage(w io.Writer) {
 // hint returns advice for the errors a new user meets first, or "".
 func hint(cmd string, err error) string {
 	switch {
-	case errors.Is(err, rapl.ErrUnsupported):
+	case errors.Is(err, rapl.ErrUnsupported), errors.Is(err, rapl.ErrNoPackage):
 		return "this machine has no RAPL; add -mock-watts 15 to try it on a mock source"
 	case errors.Is(err, sampler.ErrUnsupported) && cmd == "top":
 		return "top needs the eBPF sampler; here, try 'ecobpf energy -mock-watts 15' (made-up workload)"
