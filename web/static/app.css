@@ -49,6 +49,9 @@ button, input, select { font: inherit; color: inherit; background: var(--bg); bo
 .dot { width: 8px; height: 8px; background: var(--idle); }
 .dot.ok { background: var(--accent); }
 .dot.down { background: var(--bad); }
+.stale { opacity: .45; }
+.banner { background: var(--bad); color: #fff; padding: 6px 14px; font-weight: 600; }
+main a { color: var(--accent); }
 .chip { display: flex; gap: 6px; align-items: center; border: 1px solid var(--accent); padding: 1px 2px 1px 7px; }
 .chip button { border: none; background: none; cursor: pointer; padding: 0 5px; }
 
@@ -122,6 +125,7 @@ svg.flame { display: block; width: 100%; }
 .flame g { cursor: pointer; }
 .flame rect { stroke: var(--bg); stroke-width: .6; }
 .flame text { font: 11px system-ui, sans-serif; fill: #1a1408; pointer-events: none; }
+.flame.big text { font-size: 13px; }
 .flame g.anc rect { fill-opacity: .45; }
 .flame g.dim rect { fill-opacity: .18; }
 .flame g.dim text { fill-opacity: .4; }

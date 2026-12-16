@@ -156,6 +156,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /reports/college", s.requireStaff(s.collegeReport))
 	mux.HandleFunc("GET /reports/course/{id}", s.requireStaff(s.courseReport))
 	s.staffRoutes(mux)
+	// Any other GET gets the portal's own "not found" page (header, menu, a way back)
+	// instead of Go's bare "404 page not found".
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		s.fail(w, r, http.StatusNotFound, "There is no page at "+r.URL.Path+". It may have moved, or the link is wrong.")
+	})
 	return s.gated(mux)
 }
 

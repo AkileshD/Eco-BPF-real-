@@ -62,6 +62,10 @@ func (s *sourceFlags) meter() (*rapl.Meter, string, error) {
 // then runs validate. Errors go to stderr; false means exit 2.
 func parseFlags(fl *flag.FlagSet, args []string, stderr io.Writer, validate func() error) bool {
 	fl.SetOutput(stderr)
+	fl.Usage = func() {
+		fmt.Fprintf(fl.Output(), "usage: ecobpf %s [flags]\n%s\n\nflags:\n", fl.Name(), summaries[fl.Name()])
+		fl.PrintDefaults()
+	}
 	cfg := fl.String(config.FlagName, "", "config file, JSON with one section per command; flags given here win\n"+
 		"(default $XDG_CONFIG_HOME or ~/.config, then ecobpf/config.json, if it exists)")
 	if err := fl.Parse(args); err != nil {
@@ -115,8 +119,7 @@ func runPower(args []string, stdout, stderr io.Writer) int {
 	}
 	m, name, err := sf.meter()
 	if err != nil {
-		fmt.Fprintf(stderr, "ecobpf power: %v\n", err)
-		return 1
+		return fail(stderr, "power", err)
 	}
 	fmt.Fprintf(stdout, "# source %s, interval %v, max %.0f W\n", name, sf.interval, sf.maxWatts)
 	for i := 0; *count == 0 || i < *count; i++ {

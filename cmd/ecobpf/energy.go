@@ -79,8 +79,7 @@ func runEnergy(args []string, stdout, stderr io.Writer) int {
 	}
 	p, err := openPipeline(o.pipelineFlags, stderr)
 	if err != nil {
-		fmt.Fprintf(stderr, "ecobpf energy: %v\n", err)
-		return 1
+		return fail(stderr, "energy", err)
 	}
 	defer p.Close()
 

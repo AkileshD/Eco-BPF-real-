@@ -38,8 +38,7 @@ func runCalibrate(args []string, stdout, stderr io.Writer) int {
 	}
 	m, name, err := sf.meter()
 	if err != nil {
-		fmt.Fprintf(stderr, "ecobpf calibrate: %v\n", err)
-		return 1
+		return fail(stderr, "calibrate", err)
 	}
 
 	n := int(*duration / sf.interval)

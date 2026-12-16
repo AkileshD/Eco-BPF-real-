@@ -389,3 +389,23 @@ func TestShortenAndCharts(t *testing.T) {
 		t.Errorf("histogram chart = %+v", c.Bars)
 	}
 }
+
+// An unknown page gets the portal's own 404 page (with the menu and a way back),
+// and the path in it is escaped.
+func TestNotFoundPage(t *testing.T) {
+	ts, _ := newTestServer(t)
+	resp, err := http.Get(ts.URL + "/no-such-page%3Cb%3E")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	for _, want := range []string{"There is no page at /no-such-page&lt;b&gt;", "Return to the Notice Board", `href="/search"`} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("404 page lacks %q", want)
+		}
+	}
+}

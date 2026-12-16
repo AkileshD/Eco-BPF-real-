@@ -94,8 +94,7 @@ func runTop(args []string, stdout, stderr io.Writer) int {
 		Warn:   func(msg string) { fmt.Fprintf(stderr, "warn: %s\n", msg) },
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "ecobpf top: %v\n", err)
-		return 1
+		return fail(stderr, "top", err)
 	}
 	defer s.Close()
 

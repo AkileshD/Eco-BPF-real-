@@ -68,15 +68,13 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 
 	p, err := openPipeline(o.pipelineFlags, stderr)
 	if err != nil {
-		fmt.Fprintf(stderr, "ecobpf serve: %v\n", err)
-		return 1
+		return fail(stderr, "serve", err)
 	}
 	defer p.Close()
 
 	ln, err := net.Listen("tcp", o.addr)
 	if err != nil {
-		fmt.Fprintf(stderr, "ecobpf serve: %v\n", err)
-		return 1
+		return fail(stderr, "serve", err)
 	}
 	if !isLoopback(ln.Addr()) {
 		fmt.Fprintf(stderr, "warn: the API listens on %s, not only on loopback: anyone who can reach it sees process names and stacks\n", ln.Addr())

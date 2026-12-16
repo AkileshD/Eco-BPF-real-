@@ -4,9 +4,16 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"runtime"
+	"runtime/debug"
+	"syscall"
+
+	"github.com/AkileshD/Eco-BPF-real-/internal/rapl"
+	"github.com/AkileshD/Eco-BPF-real-/internal/sampler"
 )
 
 // command is one subcommand. A nil run means "not implemented yet".
@@ -23,25 +30,104 @@ var commands = map[string]command{
 	"energy":    {session: "S9", run: runEnergy},
 	"serve":     {session: "S10", run: runServe},
 	"doctor":    {session: "S2", run: runDoctor},
+	"version":   {session: "M5", run: runVersion},
+}
+
+// summaries holds each command's one-line description for the usage texts. It is
+// apart from commands so that flag parsing can read it without an initialization cycle.
+var summaries = map[string]string{
+	"power":     "package power from RAPL, one line per interval",
+	"calibrate": "record the idle baseline: 30 s at rest, median watts",
+	"top":       "functions ranked by their share of sampled CPU cycles (no energy)",
+	"energy":    "estimated joules per function and process, one table per interval",
+	"serve":     "JSON API (/api/v1) and the dashboard, by default on http://127.0.0.1:7070/",
+	"doctor":    "check this machine: kernel, BTF, PMU, RAPL, permissions",
+	"version":   "print the build: git commit, commit time, Go version",
 }
 
 // order fixes the order subcommands appear in the usage text.
-var order = []string{"power", "calibrate", "top", "energy", "serve", "doctor"}
+var order = []string{"power", "calibrate", "top", "energy", "serve", "doctor", "version"}
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "usage: ecobpf <command> [flags]")
+	fmt.Fprintln(w, "\nEstimates joules per native function: eBPF samples stacks on CPU cycles and")
+	fmt.Fprintln(w, "RAPL package energy is split by each stack's share of the cycles.")
 	fmt.Fprintln(w, "\ncommands:")
 	for _, name := range order {
 		c := commands[name]
+		desc := summaries[name]
 		switch {
-		case c.run != nil && c.note != "":
-			fmt.Fprintf(w, "  %-10s (%s)\n", name, c.note)
-		case c.run != nil:
-			fmt.Fprintf(w, "  %s\n", name)
-		default:
-			fmt.Fprintf(w, "  %-10s (not implemented yet, %s)\n", name, c.session)
+		case c.run == nil:
+			desc = fmt.Sprintf("(not implemented yet, %s)", c.session)
+		case c.note != "":
+			desc += " (" + c.note + ")"
+		}
+		fmt.Fprintf(w, "  %-10s %s\n", name, desc)
+	}
+	fmt.Fprintln(w, "\nRun 'ecobpf <command> -h' for its flags. Start with 'sudo ecobpf doctor'.")
+	fmt.Fprintln(w, "No eBPF or RAPL here (a Mac, a VM)? 'ecobpf serve -mock-watts 15' runs the")
+	fmt.Fprintln(w, "dashboard on mock energy and a made-up workload.")
+}
+
+// hint returns advice for the errors a new user meets first, or "".
+func hint(cmd string, err error) string {
+	switch {
+	case errors.Is(err, rapl.ErrUnsupported):
+		return "this machine has no RAPL; add -mock-watts 15 to try it on a mock source"
+	case errors.Is(err, sampler.ErrUnsupported) && cmd == "top":
+		return "top needs the eBPF sampler; here, try 'ecobpf energy -mock-watts 15' (made-up workload)"
+	case errors.Is(err, sampler.ErrUnsupported):
+		return "add -mock-watts 15 to try it on mock energy and a made-up workload"
+	case errors.Is(err, os.ErrPermission):
+		return "run it as root (sudo); 'sudo ecobpf doctor' shows what is missing"
+	case errors.Is(err, syscall.EADDRINUSE):
+		return "the port is taken (another 'ecobpf serve'?); pick another with -addr 127.0.0.1:7071"
+	}
+	return ""
+}
+
+// fail prints "ecobpf <cmd>: <err>", plus a hint line for well-known errors, and
+// returns exit code 1.
+func fail(stderr io.Writer, cmd string, err error) int {
+	fmt.Fprintf(stderr, "ecobpf %s: %v\n", cmd, err)
+	if h := hint(cmd, err); h != "" {
+		fmt.Fprintf(stderr, "  hint: %s\n", h)
+	}
+	return 1
+}
+
+// runVersion prints the build: the git commit and its time as go build stamped them
+// (in a git checkout; "unknown" otherwise), "-dirty" for uncommitted changes, and the
+// Go version and platform. Victus results name the build with it.
+func runVersion(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 {
+		fmt.Fprintln(stderr, "usage: ecobpf version")
+		return 2
+	}
+	fmt.Fprintln(stdout, versionLine())
+	return 0
+}
+
+func versionLine() string {
+	rev, when, dirty := "unknown", "", ""
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range bi.Settings {
+			switch s.Key {
+			case "vcs.revision":
+				rev = s.Value
+				if len(rev) > 12 {
+					rev = rev[:12]
+				}
+			case "vcs.time":
+				when = " " + s.Value
+			case "vcs.modified":
+				if s.Value == "true" {
+					dirty = "-dirty"
+				}
+			}
 		}
 	}
+	return fmt.Sprintf("ecobpf %s%s%s %s %s/%s", rev, dirty, when, runtime.Version(), runtime.GOOS, runtime.GOARCH)
 }
 
 // run executes one CLI invocation and returns the process exit code.
@@ -55,6 +141,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "-h", "--help", "help":
 		usage(stdout)
 		return 0
+	case "-version", "--version":
+		name = "version"
 	}
 	cmd, ok := commands[name]
 	if !ok {

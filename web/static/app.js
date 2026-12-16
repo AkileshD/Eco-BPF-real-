@@ -220,6 +220,15 @@
       setText($("split"), split);
       $("watts").parentNode.title = "Package power of the newest interval: " + split;
     }
+    // A dead agent leaves the last readings on screen: say so in a banner and grey them
+    // out, so they do not pass for live on a projector.
+    $("watts").parentNode.classList.toggle("stale", !!S.down);
+    document.querySelector("main").classList.toggle("stale", !!S.down);
+    $("down").hidden = !S.down;
+    if (S.down) {
+      setText($("down"), "EcoBPF agent not reachable" + (last ? "; the numbers below are from " + new Date(L.wattsOf(last).t).toLocaleTimeString() : "") +
+        ". Is ecobpf serve still running? This page reconnects by itself.");
+    }
     const h = S.health;
     const st = $("status");
     if (!h) {
@@ -374,7 +383,10 @@
 
   function renderWatts() {
     const box = $("watts-chart");
-    const W = box.clientWidth || 800, H = +box.getAttribute("height") || 110, pad = 22, ph = H - 14;
+    const W = box.clientWidth || 800, pad = 22;
+    // Height follows the window: 110 px on a small one, up to 260 px on a projector.
+    const H = Math.round(Math.min(260, Math.max(110, window.innerHeight * 0.24))), ph = H - 14;
+    box.setAttribute("height", H);
     if (!box._init) {
       box._init = true;
       box.append(svg("g", { class: "swaps" }), svg("path", { class: "idle" }), svg("path", { class: "active" }),
@@ -408,9 +420,9 @@
     // The caption says how much history the chart really holds: it starts when the
     // page opens and grows to KEEP intervals (it used to claim "last 2 min" always).
     const span = pts.length > 1 ? pts[pts.length - 1].t - pts[0].t : 0;
-    setText($("watts-cap"), "Package power, last " + L.fmtSpan(span));
+    setText($("watts-cap"), "Package power in watts, last " + L.fmtSpan(span));
     lab("x0", pad, H - 2, pts.length ? "-" + L.fmtSpan(span) : "");
-    lab("x1", W, H - 2, "now  W", "end");
+    lab("x1", W, H - 2, "now", "end");
     // Variant swaps from On Campus, placed by time.
     const sw = g.querySelector(".swaps");
     sw.replaceChildren();
@@ -459,7 +471,10 @@
     const fr = S.flame;
     if (!fr) return;
     const box = $("flame");
-    const W = box.clientWidth || 900, RH = 18;
+    // Taller rows and bigger labels on a tall window (a projector), so frames read from the back.
+    const big = window.innerHeight >= 760;
+    const W = box.clientWidth || 900, RH = big ? 22 : 18, CW = big ? 7.6 : 6.4;
+    box.classList.toggle("big", big);
     const tree = L.buildFlameTree(fr.stacks);
     const lay = L.flameLayout(tree, S.zoom, W, 0.6);
     S.zoom = lay.focus;
@@ -486,12 +501,13 @@
       const rc = g.firstChild, tx = g.lastChild;
       rc.setAttribute("x", r.x.toFixed(1));
       rc.setAttribute("y", y);
+      rc.setAttribute("height", RH - 1); // the row height follows the window
       rc.setAttribute("width", Math.max(0.5, r.w).toFixed(1));
       rc.setAttribute("fill", L.frameColor(r.name, r.kind));
       tx.setAttribute("x", (r.x + 4).toFixed(1));
-      tx.setAttribute("y", y + 12.5);
+      tx.setAttribute("y", y + (big ? 15.5 : 12.5));
       const label = r.kind === "user" ? L.shortName(r.name) : r.name;
-      const fit = Math.floor((r.w - 8) / 6.4);
+      const fit = Math.floor((r.w - 8) / CW);
       setText(tx, fit < 3 ? "" : label.length > fit ? label.slice(0, fit - 1) + "…" : label);
       const hit = L.matches(r.name, q);
       g.setAttribute("class", (r.ancestor ? "anc " : "") + (q ? (hit ? "hit" : "dim") : ""));
@@ -642,6 +658,7 @@
     let fns = [];
     if (oc) fns = (await get(API + "/functions?window=10s&n=0&pid=" + oc.pid)).functions;
     const slots = oc ? oc.slots : [];
+    $("var-table").hidden = !slots.length; // no empty header while On Campus is away
     syncRows($("var-table").tBodies[0], slots, function (s) { return s.name; }, function (tr, s) {
       const e = L.variantJ(fns, s.active);
       const others = s.variants.filter(function (v) { return v.name !== s.active.name; }).map(function (v) { return v.label; });
@@ -653,8 +670,9 @@
     });
     const c = oc ? oc.compare : null;
     const last = c && c.last;
-    setText($("cmp-state"), !c ? "" : c.running ? "running: phase " + c.phase + ", " + c.variant + ", " + c.stage + ", " + Math.round(c.left_s) + " s left"
-      : last ? last.slot_label + ", finished " + new Date(last.finished).toLocaleTimeString() : "no race run yet");
+    setText($("cmp-state"), !c ? "needs On Campus" : c.running ? "running: phase " + c.phase + ", " + c.variant + ", " + c.stage + ", " + Math.round(c.left_s) + " s left"
+      : last ? last.slot_label + ", finished " + new Date(last.finished).toLocaleTimeString() : "no race run yet: start one in On Campus's Staff Room (Race)");
+    $("cmp-table").hidden = !last;
     syncRows($("cmp-table").tBodies[0], last ? last.phases : [], function (p) { return p.variant.name; }, function (tr, p) {
       setCells(tr, [{ text: p.variant.label, cls: "l", title: p.variant.func }, String(p.requests), p.req_per_s.toFixed(1),
         p.ms_per_request > 0 ? p.ms_per_request.toFixed(2) + " ms" : "–",
@@ -705,14 +723,22 @@
     $("adv-close").onclick = function () { $("adv-panel").hidden = true; };
     $("flame-search").oninput = renderFlame;
     $("oc-url").value = S.ocURL;
+    const srLink = function () { $("sr-link").href = S.ocURL.replace(/\/+$/, "") + "/staff-room"; };
+    srLink();
     $("oc-url").onchange = function (e) {
       S.ocURL = e.target.value.trim() || "http://127.0.0.1:8080";
       localStorage.setItem("ecobpf.oncampus", S.ocURL);
+      srLink();
       S.ocRetryAt = 0;
       tick();
     };
     $("swap-details").ontoggle = tick;
     window.addEventListener("hashchange", applyHash);
+    document.addEventListener("keydown", function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+      const tabs = document.querySelectorAll("#tabs a"), i = Number(e.key) - 1;
+      if (i >= 0 && i < tabs.length) location.hash = tabs[i].getAttribute("href");
+    });
     window.addEventListener("resize", function () { if (S.tab === "flame") renderFlame(); else if (S.tab === "live") renderWatts(); });
     document.addEventListener("visibilitychange", function () { if (!document.hidden) tick(); });
     applyHash();

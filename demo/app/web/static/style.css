@@ -20,7 +20,9 @@ a:visited { color: #4b2a8a; }
 .nav .wrap { padding-top: 6px; padding-bottom: 6px; }
 .nav .date { float: right; color: #555; }
 
-.content { padding-bottom: 30px; min-height: 60vh; }
+/* The footer sits at the bottom of the window on short pages (it used to float mid-page). */
+body:not(.live) { display: flex; flex-direction: column; min-height: 100vh; }
+.content { padding-bottom: 30px; flex: 1 0 auto; width: calc(100% - 32px); }
 .footer { border-top: 1px solid #c8cfdc; background: #f6f7f9; color: #666; font-size: 12px; padding: 10px 0; }
 
 table.grid { border-collapse: collapse; width: 100%; margin: 8px 0 14px; }
@@ -28,6 +30,14 @@ table.grid th, table.grid td { border: 1px solid #a9b3c4; padding: 4px 8px; text
 table.grid th { background: #e3e8f1; font-weight: bold; }
 table.grid tr:nth-child(even) td { background: #f7f8fb; }
 table.narrow { width: auto; }
+/* Phones: long words wrap inside cells and a table wider than the screen scrolls on
+   its own instead of pushing the page sideways (the notice board clipped its "From"). */
+@media (max-width: 600px) {
+  .wrap { padding: 0 10px; }
+  .content { width: calc(100% - 20px); }
+  table.grid { display: block; overflow-x: auto; }
+  table.grid th, table.grid td { padding: 4px 6px; overflow-wrap: anywhere; }
+}
 table.meta th { text-align: left; padding: 2px 16px 2px 0; color: #444; }
 table.form th { text-align: right; padding: 4px 10px 4px 0; font-weight: normal; }
 .num { text-align: right !important; white-space: nowrap; }

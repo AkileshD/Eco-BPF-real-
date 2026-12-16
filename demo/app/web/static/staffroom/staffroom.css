@@ -68,6 +68,7 @@ small { font-size: 0.8125rem; }
 .readouts dt { color: var(--muted); font-size: 0.75rem; }
 .readouts dd { margin: 0; font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .readouts dd small { color: var(--muted); }
+.readouts dd a { color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; }
 .readouts .ok { color: var(--eff); }
 .readouts .bad { color: var(--bad); }
 .top > * { flex: none; }

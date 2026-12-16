@@ -53,7 +53,9 @@ function TopBar({ st, live, mode, setMode, theme, setTheme, act }) {
   return html`<header class="top">
     <a class="brand" href="/" title="Back to On Campus"><img src="/static/crest.svg" alt="" /><span>Staff Room</span></a>
     <dl class="readouts">
-      <div title=${e.text + (e.url ? " (" + e.url + ")" : "")}><dt>EcoBPF</dt><dd class=${e.ok ? "ok" : "bad"}>${e.ok ? "ok" : "down"}</dd></div>
+      <div title=${e.text + (e.url ? " (" + e.url + ")" : "")}><dt>EcoBPF</dt><dd class=${e.ok ? "ok" : "bad"}>${e.url
+        ? html`<a href=${e.url.replace(/\/+$/, "") + "/"} target="_blank" rel="noopener" title="Open the EcoBPF dashboard">${e.ok ? "ok" : "down"}</a>`
+        : e.ok ? "ok" : "down"}</dd></div>
       <div title="CPU time On Campus used in the last second, built-in traffic included"><dt>CPU</dt>
         <dd>${cores != null ? cores.toFixed(1) : "—"}<small>/${st.cores}</small></dd></div>
       <div title="EcoBPF's estimate for the whole On Campus process, last 5 s"><dt>App</dt><dd>${SR.seen(le) ? SR.fmtW(le.app_w) : "—"}</dd></div>
