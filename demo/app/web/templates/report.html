@@ -20,8 +20,8 @@
 {{template "barchart" .Data.CourseChart}}
 <h2>Courses</h2>
 <table class="grid">
-  <tr><th>Code</th><th>Course</th><th>Department</th><th class="num">Enrolled</th><th class="num">Average</th><th class="num">In shortage</th></tr>
-  {{range .Data.Courses}}<tr><td>{{.Code}}</td><td><a href="/reports/course/{{.ID}}">{{.Title}}</a></td><td>{{.Dept}}</td><td class="num">{{.Enrolled}}</td><td class="num{{if low .AvgPct}} warn{{end}}">{{pct .AvgPct}}</td><td class="num">{{.Shortage}}</td></tr>{{end}}
+  <tr><th>Code</th><th>Course</th><th class="wide">Department</th><th class="num">Enrolled</th><th class="num">Average</th><th class="num">In shortage</th></tr>
+  {{range .Data.Courses}}<tr><td>{{.Code}}</td><td><a href="/reports/course/{{.ID}}">{{.Title}}</a></td><td class="wide">{{.Dept}}</td><td class="num">{{.Enrolled}}</td><td class="num{{if low .AvgPct}} warn{{end}}">{{pct .AvgPct}}</td><td class="num">{{.Shortage}}</td></tr>{{end}}
 </table>
 {{end}}
 {{end}}

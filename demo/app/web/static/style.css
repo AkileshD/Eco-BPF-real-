@@ -37,8 +37,10 @@ table.narrow { width: auto; }
 @media (max-width: 600px) {
   .wrap { padding: 0 10px; }
   .content { width: calc(100% - 20px); }
-  table.grid { display: block; overflow-x: auto; }
-  table.grid th, table.grid td { padding: 4px 6px; overflow-wrap: anywhere; }
+  table.grid { display: block; overflow-x: auto; padding: 0 1px; } /* 1px: room for the collapsed outer borders */
+  table.grid td.nowrap { white-space: normal; min-width: 10ch; } /* "2026-11-27 13:15" wraps to date / time, never inside the date */
+  table.grid th, table.grid td { padding: 4px 6px; } /* codes stay whole; a wide table scrolls */
+  table.grid .wide { display: none; } /* secondary columns (department, enrolled): the course code says the department */
   .box input[size] { width: 100%; max-width: 20em; box-sizing: border-box; } /* size=40 is wider than a phone */
 }
 table.meta th { text-align: left; padding: 2px 16px 2px 0; color: #444; }

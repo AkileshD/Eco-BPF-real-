@@ -19,7 +19,7 @@ Open `http://127.0.0.1:7070/` and, in a second tab, `http://127.0.0.1:8080/staff
 4. **Agent down.** Stop `ecobpf serve` (Ctrl+C or `sudo kill`). Within about 2 s the dashboard shows a red banner ("EcoBPF agent not reachable; the numbers below are from …") and greys out the numbers. Start it again: the banner clears by itself and data resumes without a reload.
 5. **Races.** Run a Quick race in the Staff Room (Search ranking, Naive vs Optimized). Times under 1 ms show in µs on both the dashboard (Variants → Last race) and the Staff Room. On real data both versions get joules per request and a winner line (no "joules are missing" note). The Staff Room's EcoBPF readout links to the dashboard, and the dashboard's Variants caption links to the Staff Room.
 6. **On Campus.** An unknown URL (e.g. `/nope`) shows the portal's own "Not Found" page with the menu. A roll call (Attendance → Take roll call, as teacher / teacher) keeps its Save bar at the bottom of the window while scrolling.
-7. **Phone width.** In the browser's device mode at 375 px, no dashboard tab, Staff Room or On Campus page scrolls sideways; wide tables scroll inside themselves.
+7. **Phone width.** In the browser's device mode at 375 px, no dashboard tab, Staff Room or On Campus page scrolls sideways; wide tables scroll inside themselves. On Campus roll numbers and dates are never broken mid-code, and Attendance shows "Take roll call" without scrolling sideways.
 
 **Pass:** every step as described. Record the result (and screenshots for the paper, if useful) under "Victus results" in `state/victus.md`.
 
