@@ -130,6 +130,12 @@
       a.href = L.makeHash(a.dataset.tab, S.pid);
     }
     for (const v of document.querySelectorAll(".view")) v.classList.toggle("on", v.id === "view-" + S.tab);
+    // On a phone the tab strip scrolls sideways: keep the open tab in sight (centred).
+    const strip = $("tabs"), on = strip.querySelector("a.on");
+    if (on && strip.scrollWidth > strip.clientWidth) {
+      const r = on.getBoundingClientRect(), s = strip.getBoundingClientRect();
+      strip.scrollLeft += r.left + r.width / 2 - (s.left + s.width / 2);
+    }
     renderFilter();
     tick();
   }
