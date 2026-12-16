@@ -147,16 +147,40 @@ func TestFlameEndpoint(t *testing.T) {
 }
 
 func TestEndpointsEndpoint(t *testing.T) {
-	srv, _ := newTestServer(t, 10, 1)
+	srv, ring := newTestServer(t, 10, 3) // pid 43 (webapp) runs under main.handleLogin; pid 42 has no handler
+	var wantJ float64                    // every pid-43 stack is inside main.handleLogin
+	for _, iv := range ring.Snapshot() {
+		for _, s := range iv.Stacks {
+			if s.PID == 43 {
+				wantJ += s.EnergyJ
+			}
+		}
+	}
 	var r api.EndpointsResponse
-	g := get(t, srv, api.PathEndpoints, 200, &r)
-	if len(r.Endpoints) != 0 || r.Note != EndpointsNote {
-		t.Errorf("endpoints: %+v", r)
+	get(t, srv, api.PathEndpoints+"?window=all", 200, &r)
+	if r.Note != EndpointsNote || r.Count != 1 || len(r.Endpoints) != 1 || wantJ == 0 {
+		t.Fatalf("endpoints: %+v (want %v J)", r, wantJ)
+	}
+	e := r.Endpoints[0]
+	if e.Rank != 1 || e.Endpoint != "main.handleLogin" || e.Handler != "main.handleLogin" || e.PID != 43 || e.Comm != "webapp" ||
+		!near(e.EnergyJ, wantJ) || !near(e.Pct, 100*wantJ/r.Window.ShownJ) || !near(e.EnergyJ+r.OtherJ, r.Window.ShownJ) {
+		t.Errorf("endpoint: %+v other %v shown %v", e, r.OtherJ, r.Window.ShownJ)
+	}
+	get(t, srv, api.PathEndpoints+"?window=all&comm=busyloop", 200, &r)
+	if r.Count != 0 || r.OtherJ == 0 || !near(r.OtherJ, r.Window.ShownJ) {
+		t.Errorf("busyloop has no handler: %+v", r)
+	}
+	get(t, srv, api.PathEndpoints+"?window=all&n=1&pid=43", 200, &r)
+	if r.Count != 1 || len(r.Endpoints) != 1 || r.OtherJ != 0 {
+		t.Errorf("pid 43, n=1: %+v", r)
 	}
 	// [] not null, so clients can iterate without a nil check.
+	g := get(t, srv, api.PathEndpoints+"?pid=7", 200, nil)
 	if eps, ok := g.(map[string]any)["endpoints"].([]any); !ok || len(eps) != 0 {
 		t.Errorf("endpoints is not []: %v", g)
 	}
+	get(t, srv, api.PathEndpoints+"?window=nope", 400, nil)
+	get(t, srv, api.PathEndpoints+"?n=-1", 400, nil)
 }
 
 func TestHealthEndpoint(t *testing.T) {
@@ -272,7 +296,10 @@ func TestJSONKeysPinned(t *testing.T) {
 		api.PathFlame: append([]string{
 			"count", "stacks", "stacks[].comm", "stacks[].energy_j", "stacks[].frames", "stacks[].pid",
 		}, windowKeys...),
-		api.PathEndpoints: {"endpoints", "note"},
+		api.PathEndpoints: append([]string{
+			"count", "endpoints", "endpoints[].comm", "endpoints[].endpoint", "endpoints[].energy_j", "endpoints[].handler",
+			"endpoints[].pct", "endpoints[].pid", "endpoints[].rank", "note", "other_j",
+		}, windowKeys...),
 		api.PathHealth: {
 			"cpus", "event", "freq_hz", "held", "idle_source", "idle_watts", "interval_ms", "keep", "last_error",
 			"last_interval", "last_seq", "sampler", "sampler.cpu_samples", "sampler.dropped", "sampler.idle",

@@ -108,6 +108,12 @@
       <thead><tr><th class="l">Process</th><th>PID</th><th>J</th><th class="share">Share</th></tr></thead>
       <tbody></tbody>
     </table>
+    <div class="caption"><span>Energy per endpoint, last 10 s <span class="dim">(estimated: the request handler in each sampled stack, Go net/http servers; follows the process filter)</span></span></div>
+    <table class="grid" id="ep-table">
+      <thead><tr><th class="l">Endpoint</th><th class="l">Process</th><th>J</th><th class="share">Share</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p id="ep-other" class="dim num"></p>
   </section>
 
   <section id="view-variants" class="view">

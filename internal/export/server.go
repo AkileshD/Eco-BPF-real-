@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
+	"github.com/AkileshD/Eco-BPF-real-/internal/endpoint"
 )
 
 // Info is the agent's fixed configuration, shown by /health.
@@ -30,8 +31,8 @@ type Status struct {
 	LastError string // why the last one was dropped
 }
 
-// EndpointsNote is the /endpoints note until endpoint attribution lands.
-const EndpointsNote = "endpoint attribution is not implemented yet (planned in S12)"
+// EndpointsNote explains /endpoints to a reader of the raw JSON.
+const EndpointsNote = "estimated: each stack's energy goes to the request handler frame in it (Go net/http); stacks outside a handler count in other_j"
 
 // Server serves /api/v1 from a ring of intervals. It is read-only and safe for
 // concurrent use (the ring does the locking; intervals are never changed after Push).
@@ -107,8 +108,13 @@ func (s *Server) flame(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, Flame(s.ring.Snapshot(), q.window, q.filter))
 }
 
-func (s *Server) endpoints(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, api.EndpointsResponse{Endpoints: []any{}, Note: EndpointsNote})
+func (s *Server) endpoints(w http.ResponseWriter, r *http.Request) {
+	q, err := parseQuery(r.URL.Query(), true)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, Endpoints(s.ring.Snapshot(), q.window, q.filter, q.n, endpoint.GoHTTP{}))
 }
 
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {

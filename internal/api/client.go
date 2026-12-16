@@ -29,7 +29,7 @@ type Query struct {
 	Window time.Duration
 	PID    uint32
 	Comm   string
-	N      int // /functions and /processes only; ignored by /flame
+	N      int // /functions, /processes and /endpoints; ignored by /flame
 }
 
 func (q Query) values() url.Values {
@@ -78,10 +78,10 @@ func (c *Client) Flame(ctx context.Context, q Query) (FlameResponse, error) {
 	return r, c.get(ctx, PathFlame, q.values(), &r)
 }
 
-// Endpoints returns joules per endpoint (empty until S12).
-func (c *Client) Endpoints(ctx context.Context) (EndpointsResponse, error) {
+// Endpoints returns joules per request handler summed over a window.
+func (c *Client) Endpoints(ctx context.Context, q Query) (EndpointsResponse, error) {
 	var r EndpointsResponse
-	return r, c.get(ctx, PathEndpoints, nil, &r)
+	return r, c.get(ctx, PathEndpoints, q.values(), &r)
 }
 
 // Health returns the agent's configuration and the newest interval's health.

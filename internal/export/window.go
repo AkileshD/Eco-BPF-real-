@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
+	"github.com/AkileshD/Eco-BPF-real-/internal/endpoint"
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
 )
 
@@ -290,5 +291,60 @@ func Flame(ivs []Interval, window time.Duration, f api.Filter) api.FlameResponse
 		return strings.Join(a.Frames, "\x00") < strings.Join(b.Frames, "\x00")
 	})
 	resp.Count = len(resp.Stacks)
+	return resp
+}
+
+// Endpoints returns joules per request handler summed over a window: every stored
+// stack that passes the filter goes to the handler find picks in it, or to OtherJ
+// when it has none. Σ endpoints + OtherJ = the window's shown energy.
+func Endpoints(ivs []Interval, window time.Duration, f api.Filter, n int, find endpoint.Finder) api.EndpointsResponse {
+	sel := Select(ivs, window)
+	resp := api.EndpointsResponse{Window: windowOf(sel, window, f), Endpoints: []api.EndpointEnergy{}, Note: EndpointsNote}
+	type key struct {
+		pid     uint32
+		handler string
+	}
+	idx := map[key]int{}
+	for _, iv := range sel {
+		for _, s := range iv.Stacks {
+			if !keep(f, s.PID, s.Comm) {
+				continue
+			}
+			h, ok := find.Handler(s.Frames)
+			if !ok {
+				resp.OtherJ += s.EnergyJ
+				continue
+			}
+			k := key{s.PID, h}
+			i, seen := idx[k]
+			if !seen {
+				i = len(resp.Endpoints)
+				idx[k] = i
+				resp.Endpoints = append(resp.Endpoints, api.EndpointEnergy{Endpoint: endpoint.Label(h), Handler: h, PID: s.PID})
+			}
+			resp.Endpoints[i].EnergyJ += s.EnergyJ
+			resp.Endpoints[i].Comm = s.Comm
+		}
+	}
+	sort.Slice(resp.Endpoints, func(i, j int) bool {
+		a, b := resp.Endpoints[i], resp.Endpoints[j]
+		if a.EnergyJ != b.EnergyJ {
+			return a.EnergyJ > b.EnergyJ
+		}
+		if a.PID != b.PID {
+			return a.PID < b.PID
+		}
+		return a.Handler < b.Handler
+	})
+	resp.Count = len(resp.Endpoints)
+	if n > 0 && len(resp.Endpoints) > n {
+		resp.Endpoints = resp.Endpoints[:n]
+	}
+	for i := range resp.Endpoints {
+		resp.Endpoints[i].Rank = i + 1
+		if resp.Window.ShownJ > 0 {
+			resp.Endpoints[i].Pct = 100 * resp.Endpoints[i].EnergyJ / resp.Window.ShownJ
+		}
+	}
 	return resp
 }

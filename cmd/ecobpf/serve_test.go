@@ -121,8 +121,12 @@ func TestServeEndToEnd(t *testing.T) {
 		t.Errorf("flame: %+v, %v", fl, err)
 	}
 
-	ep, err := r.client.Endpoints(ctx)
-	if err != nil || len(ep.Endpoints) != 0 || !strings.Contains(ep.Note, "S12") {
+	ep, err := r.client.Endpoints(ctx, api.Query{Window: time.Hour})
+	var epJ float64
+	for _, e := range ep.Endpoints {
+		epJ += e.EnergyJ
+	}
+	if err != nil || !strings.Contains(ep.Note, "handler") || ep.Window.Intervals != 3 || math.Abs(epJ+ep.OtherJ-ep.Window.ShownJ) > 1e-9 {
 		t.Errorf("endpoints: %+v, %v", ep, err)
 	}
 

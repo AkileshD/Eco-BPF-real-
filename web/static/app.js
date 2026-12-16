@@ -592,7 +592,10 @@
   // --- Processes ---
 
   async function viewProcesses() {
-    const pr = await get(API + "/processes?window=10s&n=0");
+    const [pr, ep] = await Promise.all([
+      get(API + "/processes?window=10s&n=0"),
+      get(API + "/endpoints?window=10s&n=0" + (S.pid ? "&pid=" + S.pid : "")),
+    ]);
     S.procs = pr.processes;
     renderFilter();
     syncRows($("proc-table").tBodies[0], pr.processes, function (p) { return String(p.pid); }, function (tr, p) {
@@ -600,6 +603,14 @@
       setCells(tr, [{ text: p.comm, cls: "l" }, String(p.pid), L.fmtJ(p.energy_j), { text: L.fmtPct(p.pct), cls: "share num", bar: p.pct }]);
       tr.onclick = function () { setPid(p.pid === S.pid ? 0 : p.pid); };
     });
+    // Per-endpoint joules (S12): each stack's energy goes to the handler frame in it.
+    syncRows($("ep-table").tBodies[0], ep.endpoints, function (e) { return e.pid + " " + e.handler; }, function (tr, e) {
+      setCells(tr, [{ text: e.endpoint, cls: "l", title: e.handler }, { text: e.comm + " (" + e.pid + ")", cls: "l" },
+        L.fmtJ(e.energy_j), { text: L.fmtPct(e.pct), cls: "share num", bar: e.pct }]);
+    });
+    setText($("ep-other"), ep.endpoints.length
+      ? "Outside any request handler (background work, GC, other programs): " + L.fmtJ(ep.other_j)
+      : "No request handlers in the window. EcoBPF finds them in Go net/http servers (On Campus, the mock web app).");
   }
 
   // --- Variants (read-only, from On Campus's status endpoint) ---

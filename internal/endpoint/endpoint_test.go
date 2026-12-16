@@ -1,0 +1,70 @@
+package endpoint
+
+import "testing"
+
+const web = "github.com/AkileshD/Eco-BPF-real-/demo/app/web"
+
+// serve is the net/http part every request stack starts with.
+var serve = []string{"runtime.goexit", "net/http.(*conn).serve", "net/http.serverHandler.ServeHTTP"}
+
+func stack(frames ...string) []string { return append(append([]string(nil), serve...), frames...) }
+
+func TestGoHTTP(t *testing.T) {
+	tests := []struct {
+		name   string
+		frames []string
+		want   string
+		ok     bool
+	}{
+		{"On Campus search: gate, mux, middleware closure, -fm wrapper", stack(
+			"net/http.HandlerFunc.ServeHTTP", web+".(*Server).gated.func1", "net/http.(*ServeMux).ServeHTTP",
+			"net/http.HandlerFunc.ServeHTTP", web+".(*Server).requireLogin.func1", web+".(*Server).search-fm",
+			web+".(*Server).search", "github.com/AkileshD/Eco-BPF-real-/demo/app/search.rankNaive",
+		), web + ".(*Server).search", true},
+		{"handler without middleware", stack(
+			"net/http.(*ServeMux).ServeHTTP", "net/http.HandlerFunc.ServeHTTP", web+".(*Server).noticeBoard-fm",
+			web+".(*Server).noticeBoard", "html/template.(*Template).Execute",
+		), web + ".(*Server).noticeBoard", true},
+		{"mock workload: plain function handler", []string{
+			"net/http.HandlerFunc.ServeHTTP", "main.handleLogin", "crypto/sha256.block",
+		}, "main.handleLogin", true},
+		{"handler is the leaf", stack("net/http.HandlerFunc.ServeHTTP", "main.handleLogin"), "main.handleLogin", true},
+		{"inline func handler", stack("net/http.HandlerFunc.ServeHTTP", "main.main.func1", "strings.Repeat"), "strings.Repeat", true},
+		{"only closures below", stack("net/http.HandlerFunc.ServeHTTP", "main.main.func1", "main.main.func1.1"), "main.main.func1", true},
+		{"file server: only net/http below", stack(
+			"net/http.HandlerFunc.ServeHTTP", "net/http.StripPrefix.func1", "net/http.(*fileHandler).ServeHTTP",
+			"net/http.serveFile", "net/http.serveContent",
+		), "net/http.(*fileHandler).ServeHTTP", true},
+		{"kernel leaf right after dispatch", stack("net/http.HandlerFunc.ServeHTTP", "[kernel]"), "net/http.HandlerFunc.ServeHTTP", true},
+		{"handler above a kernel leaf", stack("net/http.HandlerFunc.ServeHTTP", "main.upload", "syscall.Syscall", "[kernel]"), "main.upload", true},
+		{"go-statement wrapper skipped", stack("net/http.HandlerFunc.ServeHTTP", "main.serve.gowrap1", "main.work"), "main.work", true},
+		{"client call inside a handler is not a dispatch", stack(
+			"net/http.HandlerFunc.ServeHTTP", "main.proxy", "net/http.(*Client).Do", "net/http.(*Transport).roundTrip",
+		), "main.proxy", true},
+		{"background goroutine", []string{"runtime.goexit", "main.(*pool).worker", "main.waste"}, "", false},
+		{"GC", []string{"runtime.gcBgMarkWorker", "runtime.gcDrain"}, "", false},
+		{"no frames", nil, "", false},
+		{"kernel only", []string{"[kernel]"}, "", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := GoHTTP{}.Handler(tc.frames)
+			if got != tc.want || ok != tc.ok {
+				t.Errorf("Handler = %q, %v; want %q, %v", got, ok, tc.want, tc.ok)
+			}
+		})
+	}
+}
+
+func TestLabel(t *testing.T) {
+	for in, want := range map[string]string{
+		web + ".(*Server).search":           "web.(*Server).search",
+		"main.handleLogin":                  "main.handleLogin",
+		"net/http.(*fileHandler).ServeHTTP": "http.(*fileHandler).ServeHTTP",
+		"":                                  "",
+	} {
+		if got := Label(in); got != want {
+			t.Errorf("Label(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

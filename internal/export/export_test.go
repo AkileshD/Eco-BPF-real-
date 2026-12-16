@@ -12,6 +12,7 @@ import (
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
 	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
+	"github.com/AkileshD/Eco-BPF-real-/internal/endpoint"
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
 	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
 )
@@ -418,8 +419,13 @@ func TestWindowInvariantRandom(t *testing.T) {
 		for _, s := range Flame(part, window, api.Filter{}).Stacks {
 			stacks += s.EnergyJ
 		}
+		ep := Endpoints(part, window, api.Filter{}, 0, endpoint.GoHTTP{})
+		endpoints := ep.OtherJ
+		for _, e := range ep.Endpoints {
+			endpoints += e.EnergyJ
+		}
 		tol := math.Max(1e-9*active, 1e-12)
-		for name, sum := range map[string]float64{"self": self, "process": procs, "stack": stacks} {
+		for name, sum := range map[string]float64{"self": self, "process": procs, "stack": stacks, "endpoint + other": endpoints} {
 			if d := math.Abs(sum + w.UnattributedJ - active); d > tol || math.Abs(w.ActiveJ-active) > tol {
 				t.Fatalf("trial %d (%d intervals, %v): Σ %s %v + unattributed %v vs active %v (window %v)",
 					trial, w.Intervals, window, name, sum, w.UnattributedJ, active, w.ActiveJ)

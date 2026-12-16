@@ -157,10 +157,28 @@ type FlameResponse struct {
 	Stacks []Stack `json:"stacks"` // by energy descending
 }
 
-// EndpointsResponse is GET /endpoints. Empty until endpoint attribution (S12).
+// EndpointsResponse is GET /endpoints?window=&pid=&comm=&n=: joules per request
+// handler over a window (S12). Each stack's energy goes to the handler frame found in
+// it (Go net/http servers; see internal/endpoint). Σ endpoints energy_j + other_j =
+// window.shown_j.
 type EndpointsResponse struct {
-	Endpoints []any  `json:"endpoints"`
-	Note      string `json:"note"`
+	Window    Window           `json:"window"`
+	Count     int              `json:"count"`     // endpoints before the n cut
+	Endpoints []EndpointEnergy `json:"endpoints"` // by energy descending
+	OtherJ    float64          `json:"other_j"`   // shown energy in stacks with no handler frame
+	Note      string           `json:"note"`
+}
+
+// EndpointEnergy is one handler of one process, summed over a window. An estimate,
+// like every per-function number.
+type EndpointEnergy struct {
+	Rank     int     `json:"rank"`
+	Endpoint string  `json:"endpoint"` // the handler without its package path, e.g. web.(*Server).search
+	Handler  string  `json:"handler"`  // the full handler function name
+	PID      uint32  `json:"pid"`
+	Comm     string  `json:"comm"`
+	EnergyJ  float64 `json:"energy_j"`
+	Pct      float64 `json:"pct"` // of window.shown_j
 }
 
 // HealthResponse is GET /health.

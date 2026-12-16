@@ -74,8 +74,8 @@ func TestClient(t *testing.T) {
 		t.Errorf("Flame = %+v, %v", fl, err)
 	}
 
-	ep, err := c.Endpoints(ctx)
-	if err != nil || ep.Endpoints == nil || len(ep.Endpoints) != 0 || ep.Note == "" {
+	ep, err := c.Endpoints(ctx, api.Query{Window: time.Hour, PID: 43, N: 5})
+	if err != nil || ep.Endpoints == nil || ep.Note == "" {
 		t.Errorf("Endpoints = %+v, %v", ep, err)
 	}
 
@@ -112,7 +112,7 @@ func TestClientErrors(t *testing.T) {
 	if _, err := pc.Health(ctx); err == nil || !strings.Contains(err.Error(), "500") {
 		t.Errorf("500: %v", err)
 	}
-	if _, err := pc.Endpoints(ctx); err == nil || !strings.Contains(err.Error(), api.PathEndpoints) {
+	if _, err := pc.Endpoints(ctx, api.Query{}); err == nil || !strings.Contains(err.Error(), api.PathEndpoints) {
 		t.Errorf("bad JSON: %v", err)
 	}
 
