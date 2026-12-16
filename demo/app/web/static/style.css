@@ -39,6 +39,7 @@ table.narrow { width: auto; }
   .content { width: calc(100% - 20px); }
   table.grid { display: block; overflow-x: auto; }
   table.grid th, table.grid td { padding: 4px 6px; overflow-wrap: anywhere; }
+  .box input[size] { width: 100%; max-width: 20em; box-sizing: border-box; } /* size=40 is wider than a phone */
 }
 table.meta th { text-align: left; padding: 2px 16px 2px 0; color: #444; }
 table.form th { text-align: right; padding: 4px 10px 4px 0; font-weight: normal; }

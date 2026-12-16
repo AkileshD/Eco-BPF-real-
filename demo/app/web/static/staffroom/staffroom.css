@@ -210,6 +210,14 @@ input[type="range"] { accent-color: var(--accent); width: 100%; }
   .features td.trend, .features th.trend { display: none; }
   .panels, .row2 { grid-template-columns: 1fr; }
 }
+/* Phones: the top bar wraps and the features table scrolls on its own, so the page
+   keeps the screen width (it was 573 px wide on a 375 px phone). */
+@media (max-width: 600px) {
+  .top { flex-wrap: wrap; height: auto; padding: 0.4rem 0.75rem; row-gap: 0.4rem; }
+  .features { display: block; overflow-x: auto; }
+  .panels, .row2 { grid-template-columns: minmax(0, 1fr); }
+  .panel { overflow-x: auto; }
+}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }

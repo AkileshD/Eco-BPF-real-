@@ -85,6 +85,15 @@ main { flex: 1; min-height: 0; position: relative; }
 .changes .t { flex: none; min-width: 64px; }
 .small { font-size: 12px; }
 @media (max-width: 900px) { .cols { grid-template-columns: 1fr; gap: 8px; } }
+/* Phones: the tabs scroll sideways in the bar and wide tables scroll on their own,
+   so the page keeps the screen width (it was 650 px wide on a 375 px phone). */
+@media (max-width: 600px) {
+  .bar { gap: 8px; padding: 0 8px; }
+  .brand, .bar > .spacer { display: none; }
+  .bar > #tabs { flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  #tabs a { padding: 0 7px; }
+  .view table.grid { display: block; overflow-x: auto; }
+}
 
 /* Tables: dense rows, thin rules */
 table.grid { border-collapse: collapse; width: 100%; }
