@@ -16,7 +16,7 @@
     </tr>
     {{end}}
   </table>
-  <p>Unmarked students are ticked present; untick the absentees, then save.</p>
-  <p><button type="submit">Save roll call for {{day .Data.Date}}</button></p>
+  <p class="savebar"><button type="submit">Save roll call for {{day .Data.Date}}</button>
+    <span class="small">Unmarked students are ticked present; untick the absentees, then save.</span></p>
 </form>
 {{end}}

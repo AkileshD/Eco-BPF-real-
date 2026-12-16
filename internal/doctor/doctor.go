@@ -90,6 +90,37 @@ func Write(w io.Writer, checks []Check) {
 	for _, c := range checks {
 		fmt.Fprintf(w, "%-8s %-20s %s\n", c.Status, c.Name, c.Detail)
 	}
+	fmt.Fprintln(w, Summary(checks))
+}
+
+// Summary is the report's last line: what the checks add up to. It starts with
+// "summary:", not a status, so parsers of the check lines skip it.
+func Summary(checks []Check) string {
+	missing, warn := 0, 0
+	for _, c := range checks {
+		switch {
+		case c.Name == "platform" && c.Status != OK:
+			return "summary: not Linux, so no eBPF or RAPL here; 'ecobpf serve -mock-watts 15' shows the dashboard on mock data"
+		case c.Status == Missing:
+			missing++
+		case c.Status == Warn:
+			warn++
+		}
+	}
+	switch {
+	case missing > 0:
+		return fmt.Sprintf("summary: %d missing, %d %s; fix the MISSING lines first", missing, warn, plural(warn, "warning"))
+	case warn > 0:
+		return fmt.Sprintf("summary: no checks missing, %d %s; read the WARN lines", warn, plural(warn, "warning"))
+	}
+	return fmt.Sprintf("summary: all %d checks OK", len(checks))
+}
+
+func plural(n int, word string) string {
+	if n == 1 {
+		return word
+	}
+	return word + "s"
 }
 
 func platform(env Env) Check {

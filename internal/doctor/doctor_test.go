@@ -193,6 +193,9 @@ func TestNotLinux(t *testing.T) {
 	}
 	var out bytes.Buffer
 	Write(&out, checks)
+	if !strings.Contains(out.String(), "\nsummary: not Linux") {
+		t.Errorf("output lacks the not-Linux summary:\n%s", out.String())
+	}
 	if !strings.Contains(out.String(), "no RAPL (not Linux)") {
 		t.Errorf("output lacks %q:\n%s", "no RAPL (not Linux)", out.String())
 	}
@@ -261,5 +264,22 @@ func TestPreflightChecks(t *testing.T) {
 				t.Errorf("%s = %s (%q), want %s containing %q", tc.check, got, detail, tc.want, tc.wantDetail)
 			}
 		})
+	}
+}
+
+func TestSummary(t *testing.T) {
+	tests := []struct {
+		checks []Check
+		want   string
+	}{
+		{[]Check{{"platform", OK, ""}, {"rapl", OK, ""}}, "summary: all 2 checks OK"},
+		{[]Check{{"platform", OK, ""}, {"root", Warn, ""}}, "summary: no checks missing, 1 warning; read the WARN lines"},
+		{[]Check{{"platform", OK, ""}, {"btf", Missing, ""}, {"pmu", Warn, ""}, {"root", Warn, ""}}, "summary: 1 missing, 2 warnings; fix the MISSING lines first"},
+		{[]Check{{"platform", Warn, ""}, {"kernel", Missing, ""}}, "summary: not Linux"},
+	}
+	for _, tc := range tests {
+		if got := Summary(tc.checks); !strings.HasPrefix(got, tc.want) {
+			t.Errorf("Summary = %q, want prefix %q", got, tc.want)
+		}
 	}
 }

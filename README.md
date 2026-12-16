@@ -13,7 +13,7 @@ On Linux 5.15+ with RAPL and a hardware PMU (the agent runs as root):
 
 ```sh
 make build demo loadgen
-sudo bin/ecobpf doctor                     # every line OK? (cycles, rapl, kallsyms, ...)
+sudo bin/ecobpf doctor                     # one line per check, then a summary line
 sudo bin/ecobpf calibrate                  # 30 s idle baseline -> root's ~/.config/ecobpf/calibration.json
 sudo bin/ecobpf serve &                    # API + dashboard on http://127.0.0.1:7070/
 bin/oncampus &                             # demo college portal on http://127.0.0.1:8080/

@@ -30,6 +30,8 @@ table.grid th, table.grid td { border: 1px solid #a9b3c4; padding: 4px 8px; text
 table.grid th { background: #e3e8f1; font-weight: bold; }
 table.grid tr:nth-child(even) td { background: #f7f8fb; }
 table.narrow { width: auto; }
+/* A roll call is ~100 rows: its Save button stays in view at the bottom of the window. */
+.savebar { position: sticky; bottom: 0; background: #fff; border-top: 1px solid #c8cfdc; margin: 0; padding: 8px 0; }
 /* Phones: long words wrap inside cells and a table wider than the screen scrolls on
    its own instead of pushing the page sideways (the notice board clipped its "From"). */
 @media (max-width: 600px) {
