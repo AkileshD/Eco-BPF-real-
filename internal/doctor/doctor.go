@@ -1,5 +1,6 @@
 // Package doctor reports whether this machine can run EcoBPF: OS, kernel, RAPL,
-// privileges, perf_event_paranoid, BTF and CPU vendor.
+// privileges, perf_event_paranoid, BTF, CPU vendor, hardware PMU, kernel symbol
+// visibility and whether the CPU-cycles event really opens.
 //
 // All file access goes through an fs.FS rooted at "/", so tests use a fake tree.
 package doctor
@@ -39,6 +40,9 @@ type Env struct {
 	GOOS, GOARCH string
 	EUID         int
 	FS           fs.FS // the filesystem root; paths below have no leading slash
+	// Cycles opens (and closes) a CPU-cycles sampling event on every online CPU, as
+	// the sampler does (sampler.ProbeCycles). nil = not checked.
+	Cycles func() error
 }
 
 // Minimum kernel for CO-RE, BTF and the features we rely on.
@@ -50,7 +54,15 @@ const (
 	pathParanoid  = "proc/sys/kernel/perf_event_paranoid"
 	pathBTF       = "sys/kernel/btf/vmlinux"
 	pathCPUInfo   = "proc/cpuinfo"
+	pathPMUs      = "sys/bus/event_source/devices"
+	pathMaxRate   = "proc/sys/kernel/perf_event_max_sample_rate"
+	pathKptr      = "proc/sys/kernel/kptr_restrict"
+	pathKallsyms  = "proc/kallsyms"
 )
+
+// kallsymsScanLines bounds how far kallsyms checks for its first text symbol (it comes
+// after a few per-CPU symbols that sit at address 0 even when addresses are visible).
+const kallsymsScanLines = 10000
 
 // Run performs all checks in a fixed order.
 func Run(env Env) []Check {
@@ -64,9 +76,13 @@ func Run(env Env) []Check {
 			Check{"perf_event_paranoid", Missing, why},
 			Check{"btf", Missing, why},
 			Check{"cpu vendor", Missing, why},
+			Check{"pmu", Missing, why},
+			Check{"cycles", Missing, why},
+			Check{"kallsyms", Missing, why},
 		)
 	}
-	return append(checks, kernel(env), raplCheck(env), root(env), paranoid(env), btf(env), vendor(env))
+	return append(checks, kernel(env), raplCheck(env), root(env), paranoid(env), btf(env), vendor(env),
+		pmu(env), cycles(env), kallsyms(env))
 }
 
 // Write prints the checks as aligned lines.
@@ -171,4 +187,78 @@ func vendor(env Env) Check {
 		}
 	}
 	return Check{"cpu vendor", Missing, "no vendor_id in /" + pathCPUInfo}
+}
+
+// pmu reports the hardware PMUs perf can sample on: "cpu" on most machines,
+// "cpu_core" + "cpu_atom" on hybrid Intel CPUs (P- and E-cores), none in most VMs.
+// On a hybrid CPU a P-core cycle and an E-core cycle cost different energy, which
+// cycle-share attribution does not model: a caveat for accuracy claims, like AMD.
+func pmu(env Env) Check {
+	has := func(name string) bool {
+		_, err := fs.Stat(env.FS, pathPMUs+"/"+name)
+		return err == nil
+	}
+	rate := ""
+	if b, err := fs.ReadFile(env.FS, pathMaxRate); err == nil {
+		rate = ", max sample rate " + strings.TrimSpace(string(b)) + " Hz"
+	}
+	switch {
+	case has("cpu_core") && has("cpu_atom"):
+		return Check{"pmu", Warn, "hybrid CPU (cpu_core + cpu_atom): P- and E-core cycles cost different energy, cycle shares mix them" + rate}
+	case has("cpu"):
+		return Check{"pmu", OK, "cpu" + rate}
+	case has("cpu_core"):
+		return Check{"pmu", OK, "cpu_core" + rate}
+	default:
+		return Check{"pmu", Warn, "no hardware PMU under /" + pathPMUs + " (a VM?): -event auto falls back to cpu-clock" + rate}
+	}
+}
+
+// cycles reports whether a CPU-cycles sampling event opens on every online CPU. When
+// it does not, `-event auto` falls back to cpu-clock (locked decision 2).
+func cycles(env Env) Check {
+	if env.Cycles == nil {
+		return Check{"cycles", Warn, "not checked"}
+	}
+	err := env.Cycles()
+	switch {
+	case err == nil:
+		return Check{"cycles", OK, "the CPU cycles event opens on every online CPU"}
+	case errors.Is(err, fs.ErrPermission):
+		return Check{"cycles", Warn, "not allowed to open the cycles event (run as root): " + err.Error()}
+	default:
+		return Check{"cycles", Warn, err.Error() + " (-event auto would fall back to cpu-clock)"}
+	}
+}
+
+// kallsyms reports whether kernel addresses are visible to this user. Without them
+// kernel frames still count (as [kernel]) but get no names (top -kernel-detail).
+// Hidden addresses read as zeros; the first text symbol (t/T) decides.
+func kallsyms(env Env) Check {
+	kptr := ""
+	if b, err := fs.ReadFile(env.FS, pathKptr); err == nil {
+		kptr = "kptr_restrict " + strings.TrimSpace(string(b)) + ", "
+	}
+	f, err := env.FS.Open(pathKallsyms)
+	if err != nil {
+		return Check{"kallsyms", Missing, "cannot read /" + pathKallsyms}
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for n := 0; n < kallsymsScanLines && sc.Scan(); n++ {
+		fields := strings.Fields(sc.Text())
+		if len(fields) < 3 || (fields[1] != "t" && fields[1] != "T") {
+			continue
+		}
+		addr, err := strconv.ParseUint(fields[0], 16, 64)
+		switch {
+		case err != nil:
+			return Check{"kallsyms", Warn, fmt.Sprintf("unparsable line %q", sc.Text())}
+		case addr == 0:
+			return Check{"kallsyms", Warn, fmt.Sprintf("kernel addresses hidden (%seuid %d): kernel frames get no names; run as root", kptr, env.EUID)}
+		default:
+			return Check{"kallsyms", OK, kptr + "kernel addresses visible"}
+		}
+	}
+	return Check{"kallsyms", Warn, "no text symbol in the first lines of /" + pathKallsyms}
 }

@@ -67,6 +67,9 @@ type Config struct {
 	Warn func(msg string)
 }
 
+// onlineCPUsPath lists the CPUs a perf event can be opened on (Linux).
+const onlineCPUsPath = "/sys/devices/system/cpu/online"
+
 // Sampler is a running sample source. Read drains everything collected since the
 // previous Read (or since Open), so calling it once per interval gives that interval.
 type Sampler interface {

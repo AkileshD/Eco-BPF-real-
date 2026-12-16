@@ -7,6 +7,7 @@ import (
 	"runtime"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/doctor"
+	"github.com/AkileshD/Eco-BPF-real-/internal/sampler"
 )
 
 // runDoctor prints the hardware/permission report. It always exits 0 when the
@@ -17,11 +18,15 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	if !parseFlags(fl, args, stderr, func() error { return nil }) {
 		return 2
 	}
-	doctor.Write(stdout, doctor.Run(doctor.Env{
+	env := doctor.Env{
 		GOOS:   runtime.GOOS,
 		GOARCH: runtime.GOARCH,
 		EUID:   os.Geteuid(),
 		FS:     os.DirFS(*root),
-	}))
+	}
+	if *root == "/" { // the probe opens real perf events, so only for the real root
+		env.Cycles = sampler.ProbeCycles
+	}
+	doctor.Write(stdout, doctor.Run(env))
 	return 0
 }

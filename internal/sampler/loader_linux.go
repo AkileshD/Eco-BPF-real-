@@ -15,9 +15,6 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/internal/bpf"
 )
 
-// onlineCPUsPath lists the CPUs a perf event can be opened on.
-const onlineCPUsPath = "/sys/devices/system/cpu/online"
-
 // stackDepth must match MAX_STACK_DEPTH in sampler.bpf.c.
 const stackDepth = 127
 

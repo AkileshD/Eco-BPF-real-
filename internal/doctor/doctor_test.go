@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"bytes"
+	"errors"
 	"io/fs"
 	"strings"
 	"testing"
@@ -33,8 +34,19 @@ func goodLinux() fstest.MapFS {
 		pathParanoid:                         f("2\n"),
 		pathBTF:                              f("btf"),
 		pathCPUInfo:                          f("processor\t: 0\nvendor_id\t: GenuineIntel\n"),
+		pathPMUs + "/cpu/type":               f("4\n"),
+		pathMaxRate:                          f("100000\n"),
+		pathKptr:                             f("0\n"),
+		pathKallsyms:                         f(kallsymsVisible),
 	}
 }
+
+// Real kallsyms starts with per-CPU symbols at address 0 even when addresses are
+// visible; the first text symbol decides.
+const (
+	kallsymsVisible = "0000000000000000 A fixed_percpu_data\n0000000000000000 A __per_cpu_start\nffffffff81000000 T _stext\nffffffff81000040 t startup_64\n"
+	kallsymsHidden  = "0000000000000000 A fixed_percpu_data\n0000000000000000 T _stext\n0000000000000000 t startup_64\n"
+)
 
 // denyFS wraps a MapFS and refuses to open one path, like a root-only sysfs file.
 type denyFS struct {
@@ -72,7 +84,7 @@ func statusOf(t *testing.T, checks []Check, name string) (Status, string) {
 }
 
 func linuxEnv(fsys fs.FS, euid int) Env {
-	return Env{GOOS: "linux", GOARCH: "amd64", EUID: euid, FS: fsys}
+	return Env{GOOS: "linux", GOARCH: "amd64", EUID: euid, FS: fsys, Cycles: func() error { return nil }}
 }
 
 func TestAllOKAsRoot(t *testing.T) {
@@ -176,8 +188,8 @@ func TestChecks(t *testing.T) {
 
 func TestNotLinux(t *testing.T) {
 	checks := Run(Env{GOOS: "darwin", GOARCH: "arm64", EUID: 501, FS: fstest.MapFS{}})
-	if len(checks) != 7 {
-		t.Fatalf("got %d checks, want 7", len(checks))
+	if len(checks) != 10 {
+		t.Fatalf("got %d checks, want 10", len(checks))
 	}
 	var out bytes.Buffer
 	Write(&out, checks)
@@ -186,5 +198,68 @@ func TestNotLinux(t *testing.T) {
 	}
 	if s, _ := statusOf(t, checks, "platform"); s != Warn {
 		t.Errorf("platform = %s, want WARN", s)
+	}
+}
+
+func TestPreflightChecks(t *testing.T) {
+	f := func(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
+	withFS := func(edit func(m fstest.MapFS)) fs.FS {
+		m := goodLinux()
+		edit(m)
+		return m
+	}
+	permErr := &fs.PathError{Op: "perf_event_open", Path: "cpu 0", Err: fs.ErrPermission}
+	tests := []struct {
+		name       string
+		fsys       fs.FS
+		euid       int
+		cycles     func() error
+		noProbe    bool
+		check      string
+		want       Status
+		wantDetail string
+	}{
+		{"pmu cpu with rate", goodLinux(), 0, nil, false, "pmu", OK, "cpu, max sample rate 100000 Hz"},
+		{"pmu hybrid", withFS(func(m fstest.MapFS) {
+			delete(m, pathPMUs+"/cpu/type")
+			m[pathPMUs+"/cpu_core/type"] = f("4\n")
+			m[pathPMUs+"/cpu_atom/type"] = f("10\n")
+		}), 0, nil, false, "pmu", Warn, "hybrid CPU"},
+		{"pmu cpu_core only", withFS(func(m fstest.MapFS) {
+			delete(m, pathPMUs+"/cpu/type")
+			m[pathPMUs+"/cpu_core/type"] = f("4\n")
+		}), 0, nil, false, "pmu", OK, "cpu_core"},
+		{"pmu none (VM)", withFS(func(m fstest.MapFS) {
+			delete(m, pathPMUs+"/cpu/type")
+			delete(m, pathMaxRate)
+			m[pathPMUs+"/software/type"] = f("1\n")
+		}), 0, nil, false, "pmu", Warn, "falls back to cpu-clock"},
+		{"cycles opens", goodLinux(), 0, nil, false, "cycles", OK, "every online CPU"},
+		{"cycles not checked", goodLinux(), 0, nil, true, "cycles", Warn, "not checked"},
+		{"cycles permission", goodLinux(), 1000, func() error { return permErr }, false, "cycles", Warn, "run as root"},
+		{"cycles no PMU", goodLinux(), 0, func() error { return errors.New("perf_event_open cycles on cpu 0: no such file or directory") }, false, "cycles", Warn, "fall back to cpu-clock"},
+		{"kallsyms visible", goodLinux(), 0, nil, false, "kallsyms", OK, "kptr_restrict 0, kernel addresses visible"},
+		{"kallsyms hidden", withFS(func(m fstest.MapFS) {
+			m[pathKptr] = f("1\n")
+			m[pathKallsyms] = f(kallsymsHidden)
+		}), 1000, nil, false, "kallsyms", Warn, "hidden (kptr_restrict 1, euid 1000)"},
+		{"kallsyms missing", withFS(func(m fstest.MapFS) { delete(m, pathKallsyms) }), 0, nil, false, "kallsyms", Missing, "cannot read"},
+		{"kallsyms unparsable", withFS(func(m fstest.MapFS) { m[pathKallsyms] = f("zz T _stext\n") }), 0, nil, false, "kallsyms", Warn, "unparsable"},
+		{"kallsyms no text symbol", withFS(func(m fstest.MapFS) { m[pathKallsyms] = f("0000000000000000 A x\n") }), 0, nil, false, "kallsyms", Warn, "no text symbol"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			env := linuxEnv(tc.fsys, tc.euid)
+			if tc.cycles != nil {
+				env.Cycles = tc.cycles
+			}
+			if tc.noProbe {
+				env.Cycles = nil
+			}
+			got, detail := statusOf(t, Run(env), tc.check)
+			if got != tc.want || !strings.Contains(detail, tc.wantDetail) {
+				t.Errorf("%s = %s (%q), want %s containing %q", tc.check, got, detail, tc.want, tc.wantDetail)
+			}
+		})
 	}
 }

@@ -8,8 +8,21 @@ set -u
 cd "$(dirname "$0")/.."
 
 BIN=bin/ecobpf
-if [ ! -x "$BIN" ]; then
-	go build -o "$BIN" ./cmd/ecobpf || exit 1
+# Rebuild a missing or stale binary, but never as root: a root-owned bin/ecobpf (or
+# bin/) would make the next `make build` as your user fail with "permission denied".
+stale=""
+if [ -x "$BIN" ] && [ -n "$(find cmd internal web -name '*.go' -newer "$BIN" 2>/dev/null | head -n 1)" ]; then
+	stale=1
+fi
+if [ ! -x "$BIN" ] || [ -n "$stale" ]; then
+	if [ "$(id -u)" -ne 0 ] && command -v go >/dev/null 2>&1; then
+		go build -o "$BIN" ./cmd/ecobpf || exit 1
+	elif [ ! -x "$BIN" ]; then
+		echo "doctor.sh: $BIN is missing; run 'make build' as your user first" >&2
+		exit 1
+	else
+		echo "warn: $BIN is older than the sources; run 'make build' as your user first (this report is from the old binary)"
+	fi
 fi
 
 echo "== ecobpf doctor ($(git rev-parse --short HEAD 2>/dev/null || echo no-git), $(date -u +%Y-%m-%dT%H:%M:%SZ))"

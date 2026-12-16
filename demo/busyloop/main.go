@@ -1,6 +1,6 @@
 // Command busyloop burns CPU in two functions with a fixed split of work: main.hot does
 // 70% of the loop iterations and main.warm 30%. It is the known workload for checking
-// `ecobpf top` against `perf top` (STATE.md, Victus queue). Go keeps frame pointers by
+// `ecobpf top` against `perf top` (Victus task V5). Go keeps frame pointers by
 // default, so both tools can walk its stacks.
 //
 //	busyloop [-duration 0] [-unit 2000000]
