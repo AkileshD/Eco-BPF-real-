@@ -10,6 +10,21 @@ The rules in `CLAUDE.md` apply here unchanged (session scope, ask before adding 
 
 ---
 
+## 0. Start here: the Mac's work is done; your next session must include it (2026-12-16)
+
+The Mac's review-eve batches are finished and merged into `main`: **M4** (PR #1, CI green) and **M5** (usability and visual fixes in the dashboard, On Campus and the CLI; same day). No Victus session has run since S2, so nothing on the hardware has been checked yet. Your next session must start from this work:
+
+1. `git pull` on `main`. Check that `git log --oneline` shows the `M4:` and `M5:` commits; if not, pull again.
+2. Build as your user, not root: `make build busyloop demo loadgen`. `scripts/victus.sh` refuses binaries older than the source.
+3. `sudo scripts/victus.sh` runs V1–V9, V11 and V14 in about 12 minutes and writes `victus/results/<time>-<commit>/summary.md` (PASS / FAIL / CHECK per task). Then `sudo scripts/victus.sh V12` (redundant races), then V10 and V13 in a browser: they cover M5's dashboard and Staff Room changes.
+4. Fix what fails. Each task file says where a fix goes. Record the results under "Victus results" in `state/victus.md`, then commit the results folder and the fixes, and push.
+
+What changed since your last look: each machine writes only its own log (`state/victus.md` is yours; never edit `state/mac.md`); every task is a file in `victus/tasks/`; `make bpf-check` keeps your clang's `.o` out of git; `doctor` has new `pmu`, `cycles` and `kallsyms` checks; `/api/v1/endpoints` gives joules per endpoint (V14). Details: `state/mac.md` → M4 and M5.
+
+Once your run is recorded, delete this section in a small dedicated commit (pull first, push at once).
+
+---
+
 ## 1. One-time setup (Ubuntu, x86_64)
 
 **Kernel:** must be 5.15 or newer, with BTF:
