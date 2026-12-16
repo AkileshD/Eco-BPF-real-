@@ -11,7 +11,7 @@
 # broke) or CHECK (nothing broke, but a person must look). The checks themselves are in
 # scripts/victus_check.py. This script never uses -mock-watts (VICTUS_SELFTEST_MOCK_WATTS
 # exists only to test the script in a VM without RAPL; such a run is marked NOT EVIDENCE).
-# V10 and V13 need a browser and are listed as CHECK with a pointer to their task file.
+# V10, V13 and V15 need a browser and are listed as CHECK with a pointer to their task file.
 set -u
 
 cd "$(dirname "$0")/.." || exit 1
@@ -19,7 +19,7 @@ REPO=$PWD
 CHECK="python3 $REPO/scripts/victus_check.py"
 U=http://127.0.0.1:8080
 API=http://127.0.0.1:7070/api/v1
-DEFAULT_TASKS="V1 V2 V3 V4 V5 V6 V7 V8 V9 V11 V14 V10 V13"
+DEFAULT_TASKS="V1 V2 V3 V4 V5 V6 V7 V8 V9 V11 V14 V10 V13 V15"
 TASKS=${*:-$DEFAULT_TASKS} # before any `set --` below
 
 die() { echo "victus.sh: $*" >&2; exit 1; }
@@ -339,6 +339,7 @@ V14() {
 
 V10() { record V10 $'CHECK	needs a browser: victus/tasks/V10-dashboard.md'; }
 V13() { record V13 $'CHECK	needs a browser: victus/tasks/V13-overview-staffroom.md'; }
+V15() { record V15 $'CHECK	needs a browser: victus/tasks/V15-usability.md'; }
 
 worst() { # worst LINE...: FAIL > CHECK > PASS; notes joined
 	local r=PASS l notes=()

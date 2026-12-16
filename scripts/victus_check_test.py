@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Tests for victus_check.py on outputs shaped like the real commands'. Run by
 `go test ./scripts` (skipped without python3), or directly: python3 victus_check_test.py"""
+import contextlib
+import io
 import json
 import os
 import sys
@@ -195,7 +197,10 @@ class CheckTest(unittest.TestCase):
 
     def test_main_never_raises(self):
         # A checker bug becomes a CHECK line, so the other tasks' results survive.
-        self.assertEqual(vc.main(["x", "calibrate"]), 0)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(vc.main(["x", "calibrate"]), 0)
+        self.assertTrue(out.getvalue().startswith("CHECK\tchecker error: TypeError"), out.getvalue())
 
 
 if __name__ == "__main__":

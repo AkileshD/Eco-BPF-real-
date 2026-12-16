@@ -12,14 +12,14 @@ The rules in `CLAUDE.md` apply here unchanged (session scope, ask before adding 
 
 ## 0. Start here: the Mac's work is done; your next session must include it (2026-12-16)
 
-The Mac's review-eve batches are finished and merged into `main`: **M4** (PR #1, CI green) and **M5** (usability and visual fixes in the dashboard, On Campus and the CLI; same day). No Victus session has run since S2, so nothing on the hardware has been checked yet. Your next session must start from this work:
+The Mac's review-eve batches are finished and merged into `main`: **M4** (PR #1, CI green) and **M5** (usability and visual fixes in the CLI, the dashboard, On Campus and the Staff Room; same day, task V15). No Victus session has run since S2, so nothing on the hardware has been checked yet. Your next session must start from this work:
 
 1. `git pull` on `main`. Check that `git log --oneline` shows the `M4:` and `M5:` commits; if not, pull again.
 2. Build as your user, not root: `make build busyloop demo loadgen`. `scripts/victus.sh` refuses binaries older than the source.
-3. `sudo scripts/victus.sh` runs V1–V9, V11 and V14 in about 12 minutes and writes `victus/results/<time>-<commit>/summary.md` (PASS / FAIL / CHECK per task). Then `sudo scripts/victus.sh V12` (redundant races), then V10 and V13 in a browser: they cover M5's dashboard and Staff Room changes.
+3. `sudo scripts/victus.sh` runs V1–V9, V11 and V14 in about 12 minutes and writes `victus/results/<time>-<commit>/summary.md` (PASS / FAIL / CHECK per task). Then `sudo scripts/victus.sh V12` (redundant races), then V10, V13 and **V15** in a browser. V15 checks M5's fixes on real data: the agent-down banner, the process list on a real machine, race times in µs, the doctor summary line, phone widths.
 4. Fix what fails. Each task file says where a fix goes. Record the results under "Victus results" in `state/victus.md`, then commit the results folder and the fixes, and push.
 
-What changed since your last look: each machine writes only its own log (`state/victus.md` is yours; never edit `state/mac.md`); every task is a file in `victus/tasks/`; `make bpf-check` keeps your clang's `.o` out of git; `doctor` has new `pmu`, `cycles` and `kallsyms` checks; `/api/v1/endpoints` gives joules per endpoint (V14). Details: `state/mac.md` → M4 and M5.
+What changed since your last look: each machine writes only its own log (`state/victus.md` is yours; never edit `state/mac.md`); every task is a file in `victus/tasks/`; `make bpf-check` keeps your clang's `.o` out of git; `doctor` has new `pmu`, `cycles` and `kallsyms` checks and ends with a `summary:` line; `ecobpf version` names the build; `/api/v1/endpoints` gives joules per endpoint (V14). Details: `state/mac.md` → M4 and M5.
 
 Once your run is recorded, delete this section in a small dedicated commit (pull first, push at once).
 
@@ -110,7 +110,7 @@ sudo scripts/victus.sh V4 V5               # or any subset
 ```
 It never uses `-mock-watts`, saves every command's output under `victus/results/<UTC time>-<commit>/` (with `summary.md`), backs up and restores root's `config.json`, and writes the calibration (V3) where the agent reads it. PASS means the automatic criteria hold; CHECK means a person must look (perf output, screenshots); FAIL names the criterion that broke. Then open the failing task's file and work through it. Record the results in `state/victus.md` and commit the run's folder with them.
 
-V10 and V13 need a browser (on the Victus, or over `ssh -L 7070:127.0.0.1:7070 -L 8080:127.0.0.1:8080 victus`).
+V10, V13 and V15 need a browser (on the Victus, or over `ssh -L 7070:127.0.0.1:7070 -L 8080:127.0.0.1:8080 victus`).
 
 ## 5. Fixing on the Victus
 
