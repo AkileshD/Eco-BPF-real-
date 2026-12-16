@@ -12,12 +12,13 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    # TestLogicJS fails instead of skipping when node is missing.
+    # TestLogicJS and TestVictusCheckPy fail instead of skipping when node or python3 is missing.
     env:
       ECOBPF_REQUIRE_NODE: "1"
+      ECOBPF_REQUIRE_PYTHON: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
       - name: node version (web/logic_test.js runs under it)
@@ -30,8 +31,8 @@ jobs:
   bpf:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
       - name: install clang, llvm, libbpf headers
@@ -83,7 +84,7 @@ jobs:
           sudo bin/ecobpf energy -event cpu-clock -mock-watts 20 -idle-watts 5 -comm busyloop -count 1 -json | head -c 1500; echo
           wait
           grep -q 'main.hot' energy.txt && grep -q 'main.warm' energy.txt && ! grep -q 'invariant violated' energy.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: bpf-object
           path: internal/bpf/sampler_x86_bpfel.*

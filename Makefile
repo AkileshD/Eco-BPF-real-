@@ -10,7 +10,7 @@ GOMIN   := $(shell awk '/^go /{print $$2; exit}' go.mod)
 # Cross-build targets that must always compile (see CLAUDE.md).
 TARGETS := linux/amd64 darwin/arm64 darwin/amd64
 
-.PHONY: all check fmt fmt-check vet test test-min build busyloop demo loadgen cross generate generate-docker bpf-check doctor victus clean
+.PHONY: all check fmt fmt-check vet test test-min build busyloop demo loadgen cross generate generate-docker bpf-check doctor victus dev clean
 
 all: build
 
@@ -54,6 +54,17 @@ demo:
 # Load generator for On Campus (S8b). The Staff Room runs the same load built in.
 loadgen:
 	$(GO) build -o bin/loadgen ./demo/loadgen
+
+# Dev binaries outside the repo (default $TMPDIR/ecobpf-dev). With the repo under
+# ~/Desktop or ~/Documents, macOS asks for folder access whenever a freshly built binary
+# from bin/ runs; these don't (run them with a working directory outside the repo too).
+DEVBIN ?= $(or $(TMPDIR),/tmp/)ecobpf-dev
+dev:
+	@mkdir -p $(DEVBIN)
+	$(GO) build -o $(DEVBIN)/ecobpf $(CMD)
+	$(GO) build -o $(DEVBIN)/oncampus ./demo/app
+	$(GO) build -o $(DEVBIN)/loadgen ./demo/loadgen
+	@echo "dev binaries in $(DEVBIN)"
 
 cross:
 	@for t in $(TARGETS); do \
