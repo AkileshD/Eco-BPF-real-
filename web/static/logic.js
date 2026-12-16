@@ -48,6 +48,14 @@
     return s < 90 ? s + " s" : Math.round(s / 60) + " min";
   }
 
+  // fmtMs is a time per request: µs below 1 ms (a race's fast version used to show
+  // "0.01 ms"), then ms with 2 decimals, 1 from 10 ms. No time → "–".
+  function fmtMs(ms) {
+    if (!(ms > 0) || !isFinite(ms)) return "–";
+    if (ms < 1) return Math.max(1, Math.round(ms * 1000)) + " µs";
+    return ms.toFixed(ms < 10 ? 2 : 1) + " ms";
+  }
+
   // --- On Campus status polling ---
 
   // After a failed status fetch the dashboard waits OC_RETRY_MS before the next one
@@ -457,7 +465,7 @@
   }
 
   const L = {
-    fmtJ, fmtW, fmtPct, fmtWeight, fmtSpan, OC_RETRY_MS, ocRetryAt, ocDue, shortName, rowLabels, fnKey, friendlyName, movers, recentSwaps, variantJ, kindLabel, sortRows, frameKind, buildFlameTree, findPath, flameLayout,
+    fmtJ, fmtW, fmtPct, fmtWeight, fmtSpan, fmtMs, OC_RETRY_MS, ocRetryAt, ocDue, shortName, rowLabels, fnKey, friendlyName, movers, recentSwaps, variantJ, kindLabel, sortRows, frameKind, buildFlameTree, findPath, flameLayout,
     searchFlame, matches, frameColor, callersCallees, heaviestStack, newSeries, seriesAdd, seriesOf,
     wattsOf, niceMax, linePath, bandPath, TABS, parseHash, makeHash,
   };

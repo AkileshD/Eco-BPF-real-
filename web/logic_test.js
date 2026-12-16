@@ -28,6 +28,12 @@ test("format", () => {
   assert.equal(L.fmtW(Infinity), "– W");
   assert.equal(L.fmtPct(46.666), "46.7%");
   assert.equal(L.fmtPct(NaN), "–");
+  assert.equal(L.fmtMs(0.012), "12 µs");
+  assert.equal(L.fmtMs(0.0001), "1 µs");
+  assert.equal(L.fmtMs(2.578), "2.58 ms");
+  assert.equal(L.fmtMs(71.73), "71.7 ms");
+  assert.equal(L.fmtMs(0), "–");
+  assert.equal(L.fmtMs(NaN), "–");
   assert.equal(L.fmtSpan(23400), "23 s");
   assert.equal(L.fmtSpan(119000), "2 min");
   assert.equal(L.fmtSpan(-5), "0 s");

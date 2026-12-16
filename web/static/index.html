@@ -109,6 +109,7 @@
       <thead><tr><th class="l">Process</th><th>PID</th><th>J</th><th class="share">Share</th></tr></thead>
       <tbody></tbody>
     </table>
+    <p id="proc-more" hidden><button id="proc-toggle" class="textbtn"></button></p>
     <div class="caption"><span>Energy per endpoint, last 10 s <span class="dim">(estimated: the request handler in each sampled stack, Go net/http servers; follows the process filter)</span></span></div>
     <table class="grid" id="ep-table">
       <thead><tr><th class="l">Endpoint</th><th class="l">Process</th><th>J</th><th class="share">Share</th></tr></thead>
@@ -132,7 +133,7 @@
       <thead><tr><th class="l">Version</th><th>Requests</th><th>req/s</th><th>ms / request</th><th>Energy</th><th>J / request</th><th class="l">Note</th></tr></thead>
       <tbody></tbody>
     </table>
-    <p id="cmp-winner" class="num"></p>
+    <p id="cmp-winner"></p>
     <details id="swap-details"><summary>Switch history</summary>
       <table class="grid" id="swap-table"><thead><tr><th class="l">Time</th><th class="l">Slot</th><th class="l">From → To</th><th class="l">By</th></tr></thead><tbody></tbody></table>
     </details>

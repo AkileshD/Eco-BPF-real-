@@ -171,7 +171,7 @@
       await pollIntervals();
       if (S.ticks % 5 === 0 || !S.health) S.health = await get(API + "/health");
       S.ticks++;
-      if (S.tab === "live" || S.tab === "functions") await pollSeries();
+      await pollSeries(); // on every tab: "What changed" and the detail chart need its history
       const view = VIEWS[S.tab];
       if (view) await view();
       S.down = false;
@@ -320,7 +320,7 @@
       items.push({ k: "m" + m.key, time: m.delta > 0 ? "▲" : "▼",
         text: L.friendlyName(f, S.oc).label + ": " + L.fmtJ(m.before) + " → " + L.fmtJ(m.after) + " per 10 s" });
     }
-    if (!items.length) items.push({ k: "none", time: "", text: S.series.seqs.length < 20 ? "Watching… (needs 20 s of data)" : "Nothing changed in the last 20 s." });
+    if (!items.length) items.push({ k: "none", time: "", text: S.series.seqs.length < 20 ? "Watching… (" + S.series.seqs.length + " of the 20 s it needs)" : "Nothing changed in the last 20 s." });
     syncRows($("changes"), items, function (x) { return x.k; }, function (li, x) {
       if (!li._t) {
         li._t = li.appendChild(el("span", "t num dim"));
@@ -614,12 +614,19 @@
     ]);
     S.procs = pr.processes;
     renderFilter();
-    syncRows($("proc-table").tBodies[0], pr.processes, function (p) { return String(p.pid); }, function (tr, p) {
+    // A busy machine has dozens of processes, which pushed the endpoints far below the
+    // fold: show the top PROC_TOP (plus the filtered one) unless "show all" is on.
+    const PROC_TOP = 12, many = pr.processes.length > PROC_TOP + 2;
+    const procs = S.procAll || !many ? pr.processes : pr.processes.filter(function (p, i) { return i < PROC_TOP || p.pid === S.pid; });
+    $("proc-more").hidden = !many;
+    setText($("proc-toggle"), S.procAll ? "Show the top " + PROC_TOP : "Show all " + pr.processes.length + " processes");
+    syncRows($("proc-table").tBodies[0], procs, function (p) { return String(p.pid); }, function (tr, p) {
       tr.classList.toggle("sel", p.pid === S.pid);
       setCells(tr, [{ text: p.comm, cls: "l" }, String(p.pid), L.fmtJ(p.energy_j), { text: L.fmtPct(p.pct), cls: "share num", bar: p.pct }]);
       tr.onclick = function () { setPid(p.pid === S.pid ? 0 : p.pid); };
     });
     // Per-endpoint joules (S12): each stack's energy goes to the handler frame in it.
+    $("ep-table").hidden = !ep.endpoints.length; // the note below says why it is empty
     syncRows($("ep-table").tBodies[0], ep.endpoints, function (e) { return e.pid + " " + e.handler; }, function (tr, e) {
       setCells(tr, [{ text: e.endpoint, cls: "l", title: e.handler }, { text: e.comm + " (" + e.pid + ")", cls: "l" },
         L.fmtJ(e.energy_j), { text: L.fmtPct(e.pct), cls: "share num", bar: e.pct }]);
@@ -675,7 +682,7 @@
     $("cmp-table").hidden = !last;
     syncRows($("cmp-table").tBodies[0], last ? last.phases : [], function (p) { return p.variant.name; }, function (tr, p) {
       setCells(tr, [{ text: p.variant.label, cls: "l", title: p.variant.func }, String(p.requests), p.req_per_s.toFixed(1),
-        p.ms_per_request > 0 ? p.ms_per_request.toFixed(2) + " ms" : "–",
+        L.fmtMs(p.ms_per_request),
         p.have_energy ? L.fmtJ(p.energy_j) : "–", p.have_energy && p.j_per_request > 0 ? L.fmtJ(p.j_per_request) : "–", { text: p.note || "", cls: "l dim note", title: p.note || "" }]);
     });
     setText($("cmp-winner"), !last ? "" : last.winner ? "Winner: " + last.winner + ", " + last.saving_pct.toFixed(1) + "% fewer joules per request (estimate)" : (last.note || "No winner: no joules"));
@@ -722,6 +729,7 @@
     $("fd-ask").onclick = function () { if (S.selected) openAdvisor(S.selected.f.function); };
     $("adv-close").onclick = function () { $("adv-panel").hidden = true; };
     $("flame-search").oninput = renderFlame;
+    $("proc-toggle").onclick = function () { S.procAll = !S.procAll; tick(); };
     $("oc-url").value = S.ocURL;
     const srLink = function () { $("sr-link").href = S.ocURL.replace(/\/+$/, "") + "/staff-room"; };
     srLink();
@@ -737,7 +745,7 @@
     document.addEventListener("keydown", function (e) {
       if (e.altKey || e.ctrlKey || e.metaKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
       const tabs = document.querySelectorAll("#tabs a"), i = Number(e.key) - 1;
-      if (i >= 0 && i < tabs.length) location.hash = tabs[i].getAttribute("href");
+      if (i >= 0 && i < tabs.length) location.hash = L.makeHash(tabs[i].dataset.tab, S.pid); // keeps the process filter
     });
     window.addEventListener("resize", function () { if (S.tab === "flame") renderFlame(); else if (S.tab === "live") renderWatts(); });
     document.addEventListener("visibilitychange", function () { if (!document.hidden) tick(); });
