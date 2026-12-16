@@ -2,3 +2,9 @@
 internal/bpf/include/vmlinux.h linguist-generated=true
 internal/bpf/sampler_x86_bpfel.go linguist-generated=true
 internal/bpf/sampler_x86_bpfel.o binary linguist-generated=true
+
+# Two-machine handoff (CLAUDE.md "Two machines"). Each machine writes only its own
+# state/<machine>.md. The shared append-only logs below use git's built-in union
+# merge: when both machines added lines, a pull keeps both sides' lines instead of
+# stopping on a conflict. The per-machine logs get it too, as a safety net.
+state/*.md merge=union

@@ -1,6 +1,6 @@
 # CLAUDE.md — EcoBPF
 
-Read this, then `STATE.md`, then `PLAN.md` (and `VICTUS.md` on the Victus), at the start of every session.
+Read this, then `STATE.md`, then your machine's log (`state/mac.md` or `state/victus.md`) and the other machine's "In progress" / "Files held", then `PLAN.md` (and `VICTUS.md` on the Victus), at the start of every session.
 
 ## What we are building
 EcoBPF: a privileged Linux agent that estimates **joules per native function** system-wide.
@@ -8,18 +8,20 @@ eBPF samples stacks on the hardware CPU-cycles event, and RAPL package energy is
 Final-year project + paper. First review: ~2 weeks from 2026-12-03. Final review: ~4 months.
 
 ## How we work (sessioned build, never one-shot)
-- One session = one entry in `PLAN.md`. Do only that session's scope. If something else is needed, add it to `PLAN.md` under "Backlog". Don't build it.
+- One session = one entry in `PLAN.md`. Do only that session's scope. If something else is needed, add a line to the end of `state/backlog.md`. Don't build it.
 - Start of session: restate the session goal and its "Done when" in 3 lines, then work.
 - End of session, always:
   1. `make check` passes (fmt, vet, tests, build for linux/amd64 and darwin).
-  2. Update `STATE.md`: move the session to Done (say which machine did it), add notes and decisions, set "Next session".
-  3. If the session needs real hardware and did not run on the Victus, add a **Victus task** (exact commands + pass criteria) to `VICTUS.md` and list it in `STATE.md`.
+  2. Update **your machine's own log** (`state/mac.md` or `state/victus.md`): Done entry (say which machine did it), notes, "Next session"; clear "In progress" and "Files held". Decisions go to `state/decisions.md`, backlog lines to `state/backlog.md`. Touch `STATE.md` only when a shared fact changes.
+  3. If the session needs real hardware and did not run on the Victus, add a **Victus task** as a new file `victus/tasks/Vnn-<slug>.md` (exact commands + pass criteria) and name it under "Notes for the Victus" in `state/mac.md`.
   4. Commit with the message `S<n>: <summary>` (Victus tasks: `V<n>: <summary>`), then push.
 - **Two machines (Mac and Victus), one repo.** Each runs its own Claude Code sessions.
   - Pull before starting (`git pull`), and push at the end of every session.
   - One session per machine at a time. Every `PLAN.md` session names its machine: `Mac`, `Victus` or `Either`.
-  - Never both machines on the same files. Claim your session and its files in `STATE.md` → "In progress" (commit + push) before starting; if the other machine holds files you need, pick other work.
-  - `STATE.md` is the handoff: notes, decisions, findings and "Next session" go there, not into chat.
+  - Never both machines on the same files. Claim your session and its files in **your own** `state/<machine>.md` → "In progress" + "Files held" (commit + push) before starting; if the other machine's file lists files you need, pick other work.
+  - **Each machine writes only its own handoff file** (`state/mac.md` / `state/victus.md`); never edit the other machine's. Shared append-only files (`state/decisions.md`, `state/backlog.md`) merge with git's `union` driver (`.gitattributes`), so they never conflict. `STATE.md` and `PLAN.md` are shared and slow-changing: edit them only in a small dedicated commit (pull first, push at once). Victus task files are created by the Mac and afterwards edited only by the Victus. So a pull never stops on a handoff conflict.
+  - Machine-local files stay out of git: `.claude/launch.json`, `.claude/settings.local.json` (paths differ per machine), `bin/`. A Victus `make generate` with a different clang changes only `sampler_x86_bpfel.o`; use `make bpf-check`, which restores the committed object unless the Go bindings changed.
+  - The handoff lives in the repo, not in chat: notes, findings and "Next session" go in your `state/<machine>.md`.
   - Every Done entry names the machine, e.g. `**S11 (2026-12-06, Mac):**`.
 - Ask before: adding a dependency, changing a locked decision, changing a data contract below.
 
@@ -73,6 +75,10 @@ demo/app/            On Campus: demo college portal (Go, SQLite, server-rendered
 demo/loadgen/        load generator (fake students + teacher; CLI and Staff Room)
 web/                 dashboard (embedded into the binary)
 scripts/doctor.sh    hardware/permission report
+scripts/victus.sh    one-shot hardware run of the Victus tasks (PASS/FAIL/CHECK summary)
+internal/endpoint/   per-endpoint attribution: handler frame in each sampled stack (S12)
+state/               per-machine handoff logs + shared decisions/backlog (see "Two machines")
+victus/tasks/        one file per Victus task; victus/results/ = raw hardware logs
 ```
 
 ## Rules

@@ -10,7 +10,7 @@ GOMIN   := $(shell awk '/^go /{print $$2; exit}' go.mod)
 # Cross-build targets that must always compile (see CLAUDE.md).
 TARGETS := linux/amd64 darwin/arm64 darwin/amd64
 
-.PHONY: all check fmt fmt-check vet test test-min build busyloop demo loadgen cross generate generate-docker doctor clean
+.PHONY: all check fmt fmt-check vet test test-min build busyloop demo loadgen cross generate generate-docker bpf-check doctor victus clean
 
 all: build
 
@@ -68,6 +68,16 @@ cross:
 generate:
 	$(GO) generate ./internal/bpf
 
+# Regenerate and compare with what is committed (Linux only). Fails if the Go bindings
+# differ. If only the .o differs (another clang version), the committed object is
+# restored, so a check never leaves a changed binary behind to be committed by mistake.
+BPF_GO  := internal/bpf/sampler_x86_bpfel.go
+BPF_OBJ := internal/bpf/sampler_x86_bpfel.o
+bpf-check: generate
+	@git diff --quiet -- $(BPF_GO) || { echo "bpf-check: generated Go bindings differ from the committed ones:"; git diff --stat -- $(BPF_GO); exit 1; }
+	@if git diff --quiet -- $(BPF_OBJ); then echo "bpf-check: bindings and object match"; \
+	else git checkout -- $(BPF_OBJ); echo "bpf-check: bindings match; object differs (clang version), committed one restored"; fi
+
 # Same as generate, from a Mac: runs it in an Ubuntu 24.04 container (the CI image).
 generate-docker:
 	docker run --rm -v "$(CURDIR)":/src -w /src ubuntu:24.04 bash -c '\
@@ -78,6 +88,11 @@ generate-docker:
 # Hardware/permission report. Rebuilds first so the report matches this commit.
 doctor: build
 	scripts/doctor.sh
+
+# One-shot hardware run of the Victus tasks (Linux, root). Build as your user first:
+# `make build busyloop demo loadgen && sudo make victus` (or sudo scripts/victus.sh V2 V4).
+victus:
+	scripts/victus.sh $(TASKS)
 
 clean:
 	rm -rf bin
