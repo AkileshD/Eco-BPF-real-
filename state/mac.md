@@ -8,7 +8,7 @@
 
 **Next session (Mac):** S13 drafts (README quickstart, demo script, slide reference fixes) or the Advisor. M4 and M5 are merged into `main` (2026-12-16).
 
-**Notes for the Victus:** start with VICTUS.md §0. The runner `scripts/victus.sh` does V1–V9, V11, V12 and V14 in one go (see VICTUS.md §4). V10, V13 and V15 need a browser. **V15 is new (M5):** the usability fixes on real data (`victus/tasks/V15-usability.md`).
+**Notes for the Victus:** start with VICTUS.md §0. The runner `scripts/victus.sh` does V1–V9, V11, V12 and V14 in one go (see VICTUS.md §4). V10, V13 and V15 need a browser. **V15 is new (M5):** the usability fixes on real data (`victus/tasks/V15-usability.md`). **V16 is new (paper):** every number the conference paper still needs, 5 repetitions each (`victus/tasks/V16-paper-numbers.md`); run it after V3, V5, V6, V9, V12 and V14 pass. It changes no code; the paper is changed to match the numbers, never the reverse.
 
 ## Done (Mac), oldest first
 _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16, Mac):**`._
