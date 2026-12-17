@@ -17,6 +17,7 @@
     sort: { col: "self_j", desc: true }, fnWindow: "10s", fnRows: [], selected: null,
     zoom: [], flame: null, procs: [],
     ocURL: localStorage.getItem("ecobpf.oncampus") || "http://127.0.0.1:8080", oc: null, ocErr: "", ocRetryAt: 0,
+    advSel: "", advMain: {}, advSide: {},
   };
 
   // --- Small DOM helpers ---
@@ -644,7 +645,7 @@
 
   // --- Variants (read-only, from On Campus's status endpoint) ---
 
-  // Only the Live and Variants views call this. While On Campus is down, the browser
+  // Only the Live, Variants and Advisor views call this. While On Campus is down, the browser
   // logs every failed fetch, so after a failure it waits L.OC_RETRY_MS before trying
   // again (changing the URL retries at once).
   async function pollOnCampus() {
@@ -701,15 +702,108 @@
     }
   }
 
-  async function viewAdvisor() {}
+  // --- Advisor ---
+  // Explains one On Campus feature at a time (logic.js: advise). A new question gets a
+  // short "reading" pause while the answer is put together; the same answer refreshed
+  // each second only updates its numbers.
+
+  const ADV_WAIT_MS = 1100;
+
+  async function windowFns() {
+    const fr = await get(API + "/functions?window=10s&n=0");
+    let active = 0;
+    for (const f of fr.functions) active += f.self_j; // Σ self = active energy (invariant)
+    return { fns: fr.functions, active: active };
+  }
+
+  function renderAdvice(box, ad) {
+    const parts = [el("p", "head", ad.title), el("p", "fn mono", ad.func), el("p", "sum", ad.summary)];
+    for (const sct of ad.sections) {
+      const sec = el("section");
+      sec.append(el("h3", "", sct.h), el("p", "", sct.p));
+      parts.push(sec);
+    }
+    if (ad.fix) {
+      const fx = el("div", "fix");
+      fx.append(el("h3", "", "How to change it"), el("p", "", ad.fix.p), el("p", "dim", ad.fix.how));
+      parts.push(fx);
+    }
+    parts.push(el("p", "foot", "Explains only; it changes no code. Every joule figure is an estimate."));
+    box.replaceChildren.apply(box, parts);
+  }
+
+  // showAdvice puts ad in box: after a short pause when it is a new question, in place
+  // when it only refreshes the one already shown.
+  function showAdvice(box, ad, state) {
+    const text = JSON.stringify(ad);
+    if (state.key === ad.key) {
+      if (state.ready && state.text !== text) { state.text = text; renderAdvice(box, ad); }
+      state.pending = ad;
+      return;
+    }
+    state.key = ad.key; state.ready = false; state.pending = ad;
+    box.replaceChildren(el("p", "head", ad.title), el("p", "wait", "Reading the last 10 s of estimates and the version list"));
+    clearTimeout(state.timer);
+    state.timer = setTimeout(function () {
+      if (state.key !== ad.key) return;
+      state.ready = true; state.text = JSON.stringify(state.pending);
+      renderAdvice(box, state.pending);
+    }, ADV_WAIT_MS);
+  }
+
+  async function viewAdvisor() {
+    await pollOnCampus();
+    const oc = S.oc;
+    setText($("adv-state"), oc ? "On Campus ok · pid " + oc.pid : "On Campus not reachable (" + S.ocErr + "), retrying every " + L.OC_RETRY_MS / 1000 + " s");
+    const finds = L.advisorFindings(oc);
+    $("adv-empty").hidden = finds.length > 0;
+    setText($("adv-empty"), "The Advisor explains On Campus's features. Start On Campus, or set its address in Variants.");
+    if (!finds.some(function (x) { return x.slot.name === S.advSel; })) S.advSel = finds.length ? finds[0].slot.name : "";
+    syncRows($("adv-table").tBodies[0], finds, function (x) { return x.slot.name; }, function (tr, x) {
+      const k = x.slot.active.kind, tag = el("span", "tag " + (k || "").charAt(0), (k || "?").charAt(0).toUpperCase());
+      tag.title = L.kindLabel(k);
+      const name = el("span", "", x.slot.label);
+      name.append(el("span", "sub", x.slot.active.label + (x.fix ? " → " + x.fix.label : "")));
+      setCells(tr, [{ node: tag, cls: "l" }, { node: name, cls: "l" }]);
+      tr.classList.toggle("sel", x.slot.name === S.advSel);
+      tr.onclick = function () { S.advSel = x.slot.name; tick(); };
+    });
+    const pick = finds.find(function (x) { return x.slot.name === S.advSel; });
+    if (!pick) { $("adv-body").replaceChildren(); S.advMain = {}; return; }
+    const w = await windowFns();
+    showAdvice($("adv-body"), L.advise(pick.slot, w.fns, w.active), S.advMain);
+  }
 
   const VIEWS = { live: viewLive, flame: viewFlame, functions: viewFunctions, processes: viewProcesses, variants: viewVariants, advisor: viewAdvisor };
 
   // --- Wiring ---
 
-  function openAdvisor(name) {
+  // openAdvisor explains one function in the side panel: the On Campus feature it
+  // belongs to when it is one of their versions (or a helper of one), else its joules.
+  async function openAdvisor(name) {
     setText($("adv-fn"), name || "");
     $("adv-panel").hidden = false;
+    S.advSide = S.advSide || {};
+    S.advSide.key = ""; // a new question every time the button is pressed
+    S.ocRetryAt = 0;
+    await pollOnCampus();
+    const slot = S.oc && S.oc.slots.find(function (sl) {
+      return [sl.active.func].concat(sl.active.helpers || []).indexOf(name) >= 0;
+    });
+    const w = await windowFns();
+    let ad;
+    if (slot) {
+      ad = L.advise(slot, w.fns, w.active);
+    } else {
+      const f = w.fns.find(function (x) { return x.function === name; }) || (S.selected && S.selected.f) || {};
+      const pct = w.active > 0 ? L.fmtPct(100 * (f.total_j || 0) / w.active) : "–";
+      ad = { key: "fn:" + name, title: L.shortName(name || ""), func: name || "", fix: null,
+        summary: "Self " + L.fmtJ(f.self_j || 0) + " · total " + L.fmtJ(f.total_j || 0) + " in the last 10 s (" + pct + " of the active energy, estimated).",
+        sections: [{ h: "Where it goes", p: (f.self_j || 0) >= 0.5 * (f.total_j || 0)
+          ? "Most of it is spent in this function's own code (self). Look at its loops and allocations first."
+          : "Most of it is spent in the functions it calls. Open its callees below, or find it in the Flamegraph." }] };
+    }
+    showAdvice($("adv-side"), ad, S.advSide);
   }
 
   function init() {

@@ -252,6 +252,33 @@ test("variant joules", () => {
   assert.equal(L.kindLabel(undefined), "–");
 });
 
+test("advisor", () => {
+  const v = (name, label, kind, about, func, helpers) => ({ name, label, kind, about, func, helpers });
+  const naive = v("naive", "Naive", "baseline", "Reads every notice again.", "s.rankNaive");
+  const opt = v("optimized", "Optimized", "efficient", "Uses an index.", "s.rankOptimized");
+  const cached = v("cached", "Cached", "efficient", "Optimized, plus it remembers answers.", "s.rankCached");
+  const pre = v("prefetch", "Prefetch", "redundant", "Optimized, plus 8 guessed searches, thrown away.", "s.rankPrefetch", ["s.prefetchWorker"]);
+  const all = v("allcores", "All cores", "redundant", "Naive's work spread over every core.", "s.rankAll");
+  const slot = (active) => ({ name: "search", label: "Search ranking", active, variants: [naive, opt, cached, pre, all] });
+  // the version a redundant one is built on wins; else the first efficient one
+  assert.equal(L.pickFix(slot(pre)).name, "optimized");
+  assert.equal(L.pickFix(slot(all)).name, "optimized");
+  assert.equal(L.pickFix(slot(naive)).name, "optimized");
+  assert.equal(L.pickFix(slot(opt)), null);
+  const ad = L.advise(slot(pre), [{ function: "s.rankPrefetch", total_j: 3 }, { function: "s.prefetchWorker", total_j: 1 }], 8);
+  assert.equal(ad.key, "search:prefetch");
+  assert.equal(ad.kind, "redundant");
+  assert.match(ad.sections[1].p, /prefetchWorker/);
+  assert.match(ad.sections[2].p, /^4\.00 J \(50\.0% of the active energy\)/);
+  assert.match(ad.fix.p, /^Switch Search ranking to Optimized \(Efficient\)/);
+  // no samples: no energy section, never a made-up number
+  assert.equal(L.advise(slot(pre), [], 0).sections.length, 2);
+  assert.equal(L.advise(slot(opt), [], 0).fix, null);
+  const oc = { slots: [{ name: "a", label: "A", active: opt, variants: [opt] }, slot(pre), { name: "b", label: "B", active: naive, variants: [naive, opt] }] };
+  assert.deepEqual(L.advisorFindings(oc).map((x) => x.slot.label), ["Search ranking", "B", "A"]);
+  assert.deepEqual(L.advisorFindings(null), []);
+});
+
 test("recent swaps", () => {
   const oc = { slots: [{ name: "search", label: "Search ranking" }], swaps: [
     { time: "2026-12-05T10:00:00Z", slot: "search", from: "Naive", to: "Optimized", by: "staff-room" },

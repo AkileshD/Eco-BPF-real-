@@ -464,10 +464,89 @@
     return "#" + tab + (pid ? ";pid=" + pid : "");
   }
 
+  // --- Advisor ---
+  // The Advisor explains On Campus features in plain words from two sources only:
+  // On Campus's version catalogue (status.json: each version's kind and one-line
+  // "about") and this agent's estimated joules. It explains; it never changes code.
+
+  const KIND_RANK = { redundant: 0, baseline: 1, efficient: 2 };
+
+  // pickFix is the version to suggest instead of slot's active one: the efficient
+  // version the active one is built on ("Optimized, plus …"), else the first efficient
+  // one, else the first baseline one. null when the active version is already efficient.
+  function pickFix(slot) {
+    const a = slot.active;
+    if (!a || a.kind === "efficient") return null;
+    const others = (slot.variants || []).filter(function (v) { return v.name !== a.name; });
+    const eff = others.filter(function (v) { return v.kind === "efficient"; });
+    const base = others.filter(function (v) { return v.kind === "baseline"; });
+    for (const v of eff.concat(base)) {
+      if ((a.about || "").indexOf(v.label + ",") === 0) return v;
+    }
+    if (eff.length) return eff[0];
+    return a.kind === "redundant" && base.length ? base[0] : null;
+  }
+
+  // advisorFindings orders On Campus's features for the Advisor: energy-redundant
+  // versions first, then baseline ones that have an efficient alternative; features
+  // already on an efficient version come last.
+  function advisorFindings(oc) {
+    if (!oc || !oc.slots) return [];
+    return oc.slots.map(function (s) { return { slot: s, fix: pickFix(s) }; })
+      .sort(function (x, y) {
+        return (KIND_RANK[x.slot.active.kind] ?? 3) - (KIND_RANK[y.slot.active.kind] ?? 3);
+      });
+  }
+
+  // advise builds the explanation for one feature: fns is a /functions list (for the
+  // joules), activeJ the active energy in the same window.
+  function advise(slot, fns, activeJ) {
+    const a = slot.active, fix = pickFix(slot);
+    const e = variantJ(fns || [], a);
+    const out = {
+      key: slot.name + ":" + a.name,
+      title: slot.label + " · " + a.label,
+      kind: a.kind,
+      func: a.func,
+      helpers: a.helpers || [],
+      summary: "",
+      sections: [],
+      fix: null,
+    };
+    const what = a.about || "";
+    if (a.kind === "redundant") {
+      out.summary = slot.label + " is running an Energy-redundant version: it gives the right answer, then keeps the CPU busy with work nobody uses.";
+      out.sections.push({ h: "What it does", p: what });
+      out.sections.push({ h: "Why it costs energy", p: (out.helpers.length
+        ? "The extra work runs in the background (" + out.helpers.map(shortName).join(", ") + "), after the reply is sent, so the request looks fast. "
+        : "The extra work runs on the request's own path. ") +
+        "RAPL counts every busy cycle, so the package draws more power for the same result, and EcoBPF charges those joules to this version." });
+    } else if (a.kind === "baseline") {
+      out.summary = slot.label + " is running its Baseline version." + (fix ? " A cheaper version of the same feature is built in." : "");
+      out.sections.push({ h: "What it does", p: what });
+      out.sections.push({ h: "Why it costs energy", p: "It does more work per request than it has to, and every extra cycle is energy RAPL counts." });
+    } else {
+      out.summary = slot.label + " is already on an Efficient version. Nothing to change here.";
+      out.sections.push({ h: "What it does", p: what });
+    }
+    if (e.seen) {
+      const pct = activeJ > 0 ? " (" + fmtPct(100 * e.j / activeJ) + " of the active energy)" : "";
+      out.sections.push({ h: "Energy in the last 10 s", p: fmtJ(e.j) + pct + ", estimated: the function and its background helpers, inclusive." });
+    }
+    if (fix) {
+      out.fix = {
+        label: fix.label, kind: fix.kind,
+        p: "Switch " + slot.label + " to " + fix.label + " (" + kindLabel(fix.kind) + "): " + fix.about,
+        how: "In On Campus: Staff Room → " + slot.label + " → " + fix.label + ". Then race " + a.label + " against " + fix.label + " to confirm the saving in joules per request.",
+      };
+    }
+    return out;
+  }
+
   const L = {
     fmtJ, fmtW, fmtPct, fmtWeight, fmtSpan, fmtMs, OC_RETRY_MS, ocRetryAt, ocDue, shortName, rowLabels, fnKey, friendlyName, movers, recentSwaps, variantJ, kindLabel, sortRows, frameKind, buildFlameTree, findPath, flameLayout,
     searchFlame, matches, frameColor, callersCallees, heaviestStack, newSeries, seriesAdd, seriesOf,
-    wattsOf, niceMax, linePath, bandPath, TABS, parseHash, makeHash,
+    wattsOf, niceMax, linePath, bandPath, TABS, parseHash, makeHash, pickFix, advisorFindings, advise,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = L;
   else root.EcoLogic = L;

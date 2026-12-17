@@ -140,11 +140,14 @@
   </section>
 
   <section id="view-advisor" class="view">
-    <div class="notset">
-      <h2>Advisor not configured</h2>
-      <p>The Advisor explains a function's estimated joules in plain words, from this agent's API data only.
-        It will use a local Ollama model by default, show a preview of exactly what gets sent, and only explain (it changes no code).</p>
-      <p class="dim">Set-up arrives with the Advisor session. Until then this tab and the side panel stay empty.</p>
+    <div class="caption"><span>Advisor <span class="dim">(plain-words explanations from this agent's estimates and On Campus's version list; it explains, it changes no code)</span></span><span id="adv-state" class="dim"></span></div>
+    <div class="advisor">
+      <div class="adv-list">
+        <h3>Features to look at</h3>
+        <table class="grid" id="adv-table"><tbody></tbody></table>
+        <p id="adv-empty" class="dim" hidden></p>
+      </div>
+      <div class="adv-body" id="adv-body" aria-live="polite"></div>
     </div>
   </section>
 </main>
@@ -152,7 +155,7 @@
 <aside id="adv-panel" class="side" hidden>
   <div class="panehead"><span>Advisor</span><span class="spacer"></span><button id="adv-close" class="textbtn" aria-label="Close the Advisor panel">×</button></div>
   <p id="adv-fn" class="mono"></p>
-  <p>Advisor not configured. Set-up arrives with the Advisor session.</p>
+  <div id="adv-side" class="adv-body side-body" aria-live="polite"></div>
 </aside>
 
 <footer class="status num"><span id="status"></span><span class="est">per-function joules are estimates</span></footer>
