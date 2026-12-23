@@ -41,10 +41,13 @@ type Config struct {
 //	proc/<pid>/maps               which file is mapped where
 //	proc/<pid>/root/<path>        the mapped file, as the process sees it (containers too)
 //	proc/<pid>/map_files/<range>  a mapped file that was deleted or replaced (needs root)
+//	usr/lib/debug/.build-id/...   the names a distribution stripped from a file, as the
+//	                              process sees them, or else the host's
 //	proc/kallsyms                 kernel symbols (needs root for real addresses)
 //
 // Binaries are cached by (path, device, inode, mtime, size), so a rebuilt binary is
-// loaded again. Process maps are cached until Refresh; call it once per interval.
+// loaded again. Debug files installed later need a restart of the agent. Process maps are
+// cached until Refresh; call it once per interval.
 // A Resolver is safe for concurrent use.
 type Resolver struct {
 	fsys        fs.FS
@@ -237,7 +240,7 @@ func (r *Resolver) loadCached(pid uint32, m Mapping) *binEntry {
 	if len(r.bins) >= r.maxBinaries {
 		r.bins = map[binKey]*binEntry{}
 	}
-	bin, err := r.load(p)
+	bin, err := r.load(pid, p)
 	if err != nil {
 		r.stats.LoadErrors++
 	} else {
@@ -248,22 +251,54 @@ func (r *Resolver) loadCached(pid uint32, m Mapping) *binEntry {
 	return e
 }
 
-func (r *Resolver) load(p string) (*Binary, error) {
-	f, err := r.fsys.Open(p)
+func (r *Resolver) load(pid uint32, p string) (*Binary, error) {
+	f, err := r.open(p)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	ra, ok := f.(io.ReaderAt)
-	if !ok {
-		data, err := io.ReadAll(f)
-		if err != nil {
-			return nil, err
-		}
-		ra = bytes.NewReader(data)
-	}
-	return LoadBinary(ra)
+	return LoadBinary(f, func(buildID string) (openFile, error) { return r.debugFile(pid, buildID) })
 }
+
+// debugFile opens the debug file of a build: the one in the process's own file system,
+// or else the host's. A build ID is a hash of the file, so both hold the same names.
+func (r *Resolver) debugFile(pid uint32, buildID string) (openFile, error) {
+	if len(buildID) < 4 {
+		return nil, fs.ErrNotExist
+	}
+	p := fmt.Sprintf("usr/lib/debug/.build-id/%s/%s.debug", buildID[:2], buildID[2:])
+	if f, err := r.open(fmt.Sprintf("proc/%d/root/%s", pid, p)); err == nil {
+		return f, nil
+	}
+	return r.open(p)
+}
+
+// open opens a regular file. Anything can lie at a path inside a container, and opening
+// a pipe there would wait forever.
+func (r *Resolver) open(p string) (openFile, error) {
+	info, err := fs.Stat(r.fsys, p)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", p)
+	}
+	f, err := r.fsys.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	if of, ok := f.(openFile); ok {
+		return of, nil
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	return inMemory{bytes.NewReader(data)}, err
+}
+
+// inMemory is a file that was read whole, for file systems without ReadAt.
+type inMemory struct{ *bytes.Reader }
+
+func (inMemory) Close() error { return nil }
 
 // filePath is where the mapped file of m can be read. It goes through the process's own
 // root, so binaries inside containers resolve. A deleted file is read via map_files.

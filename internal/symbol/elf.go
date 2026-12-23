@@ -5,6 +5,7 @@ import (
 	"debug/elf"
 	"debug/gosym"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -19,7 +20,8 @@ var ErrNoSymbols = errors.New("no symbols (no .symtab, .dynsym or .gopclntab)")
 //
 // Go binaries are resolved through .gopclntab, which is kept even by `go build -ldflags=-s`.
 // Other binaries (C, Rust) use .symtab, then .dynsym. A Go binary with cgo uses both:
-// pclntab for Go code, the ELF symbols for the C parts.
+// pclntab for Go code, the ELF symbols for the C parts. Distributions strip .symtab from
+// their programs and ship it in a separate debug file (S29).
 type Binary struct {
 	loads []segment   // PT_LOAD segments, used to turn file offsets into addresses
 	syms  []elfSymbol // function symbols sorted by address, no duplicate addresses
@@ -35,9 +37,16 @@ type elfSymbol struct {
 	name       string
 }
 
-// LoadBinary reads the symbol data of an ELF file. Nothing is kept open: the returned
-// Binary holds copies of what it needs.
-func LoadBinary(r io.ReaderAt) (*Binary, error) {
+// openFile is an open ELF file.
+type openFile interface {
+	io.ReaderAt
+	io.Closer
+}
+
+// LoadBinary reads the symbol data of an ELF file. If the file is stripped, debugFile is
+// asked for the debug file of its build ID (nil: there are none). Nothing is kept open:
+// the returned Binary holds copies of what it needs.
+func LoadBinary(r io.ReaderAt, debugFile func(buildID string) (openFile, error)) (*Binary, error) {
 	f, err := elf.NewFile(r)
 	if err != nil {
 		return nil, err
@@ -52,9 +61,9 @@ func LoadBinary(r io.ReaderAt) (*Binary, error) {
 	}
 
 	// Either table may be missing (stripped binaries); that is not an error by itself.
-	var all []elf.Symbol
-	if s, err := f.Symbols(); err == nil {
-		all = append(all, s...)
+	all, err := f.Symbols()
+	if err != nil {
+		all = separateSymbols(f, debugFile)
 	}
 	if s, err := f.DynamicSymbols(); err == nil {
 		all = append(all, s...)
@@ -68,6 +77,46 @@ func LoadBinary(r io.ReaderAt) (*Binary, error) {
 		return nil, ErrNoSymbols
 	}
 	return b, nil
+}
+
+// separateSymbols reads the symbol table of a stripped file from its debug file. The
+// addresses in there are the stripped file's own. Only this table is read, not the far
+// larger DWARF data next to it, so code that the compiler inlined counts for the function
+// it was inlined into.
+func separateSymbols(f *elf.File, debugFile func(buildID string) (openFile, error)) []elf.Symbol {
+	id := buildID(f)
+	if id == "" || debugFile == nil {
+		return nil
+	}
+	r, err := debugFile(id)
+	if err != nil {
+		return nil
+	}
+	defer r.Close()
+	d, err := elf.NewFile(r)
+	if err != nil || buildID(d) != id { // the table of another build gives wrong names
+		return nil
+	}
+	syms, _ := d.Symbols()
+	return syms
+}
+
+// buildID returns the hash the linker gave this build, in hex, or "". It is an ELF note:
+// the sizes of name and hash, a type, the name "GNU", the hash.
+func buildID(f *elf.File) string {
+	s := f.Section(".note.gnu.build-id")
+	if s == nil {
+		return ""
+	}
+	note, err := s.Data()
+	if err != nil || len(note) < 16 || string(note[12:16]) != "GNU\x00" {
+		return ""
+	}
+	id := note[16:]
+	if size := f.ByteOrder.Uint32(note[4:]); uint64(size) <= uint64(len(id)) {
+		return hex.EncodeToString(id[:size])
+	}
+	return ""
 }
 
 var errNoPclntab = errors.New("no Go pclntab")

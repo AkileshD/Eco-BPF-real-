@@ -19,7 +19,7 @@ func loadFile(t *testing.T, p string) *Binary {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := LoadBinary(bytes.NewReader(data))
+	b, err := LoadBinary(bytes.NewReader(data), nil)
 	if err != nil {
 		t.Fatalf("LoadBinary(%s): %v", p, err)
 	}
@@ -102,7 +102,7 @@ func likeExternalLinker(t *testing.T, binPath string) []byte {
 func TestCodeBeforeGo(t *testing.T) {
 	for _, v := range variants {
 		t.Run(v.name, func(t *testing.T) {
-			b, err := LoadBinary(bytes.NewReader(likeExternalLinker(t, buildVariant(t, v.name))))
+			b, err := LoadBinary(bytes.NewReader(likeExternalLinker(t, buildVariant(t, v.name))), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -197,7 +197,7 @@ func TestBinaryELFSymbolsOnly(t *testing.T) {
 }
 
 func TestLoadBinaryErrors(t *testing.T) {
-	if _, err := LoadBinary(bytes.NewReader([]byte("not an elf file at all"))); err == nil {
+	if _, err := LoadBinary(bytes.NewReader([]byte("not an elf file at all")), nil); err == nil {
 		t.Error("LoadBinary(garbage): want error")
 	}
 }

@@ -56,6 +56,15 @@ var variants = []variant{
 	{name: "pie-stripped", flags: []string{"-buildmode=pie", "-ldflags=-s -w"}, symbolsFrom: "pie"},
 }
 
+// testBuildID is the build ID of the next two, a stripped program and its debug file.
+const testBuildID = "c0ffee00112233445566778899aabbccddeeff01"
+
+var debugVariants = []variant{
+	{name: "id-stripped", flags: []string{"-buildmode=pie", "-ldflags=-s -w -B=0x" + testBuildID}, symbolsFrom: "id"},
+	{name: "id", flags: []string{"-buildmode=pie", "-ldflags=-B=0x" + testBuildID}, symbolsFrom: "id"},
+	{name: "other-id", flags: []string{"-buildmode=pie", "-ldflags=-B=0xc0ffee00"}, symbolsFrom: "other-id"},
+}
+
 // externalVariants are linked by the system's C toolchain, like most distribution
 // packages: C start-up code comes before the Go code. Linux only (TestExternalLinker).
 var externalVariants = []variant{
@@ -91,7 +100,7 @@ func buildVariant(t *testing.T, name string) string {
 	if p, ok := buildDone[name]; ok {
 		return p
 	}
-	all := append(append([]variant(nil), variants...), externalVariants...)
+	all := slices.Concat(variants, externalVariants, debugVariants)
 	i := slices.IndexFunc(all, func(v variant) bool { return v.name == name })
 	if i < 0 {
 		t.Fatalf("no variant %q", name)
