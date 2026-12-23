@@ -2,11 +2,11 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S27 (2026-12-23): one written proposal for everything that changes what the sampler records. A document only, no code.
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: —
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `docs/sampler-proposal.md` (new)
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: —
 
-**Next session (Mac):** S27 (the proposal for the sampler), then S28 and S29, one at a time (PLAN.md → "Road to 2027-02-19"). No mockups and no dashboard code until the owner says so; the terminal view (S19) and the Ollama Advisor wait with them.
+**Next session (Mac):** S28 (time machine), then S29, one at a time (PLAN.md → "Road to 2027-02-19"). S34, S35 and S41–S43 wait for the owner's answers in `docs/sampler-proposal.md` (S27). No mockups and no dashboard code until the owner says so; the terminal view (S19) and the Ollama Advisor wait with them.
 
 **Notes for the Victus (2026-12-23):** your next sessions are S14 and S15 (PLAN.md → "Road to 2027-02-19"). 13 sessions there run on the Victus before 2027-02-13, about two a week.
 1. **Before the next reboot,** copy V16's raw data out of `/tmp`: `bl*.json`, `bl*.perf`, `p2.json`, `p2.turbo`, `p2.err`. V16 saves only the summaries of P1 and P2 in `victus/results/`.
@@ -257,3 +257,9 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - **In the cloud (4 CPUs, mock watts):** all 8 pairs ran through both tasks. Seven kept their request rate. Attendance recount could not serve 500 requests/s there, only 386, and the script said so; its rate is now 300. A race says nothing with mock watts, which are the same at any load.
   - **How good are the predictions?** On S20's cloud recordings (mock watts with every CPU busy, so CPU time and no joules), the saving per request was off by: login 0%, report rebuildall -1%, attendance -8%, search naive and prefetch -18%, search allcores +24% (it saves only 3%), notices -51%, report rowbyrow -51% (it saves only 9%). For search, most of that is garbage collection: with the function's share of the garbage, naive is off by -5% and prefetch by -11% (backlog).
   - Also fixed: since Go 1.27 the HTTP/2 server is in `net/http/internal/http2`. `owner` and `endpoint` now know that package (d6bee4c).
+- **S27 (2026-12-23, Mac):** the proposal is written and **waits for the owner's answers**: `docs/sampler-proposal.md`. No code.
+  - Six parts, each with a yes / no / later: 1 sample count (error margins), 2 request tags (joules by site and path), 3 request X-ray, 4 query to caller (Postgres), 5 cache misses, 6 wake-ups. Suggested: yes to 1 to 3, later for 4 and 5, last or no for 6.
+  - One change to the data contract covers all of them: the key gets `tag` and `step`, the value gets `misses`, `samples` and `wakeups`. CPU cycles stay the only thing that splits the joules, so the invariant stays.
+  - The biggest decision is part 2. It puts probes into the server's own code, so EcoBPF would no longer only watch. It would be off by default.
+  - Closest earlier work: Power Containers (ASPLOS 2013) gives energy per request and follows it into MySQL, but not through user-level threads such as goroutines, and it gives no functions. It belongs in the paper's related work. Novelty to be checked.
+  - Found on the way: S34 can be built on the Mac and tried in the cloud, where probes work too. The Victus is needed for the overhead and the real joules.
