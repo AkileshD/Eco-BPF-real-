@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -9,10 +8,8 @@ import (
 	"io"
 	"slices"
 	"text/tabwriter"
-	"time"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
-	"github.com/AkileshD/Eco-BPF-real-/internal/compare"
 	"github.com/AkileshD/Eco-BPF-real-/internal/endpoint"
 	"github.com/AkileshD/Eco-BPF-real-/internal/ghost"
 	"github.com/AkileshD/Eco-BPF-real-/internal/owner"
@@ -35,9 +32,8 @@ type ghostsAnswer struct {
 // waste, not proven waste. It only reads the API or a recorded file, so it needs no root.
 func runGhosts(args []string, stdout, stderr io.Writer) int {
 	fl := flag.NewFlagSet("ghosts", flag.ContinueOnError)
-	agent := fl.String("agent", agentURL, "the running agent's address")
-	file := fl.String("file", "", "read a file from 'ecobpf record' instead of a running agent")
-	window := fl.Duration("window", api.DefaultWindow, "how far back to look")
+	var src source
+	src.flags(fl)
 	comm := fl.String("comm", "", "only this program (its command name), even if it serves no requests")
 	n := fl.Int("n", 10, "the most candidates to list per program")
 	asJSON := fl.Bool("json", false, "print JSON")
@@ -45,14 +41,11 @@ func runGhosts(args []string, stdout, stderr io.Writer) int {
 		if *n < 1 {
 			return errors.New("-n must be >= 1")
 		}
-		if *window <= 0 {
-			return errors.New("-window must be above 0")
-		}
-		return nil
+		return src.check()
 	}) {
 		return 2
 	}
-	run, err := lastSeconds(*file, *agent, *window)
+	run, err := src.read()
 	if err != nil {
 		return fail(stderr, "ghosts", err)
 	}
@@ -73,21 +66,6 @@ func runGhosts(args []string, stdout, stderr io.Writer) int {
 	}
 	printGhosts(stdout, a, run.Seconds(), *n)
 	return 0
-}
-
-// lastSeconds reads a recorded file, or the last seconds of a running agent.
-func lastSeconds(file, agent string, window time.Duration) (compare.Run, error) {
-	if file != "" {
-		return compare.Load(file)
-	}
-	c, ctx := api.NewClient(agent), context.Background()
-	run := compare.Run{Version: compare.RunVersion}
-	var err error
-	if run.Agent, err = c.Health(ctx); err != nil {
-		return run, err
-	}
-	run.Flame, err = c.Flame(ctx, api.Query{Window: window})
-	return run, err
 }
 
 func printGhosts(w io.Writer, a ghostsAnswer, seconds float64, n int) {

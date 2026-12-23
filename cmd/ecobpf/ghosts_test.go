@@ -19,6 +19,7 @@ func recordedServer(t *testing.T) string {
 	run := compare.Run{Version: compare.RunVersion, Agent: api.HealthResponse{Source: "mock"}}
 	run.Flame.Window.To = time.Date(2026, 12, 23, 10, 0, 10, 0, time.UTC)
 	run.Flame.Window.From = run.Flame.Window.To.Add(-10 * time.Second)
+	run.Flame.Window.PackageJ = 125
 	run.Flame.Stacks = []api.Stack{
 		{Comm: "oncampus", EnergyJ: 60, Frames: []string{"runtime.goexit", "net/http.(*conn).serve", "net/http.HandlerFunc.ServeHTTP", app + "web.(*Server).noticeBoard"}},
 		{Comm: "oncampus", EnergyJ: 30, Frames: []string{"runtime.goexit", app + "spare.start.func1", app + "notices.latestPrecompress.func1", app + "notices.compressAll"}},

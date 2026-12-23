@@ -9,6 +9,7 @@ Tests: scripts/victus_check_test.py (run by `go test ./scripts`).
 """
 import datetime
 import json
+import os
 import re
 import statistics
 import sys
@@ -43,6 +44,14 @@ def load(path):
         return json.loads(read(path))
     except ValueError:
         return None
+
+
+def span(window):
+    """Seconds between the two times of a window in the API's answers."""
+    def when(s):  # older Pythons read 6 digits after the dot, no more and no fewer
+        s = re.sub(r"\.(\d+)", lambda m: "." + m.group(1)[:6].ljust(6, "0"), s)
+        return datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+    return (when(window["to"]) - when(window["from"])).total_seconds()
 
 
 def warns(*paths):
@@ -510,11 +519,9 @@ def cmd_compare(out, rate=40.0):
         return v
 
     def per_request(run, frame=None):  # mJ of On Campus per request, or of the stacks with this frame
-        w = run["flame"]["window"]
-        t0, t1 = (datetime.datetime.fromisoformat(re.sub(r"(\.\d{6})\d*", r"\1", w[k]).replace("Z", "+00:00")) for k in ("from", "to"))
         j = sum(s["energy_j"] for s in run["flame"]["stacks"]
                 if s["comm"] == "oncampus" and (frame is None or any(f.endswith(frame) for f in s["frames"])))
-        return 1000 * j / (t1 - t0).total_seconds() / rate
+        return 1000 * j / span(run["flame"]["window"]) / rate
 
     want = [per_request(r) for r in runs]
     rows = [(m[0], m[1], m[2], m[3]) for m in
@@ -585,11 +592,165 @@ def cmd_ghosts(out):
     return v
 
 
+# ---- V21 and V22: "what if", predicted and raced ----
+
+class Pair:
+    """One pair of versions ("search-naive-optimized") in V21's folder."""
+
+    def __init__(self, out, name):
+        self.out, self.name = out, name
+        self.slot, self.now, self.then = name.split("-")
+        slots = (load(out + "/v21-status.json") or {}).get("slots", [])
+        self.functions = {v["name"]: [v["func"]] + v["helpers"] for s in slots if s["name"] == self.slot for v in s["variants"]}
+        self.predictions = jsonl("%s/v21-%s-whatif.json" % (out, name))
+        self.title = "%s %s > %s" % (self.slot, self.now, self.then)
+
+    def cycles(self, version):
+        """Cycles of the version's functions, with all they call, per request."""
+        answer = load("%s/v21-%s-%s-functions.json" % (self.out, self.name, version)) or {"functions": []}
+        weight = sum(f["total_weight"] for f in answer["functions"] if f["function"] in self.functions[version])
+        return weight / span(answer["window"]) / self.rate(version)
+
+    def rate(self, version):
+        return rates(self.out)["v21-%s-%s" % (self.name, version)]
+
+    def cheaper(self):
+        """How many percent cheaper the other version is, counted in cycles per request."""
+        return 100 * (1 - self.cycles(self.then) / self.cycles(self.now))
+
+    def percent(self):
+        """The same, as it was predicted with; 0 if there was nothing to predict."""
+        return self.predictions[0]["percent"] if self.predictions else 0.0
+
+    def watts(self):
+        """The predicted saving. A version's helpers run beside it, so their savings add up."""
+        return sum(p["saved_j"] / p["seconds"] for p in self.predictions)
+
+
+def pairs(out, file=r"v21-(\w+-\w+-\w+)-whatif\.json"):
+    """The pairs that have such a file, by name."""
+    names = [re.fullmatch(file, f) for f in sorted(os.listdir(out))]
+    return {m.group(1): Pair(out, m.group(1)) for m in names if m}
+
+
+def raced_pairs(out, predicted):
+    """The pairs that V22 raced, each with its prediction (None if V21 had none)."""
+    known = pairs(predicted)
+    return {name: known.get(name) for name in pairs(out, r"v22-(\w+-\w+-\w+)-1\.json")}
+
+
+def rates(out):
+    """Requests per second of every run, from the lines "name requests seconds requests seconds"."""
+    found = {}
+    for line in read(out + "/whatif-served.txt").splitlines():
+        name, r0, s0, r1, s1 = line.split()
+        found[name] = (float(r1) - float(r0)) / (float(s1) - float(s0))
+    return found
+
+
+def cmd_served():
+    traffic = json.load(sys.stdin)["traffic"]
+    return "%d %.3f" % (traffic["requests"], traffic["elapsed_s"])
+
+
+def cmd_cheaper(out, name):
+    """Lines "function percent" for `ecobpf whatif`; none if the other version is not cheaper."""
+    p = Pair(out, name)
+    percent = p.cheaper()
+    return "\n".join("%s %.3f" % (f, percent) for f in p.functions[p.now] if percent > 0)
+
+
+def cmd_predictions(out):
+    """V21's table."""
+    rows = ["| Pair | Functions that get cheaper | By (cycles per request) | Predicted saving |", "|---|---|---|---|"]
+    for p in pairs(out).values():
+        names = ", ".join("`%s`" % a["function"].split("/")[-1] for a in p.predictions)
+        rows.append("| %s | %s | %.1f%% | %.2f W |" % (p.title, names or "none", p.percent(), p.watts()))
+    return "\n".join(rows)
+
+
+def same_rate(v, what, found):
+    return v.need(max(found) - min(found) <= 0.03 * max(found),
+                  "%s: %s requests per second, not the same load (lower the rate with PAIRS)" % (what, " and ".join("%.1f" % r for r in found)))
+
+
+def cmd_predicted(out):
+    v = Verdict()
+    v.need(pairs(out), "no predictions (see whatif-runs.txt)")
+    for p in pairs(out).values():
+        run = load("%s/v21-%s-%s.json" % (out, p.name, p.now))
+        if not v.need(run and (p.predictions or p.cheaper() <= 0), "%s: no recording or no prediction" % p.title):
+            continue
+        same_rate(v, p.title, [p.rate(p.now), p.rate(p.then)])
+        for a in p.predictions:  # the same arithmetic, done here from the recorded stacks
+            whole = sum(s["energy_j"] for s in run["flame"]["stacks"] if s["comm"] == "oncampus" and a["function"] in s["frames"])
+            v.need(near(a["saved_j"], whole * a["percent"] / 100, 1e-6) and near(a["seconds"], span(run["flame"]["window"]), 1e-3),
+                   "%s: whatif says %.3f J for %s, the stacks say %.3f" % (p.title, a["saved_j"], a["function"], whole * a["percent"] / 100))
+            v.need("prediction" in a["note"], "%s: an answer that is not called a prediction" % p.title)
+        v.note("%s: %.1f%% cheaper, %.2f W less" % (p.title, p.percent(), p.watts()))
+    return v
+
+
+def raced(out, p):
+    """The saving RAPL showed for the pair and how far two equal runs were apart, in watts; None if a run is missing."""
+    watts = []
+    for i in range(1, 5):  # now, then, then, now
+        w = (load("%s/v22-%s-%d.json" % (out, p.name, i)) or {}).get("window")
+        if not w:
+            return None
+        watts.append(w["package_j"] / span(w))
+    now, then = (watts[0], watts[3]), (watts[1], watts[2])
+    return sum(now) / 2 - sum(then) / 2, max(abs(now[0] - now[1]), abs(then[0] - then[1]))
+
+
+def race_error(predicted, saved, spread):
+    """How far a prediction is from the race, in watts. In percent too, if the race itself shows a clear saving."""
+    off = predicted - saved
+    if abs(off) <= spread:
+        return "%+.2f W, within that" % off
+    if abs(saved) <= max(spread, 0.05):
+        return "%+.2f W; the race shows no clear saving" % off
+    return "%+.2f W (%+.0f%%)" % (off, 100 * off / abs(saved))
+
+
+def cmd_whatif_table(out, predicted):
+    """V22's table, the one S25 asks for."""
+    rows = ["| Pair | Cheaper by | Predicted saving | Raced (RAPL, same request rate) | Two equal runs differ by | Error |", "|---|---|---|---|---|---|"]
+    for p in raced_pairs(out, predicted).values():
+        r = p and raced(out, p)
+        if r:
+            rows.append("| %s | %.1f%% | %.2f W | %.2f W | %.2f W | %s |" % (p.title, p.percent(), p.watts(), *r, race_error(p.watts(), *r)))
+    return "\n".join(rows)
+
+
+def cmd_whatif(out, predicted):
+    v = Verdict()
+    worst = None
+    v.need(raced_pairs(out, predicted), "no races (see v22-oncampus.txt)")
+    for name, p in raced_pairs(out, predicted).items():
+        if not v.need(p, "%s: raced, but V21 has no prediction for it" % name):
+            continue
+        r = raced(out, p)
+        if not v.need(r, "%s: a race run is missing" % p.title):
+            continue
+        same_rate(v, p.title, [p.rate(p.now)] + [rates(out)["v22-%s-%d" % (p.name, i)] for i in range(1, 5)])
+        off = p.watts() - r[0]
+        v.note("%s: predicted %.2f W, raced %.2f W" % (p.title, p.watts(), r[0]))
+        if worst is None or abs(off) > abs(worst[0]):
+            worst = off, p.title
+    if (load(out + "/v22-health.json") or {}).get("source") == "mock":
+        v.check("mock watts are the same at any load, so these races say nothing")
+    elif worst:
+        v.check("say in state/victus.md why the worst one is off: %s, by %+.2f W" % (worst[1], worst[0]))
+    return v
+
+
 COMMANDS = {
     "doctor": cmd_doctor, "power": cmd_power, "calibrate": cmd_calibrate, "sampler": cmd_sampler, "top": cmd_top,
     "energy": cmd_energy, "frames": cmd_frames, "serve": cmd_serve, "race": cmd_race, "loadgen": cmd_loadgen,
     "config": cmd_config, "endpoints": cmd_endpoints, "caddy": cmd_caddy, "install": cmd_install, "compare": cmd_compare,
-    "ghosts": cmd_ghosts,
+    "ghosts": cmd_ghosts, "served": cmd_served, "cheaper": cmd_cheaper, "predictions": cmd_predictions,
+    "predicted": cmd_predicted, "whatif-table": cmd_whatif_table, "whatif": cmd_whatif,
 }
 
 
@@ -598,7 +759,8 @@ def main(argv):
         print("usage: victus_check.py {%s} FILES..." % "|".join(sorted(COMMANDS)), file=sys.stderr)
         return 2
     try:
-        print(COMMANDS[argv[1]](*argv[2:]).line())
+        answer = COMMANDS[argv[1]](*argv[2:])
+        print(answer if isinstance(answer, str) else answer.line())
     except Exception as e:  # a checker bug must not hide the run's other results
         print("CHECK\tchecker error: %s: %s" % (type(e).__name__, e))
     return 0

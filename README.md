@@ -98,6 +98,26 @@ Ghost joules? Its own background work:
 
 A candidate is a question, not a verdict: a stack can't show whether somebody needs the result. To find out, record the program with and without it and compare. It works for Go `net/http` servers and Caddy.
 
+## What if?
+
+Is a function worth the work? `ecobpf whatif` predicts what a cheaper version would save, before anybody writes it:
+
+```sh
+ecobpf whatif search.rankNaive 90                      # 90% cheaper, the last 10 s of a running agent
+ecobpf whatif -file before.json search.rankNaive 90    # or a recorded run
+```
+
+```
+PREDICTION: if search.rankNaive and everything it calls got 90% cheaper, oncampus would use 160.47 J less in 12 s for the same work (13.37 W).
+
+     NOW   THEN  CHANGE  joules in 12 s, PREDICTED
+  178.30  17.83  -90.0%  search.rankNaive
+  233.82  73.35  -68.6%  oncampus
+  240.02  79.55  -66.9%  the whole CPU, idle included
+```
+
+It is arithmetic on a profile: that part of the function's joules goes away, and nothing else changes. In reality more changes, such as less garbage to collect or another clock speed, so only a run with the change proves it.
+
 ## Build
 
 Needs Go (see `go.mod` for the version).
@@ -128,7 +148,7 @@ Under `sudo`, `~` is usually root's home.
 
 | Path | Purpose |
 |---|---|
-| `cmd/ecobpf/` | CLI: `power`, `calibrate`, `top`, `energy`, `serve`, `record`, `compare`, `ghosts`, `doctor`, `install`, `uninstall` |
+| `cmd/ecobpf/` | CLI: `power`, `calibrate`, `top`, `energy`, `serve`, `record`, `compare`, `ghosts`, `whatif`, `doctor`, `install`, `uninstall` |
 | `internal/rapl/` | Energy sources (sysfs RAPL, mock) and wraparound |
 | `internal/bpf/` | eBPF sampler program and generated bindings |
 | `internal/sampler/` | Linux loader plus a stub for other OSes |
@@ -140,6 +160,7 @@ Under `sudo`, `~` is usually root's home.
 | `internal/owner/` | Which of the program's own functions a stack belongs to, by its function names |
 | `internal/compare/` | What changed between two recorded runs: the pure comparison, the list, the SVG |
 | `internal/ghost/` | Energy outside requests: Go's own work, and the program's background work (candidates for waste) |
+| `internal/whatif/` | Predicts what a cheaper function would save |
 | `internal/top/`, `internal/calibrate/` | `top`'s aggregation; the idle baseline |
 | `internal/export/` | Ring buffer of intervals, window sums, `/api/v1` HTTP handler (`ecobpf serve`) |
 | `internal/install/` | The agent as a systemd service: the unit file, installing and removing |

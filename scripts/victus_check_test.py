@@ -325,6 +325,83 @@ class CheckTest(unittest.TestCase):
         self.f.put("v20-normal-endpoints.json", json.dumps({"window": {"shown_j": 100}, "other_j": 50}))
         self.assertResult(vc.cmd_ghosts(self.f.dir), "FAIL", "/endpoints says something else")
 
+    def whatif(self, rate="1000 10 3100 24", race=((20, 14, 14, 20), (18, 15, 15.2, 18.2)), source="package-0", **change):
+        """V21's and V22's folder: search Naive > Optimized, and login every core > standard.
+        10 s, 150 requests/s, 2e9 cycles a second in Naive and 1e7 in Optimized; the login's
+        two functions use 3e9 together, the standard one 2e9."""
+        window = {"from": "2026-12-23T10:00:00.5Z", "to": "2026-12-23T10:00:10.5Z"}
+        slots = [{"name": "search", "variants": [{"name": "naive", "func": "x/rankNaive", "helpers": []}, {"name": "optimized", "func": "x/rankOptimized", "helpers": []}]},
+                 {"name": "login", "variants": [{"name": "standard", "func": "x/check", "helpers": []}, {"name": "everycore", "func": "x/checkEveryCore", "helpers": ["x/checkOnCore"]}]}]
+        weights = {"search-naive-optimized-naive": {"x/rankNaive": 2e10, "x/other": 9e9}, "search-naive-optimized-optimized": {"x/rankOptimized": 1e8},
+                   "login-everycore-standard-everycore": {"x/checkEveryCore": 2e10, "x/checkOnCore": 1e10}, "login-everycore-standard-standard": {"x/check": 2e10}}
+        joules = {"x/rankNaive": 60, "x/checkEveryCore": 40, "x/checkOnCore": 20}
+
+        def answer(function, percent):
+            return json.dumps({"note": "prediction, not a result", "function": function, "percent": percent, "seconds": 10.0, "saved_j": joules[function] * percent / 100})
+        files = {"v21-status.json": json.dumps({"slots": slots}), "v22-health.json": json.dumps({"source": source}),
+                 "whatif-served.txt": "".join("%s %s\n" % (name, rate) for name in ["v21-" + w for w in weights] +
+                                              ["v22-%s-%d" % (p, i) for p in ("search-naive-optimized", "login-everycore-standard") for i in range(1, 5)]),
+                 "v21-search-naive-optimized-whatif.json": answer("x/rankNaive", 99.5) + "\n",
+                 "v21-login-everycore-standard-whatif.json": answer("x/checkEveryCore", 33.333) + "\n" + answer("x/checkOnCore", 33.333) + "\n"}
+        for name, w in weights.items():
+            files["v21-%s-functions.json" % name] = json.dumps({"window": window, "functions": [{"function": f, "total_weight": n} for f, n in w.items()]})
+            stacks = [{"comm": "oncampus", "frames": ["go", f, "leaf"], "energy_j": joules.get(f, 1)} for f in w] + [{"comm": "loadgen", "frames": list(w), "energy_j": 5}]
+            files["v21-%s.json" % name] = json.dumps({"flame": {"window": window, "stacks": stacks}})
+        for p, watts in zip(("search-naive-optimized", "login-everycore-standard"), race):
+            for i, w in enumerate(watts):
+                files["v22-%s-%d.json" % (p, i + 1)] = json.dumps({"window": dict(window, package_j=10 * w)})
+        files.update(change)
+        for name, text in files.items():
+            self.f.put(name, text)
+        return self.f.dir
+
+    def test_whatif(self):
+        out = self.whatif()
+        self.assertEqual(vc.cmd_cheaper(out, "search-naive-optimized"), "x/rankNaive 99.500")
+        self.assertEqual(vc.cmd_cheaper(out, "login-everycore-standard"), "x/checkEveryCore 33.333\nx/checkOnCore 33.333")
+        self.assertResult(vc.cmd_predicted(out), "PASS", "search naive > optimized: 99.5% cheaper, 5.97 W less")
+        self.assertIn("| login everycore > standard | `checkEveryCore`, `checkOnCore` | 33.3% | 2.00 W |", vc.cmd_predictions(out))
+        self.assertResult(vc.cmd_whatif(out, out), "CHECK", "the worst one is off: login everycore > standard, by -1.00 W")
+        table = vc.cmd_whatif_table(out, out).splitlines()
+        self.assertIn("| login everycore > standard | 33.3% | 2.00 W | 3.00 W | 0.20 W | -1.00 W (-33%) |", table)
+        self.assertIn("| search naive > optimized | 99.5% | 5.97 W | 6.00 W | 0.00 W | -0.03 W (-0%) |", table)
+        for predicted, saved, spread, want in ((2, 1.9, 0.2, "+0.10 W, within that"), (2, 0.1, 0.2, "+1.90 W; the race shows no clear saving"),
+                                               (17.12, 0.000001, 0, "+17.12 W; the race shows no clear saving"), (2, -4, 0.2, "+6.00 W (+150%)")):
+            self.assertEqual(vc.race_error(predicted, saved, spread), want)
+
+    def test_whatif_finds_what_is_wrong(self):
+        wrong = json.dumps({"note": "a result", "function": "x/rankNaive", "percent": 50, "seconds": 10, "saved_j": 31}) + "\n"
+        for change, check, result, why in (
+            ({"v21-search-naive-optimized-whatif.json": wrong}, "predicted", "FAIL", "whatif says 31.000 J for x/rankNaive, the stacks say 30.000"),
+            ({"v21-search-naive-optimized-whatif.json": wrong}, "predicted", "FAIL", "not called a prediction"),
+            ({"v21-search-naive-optimized-whatif.json": ""}, "predicted", "FAIL", "search naive > optimized: no recording or no prediction"),
+            ({"v22-search-naive-optimized-3.json": ""}, "race", "FAIL", "search naive > optimized: a race run is missing"),
+            ({"v22-report-rowbyrow-batched-1.json": "{}"}, "race", "FAIL", "report-rowbyrow-batched: raced, but V21 has no prediction"),
+            ({"source": "mock"}, "race", "CHECK", "mock watts are the same at any load"),
+        ):
+            self.setUp()
+            out = self.whatif(**change)
+            self.assertResult(vc.cmd_predicted(out) if check == "predicted" else vc.cmd_whatif(out, out), result, why)
+        self.setUp()
+        out = self.whatif()  # one version could not keep up
+        served = vc.read(out + "/whatif-served.txt").replace("v22-search-naive-optimized-1 1000 10 3100 24", "v22-search-naive-optimized-1 1000 10 2000 24")
+        self.f.put("whatif-served.txt", served)
+        self.assertResult(vc.cmd_whatif(out, out), "FAIL", "not the same load (lower the rate with PAIRS)")
+
+    def test_whatif_without_a_saving(self):
+        """The other version uses more: nothing to predict, and that is an answer too."""
+        out = self.whatif()
+        weights = json.loads(vc.read(out + "/v21-search-naive-optimized-optimized-functions.json"))
+        weights["functions"][0]["total_weight"] = 3e10
+        self.f.put("v21-search-naive-optimized-optimized-functions.json", json.dumps(weights))
+        self.f.put("v21-search-naive-optimized-whatif.json", "")
+        self.assertEqual(vc.cmd_cheaper(out, "search-naive-optimized"), "")
+        self.assertResult(vc.cmd_predicted(out), "PASS", "search naive > optimized: 0.0% cheaper, 0.00 W less")
+
+    def test_span_reads_short_fractions(self):
+        for a, b, want in (("2026-12-23T10:00:00Z", "2026-12-23T10:00:01.5Z", 1.5), ("2026-12-23T10:00:00.123456789Z", "2026-12-23T10:00:00.223456789+00:00", 0.1)):
+            self.assertAlmostEqual(vc.span({"from": a, "to": b}), want)
+
     def test_main_never_raises(self):
         # A checker bug becomes a CHECK line, so the other tasks' results survive.
         out = io.StringIO()

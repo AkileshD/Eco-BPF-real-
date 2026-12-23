@@ -2,11 +2,11 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S24 (2026-12-23): "what if": predict the joules saved if a function got X% cheaper (`ecobpf whatif`), and the script that checks the prediction on the Victus. Then, one at a time: S27, S28, S29.
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: —
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `cmd/ecobpf/`, `internal/whatif/` (new), `README.md`, `.github/workflows/ci.yml`, `scripts/victus.sh`, `scripts/victus_check*.py`, `victus/tasks/V21-whatif.md` (new)
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: —
 
-**Next session (Mac):** S24 ("what if"), then S27, S28, S29, one at a time (PLAN.md → "Road to 2027-02-19"). No mockups and no dashboard code until the owner says so; the terminal view (S19) and the Ollama Advisor wait with them.
+**Next session (Mac):** S27 (the proposal for the sampler), then S28 and S29, one at a time (PLAN.md → "Road to 2027-02-19"). No mockups and no dashboard code until the owner says so; the terminal view (S19) and the Ollama Advisor wait with them.
 
 **Notes for the Victus (2026-12-23):** your next sessions are S14 and S15 (PLAN.md → "Road to 2027-02-19"). 13 sessions there run on the Victus before 2027-02-13, about two a week.
 1. **Before the next reboot,** copy V16's raw data out of `/tmp`: `bl*.json`, `bl*.perf`, `p2.json`, `p2.turbo`, `p2.err`. V16 saves only the summaries of P1 and P2 in `victus/results/`.
@@ -16,6 +16,7 @@
 5. **V18 (new, from S17):** the agent as a service: `sudo scripts/victus.sh V18` (about 1.5 minutes, leave the machine idle), then one real reboot. S18 uses it.
 6. **V19 (new, from S20):** before/after on real joules: `sudo scripts/victus.sh V19` (about 2 minutes). It checks `ecobpf compare` against a race of the same pair.
 7. **V20 (new, from S22):** ghost joules, the candidates, on real joules: `sudo scripts/victus.sh V20` (about a minute). S23 needs its result.
+8. **V21, then V22 (new, from S24):** "what if" for S25. `sudo scripts/victus.sh V21` writes the predictions (about 6 minutes). Commit `victus/results/`, then run V22, the race (about 12 minutes). V22 always ends in CHECK: write down why the worst prediction is off.
 
 The tasks themselves: `scripts/victus.sh` does V1–V9, V11, V12 and V14 in one go (VICTUS.md §0 and §4). V10, V13 and V15 need a browser. V16 (every number the paper needs, 5 repetitions each) runs after V3, V5, V6, V9, V12 and V14 pass. It changes no code; the paper is changed to match the numbers, never the reverse.
 
@@ -248,3 +249,11 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - **Caddy (S16's cloud recordings, a server we did not write):** 16–19% outside requests, all garbage collection, HTTP handling and runtime. No candidates, which is right: serving files has no background work.
   - **What it can't say:** whether a candidate is waste. Refreshing a cache looks the same. S23 (Victus) finds that out with races.
   - CI: V20's script runs after V19 in the `caddy` job (mock watts, informational). No new dependency, no API change, no dashboard code.
+- **S24 (2026-12-23, Mac):** "What if": the joules saved if a function got X% cheaper. Victus tasks V21 (predict) and V22 (race), for S25.
+  - `ecobpf whatif [-agent URL | -file RUN] [-window 10s] [-comm NAME] [-json] FUNCTION PERCENT`. The saving is that share of the function's joules, with everything it calls; nothing else changes. Every output says "prediction, not a result". It reads the API or a recorded file and needs no root. No API change, no new dependency.
+  - `internal/whatif` is pure and works on `/flame`'s stacks. Tests: it says the same as `/functions`' `total_j`, also on 300 random sets of stacks, and 50% off `main.hot` on the mock workload saves half of its joules (the plan's check).
+  - `cmd/ecobpf/source.go` holds the flags that `ghosts` and `whatif` share (`-agent`, `-file`, `-window`).
+  - **V21 and V22:** V21 records both versions of On Campus's 8 race pairs at the same request rate, takes X from the CPU cycles per request and writes the predictions, which the Victus commits. V22 then races the pairs and compares with RAPL's package energy, not with our own split. It always ends in CHECK, because S25 asks why the worst prediction is off.
+  - **In the cloud (4 CPUs, mock watts):** all 8 pairs ran through both tasks. Seven kept their request rate. Attendance recount could not serve 500 requests/s there, only 386, and the script said so; its rate is now 300. A race says nothing with mock watts, which are the same at any load.
+  - **How good are the predictions?** On S20's cloud recordings (mock watts with every CPU busy, so CPU time and no joules), the saving per request was off by: login 0%, report rebuildall -1%, attendance -8%, search naive and prefetch -18%, search allcores +24% (it saves only 3%), notices -51%, report rowbyrow -51% (it saves only 9%). For search, most of that is garbage collection: with the function's share of the garbage, naive is off by -5% and prefetch by -11% (backlog).
+  - Also fixed: since Go 1.27 the HTTP/2 server is in `net/http/internal/http2`. `owner` and `endpoint` now know that package (d6bee4c).

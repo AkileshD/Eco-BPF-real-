@@ -8,6 +8,8 @@
 #   sudo scripts/victus.sh V18         # install as a service, crash it, remove it (~1.5 min)
 #   sudo scripts/victus.sh V19         # record search Naive and Optimized, compare them (~2 min)
 #   sudo scripts/victus.sh V20         # ghost joules: the wasteful versions' background work (~1 min)
+#   sudo scripts/victus.sh V21         # "what if": predict the saving for eight pairs of versions (~6 min)
+#   sudo scripts/victus.sh V22         # race those pairs against RAPL and compare with V21 (~12 min)
 #   sudo scripts/victus.sh V2 V4       # any subset, in the order given
 #
 # Every command's output goes to victus/results/<UTC time>-<commit>/, plus summary.md:
@@ -495,9 +497,82 @@ V20() { # ghost joules, the candidates: On Campus with its normal versions, then
 	rm -f "$JAR"
 	record V20 "$($CHECK ghosts "$OUT")"
 }
+# ---- "what if": V21 predicts, V22 races ----
+
+# slot:from:to:action:requests per second. "from" is the version that uses more. At these
+# rates every version keeps up, on four CPUs too. Fewer pairs: PAIRS="..." before the script.
+WHATIF_PAIRS=${PAIRS:-"search:naive:optimized:search:150 search:prefetch:optimized:search:800
+	search:allcores:naive:search:150 report:rowbyrow:batched:report:8 report:rebuildall:batched:report:6
+	notices:precompress:standard:notices:600 login:everycore:standard:login:14 attendance:recount:standard:attendance:300"}
+
+served() { curl -s -b "$JAR" "$U/staff-room/api/state" | $CHECK served; } # requests and seconds of the running traffic
+
+whatif_run() { # whatif_run NAME SLOT VERSION CMD...: switch, let it settle, run CMD, and note the requests meanwhile
+	local before
+	post variant "{\"slot\":\"$2\",\"variant\":\"$3\"}" >>"$OUT/whatif-api.txt" 2>&1
+	sleep 4
+	before=$(served)
+	"${@:4}" >>"$OUT/whatif-runs.txt" 2>&1
+	echo "$1 $before $(served)" >>"$OUT/whatif-served.txt"
+}
+V21() { # the predictions, from a short run of both versions of every pair
+	local spec slot from to act rate pair v f percent
+	serve_up v21-serve.txt
+	oncampus_up v21-oncampus.txt
+	staffroom_login
+	curl -s "$U/staff-room/status.json" >"$OUT/v21-status.json"
+	for spec in $WHATIF_PAIRS; do
+		IFS=: read -r slot from to act rate <<<"$spec"
+		pair=$slot-$from-$to
+		post traffic "{\"action\":\"start\",\"users\":16,\"rate\":$rate,\"mix\":{\"$act\":1}}" >>"$OUT/whatif-api.txt" 2>&1
+		for v in "$from" "$to"; do
+			whatif_run "v21-$pair-$v" "$slot" "$v" bin/ecobpf record -for 12s "$OUT/v21-$pair-$v.json"
+			curl -s "$API/functions?window=12s&comm=oncampus&n=0" >"$OUT/v21-$pair-$v-functions.json"
+		done
+		$CHECK cheaper "$OUT" "$pair" | while read -r f percent; do
+			bin/ecobpf whatif -json -comm oncampus -file "$OUT/v21-$pair-$from.json" "$f" "$percent" 2>>"$OUT/whatif-runs.txt"
+		done >"$OUT/v21-$pair-whatif.json"
+	done
+	stop "$OC" "$SV"
+	rm -f "$JAR"
+	$CHECK predictions "$OUT" >"$OUT/v21-predictions.md"
+	record V21 "$($CHECK predicted "$OUT")"
+	for spec in $WHATIF_PAIRS; do # the recordings are big, and only the check above reads them
+		IFS=: read -r slot from to act rate <<<"$spec"
+		gzip -f "$OUT/v21-$slot-$from-$to-$from"*.json "$OUT/v21-$slot-$from-$to-$to"*.json
+	done
+}
+V22() { # the check: the same pairs at the same request rate, and what RAPL shows
+	local spec slot from to act rate pair i v pred
+	pred=$(ls -td victus/results/*/v21-predictions.md 2>/dev/null | head -n 1)
+	if [ -z "$pred" ]; then
+		record V22 "$(printf 'FAIL\tno predictions yet: run V21 first')"
+		return
+	fi
+	pred=$(dirname "$pred")
+	serve_up v22-serve.txt
+	oncampus_up v22-oncampus.txt
+	staffroom_login
+	curl -s "$API/health" >"$OUT/v22-health.json"
+	for spec in $WHATIF_PAIRS; do
+		IFS=: read -r slot from to act rate <<<"$spec"
+		pair=$slot-$from-$to
+		post traffic "{\"action\":\"start\",\"users\":16,\"rate\":$rate,\"mix\":{\"$act\":1}}" >>"$OUT/whatif-api.txt" 2>&1
+		i=0
+		for v in "$from" "$to" "$to" "$from"; do # in this order, a machine that slowly warms up favours neither
+			i=$((i + 1))
+			whatif_run "v22-$pair-$i" "$slot" "$v" sleep 16
+			curl -s "$API/processes?window=15s&comm=oncampus&n=1" >"$OUT/v22-$pair-$i.json"
+		done
+	done
+	stop "$OC" "$SV"
+	rm -f "$JAR"
+	$CHECK whatif-table "$OUT" "$pred" >"$OUT/v22-table.md"
+	record V22 "$($CHECK whatif "$OUT" "$pred")"
+}
 # ---- run ----
 for t in $TASKS; do
-	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 V18 V19 V20)"
+	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 V18 V19 V20 V21 V22)"
 done
 {
 	echo "# Victus run $(date -u +%Y-%m-%dT%H:%M:%SZ), commit $COMMIT"
