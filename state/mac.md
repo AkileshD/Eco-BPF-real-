@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: —
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S22 (2026-12-23): ghost joules, the candidates: what runs outside requests, split into Go's runtime, HTTP handling, kernel and the app's own background functions (`ecobpf ghosts`). Then, one at a time: S24, S27, S28, S29.
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: —
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `cmd/ecobpf/`, `internal/ghost/` (new), `internal/owner/`, `internal/compare/`, `README.md`, `.github/workflows/ci.yml`, `scripts/victus.sh`, `scripts/victus_check*.py`, `victus/tasks/V20-ghosts.md` (new)
 
 **Next session (Mac):** S22 (ghost joules), then S24, S27, S28, S29, one at a time (PLAN.md → "Road to 2027-02-19"). No mockups and no dashboard code until the owner says so; the terminal view (S19) and the Ollama Advisor wait with them.
 
