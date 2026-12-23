@@ -5,7 +5,7 @@ Read this, then `STATE.md`, then your machine's log (`state/mac.md` or `state/vi
 ## What we are building
 EcoBPF: a privileged Linux agent that estimates **joules per native function** system-wide.
 eBPF samples stacks on the hardware CPU-cycles event, and RAPL package energy is split by cycle share.
-Final-year project + paper. First review: ~2 weeks from 2026-12-03. Final review: ~4 months.
+Final-year project + paper. The December 2026 review is done. Next review: 2027-02-19. Final review: ~April 2027.
 
 ## How we work (sessioned build, never one-shot)
 - One session = one entry in `PLAN.md`. Do only that session's scope. If something else is needed, add a line to the end of `state/backlog.md`. Don't build it.
@@ -88,3 +88,4 @@ victus/tasks/        one file per Victus task; victus/results/ = raw hardware lo
 - On Campus variants are compiled into the binary and picked by a registry at call time. Never load or run code at runtime (no admin-typed snippets, no plugins).
 - Prefer small, readable code. Students must be able to explain every file in a review.
 - Never touch RAPL or bpf code paths without a test or a check on the Victus (run there, or added as a Victus task).
+- Dashboard work follows PLAN.md's dashboard direction, and needs a mockup approved by the owner first.

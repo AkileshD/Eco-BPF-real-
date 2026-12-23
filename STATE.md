@@ -1,6 +1,6 @@
 # STATE.md — shared project state (slow-changing)
 
-**Current milestone:** M5 (review) · **Status snapshot:** 2026-12-16 (Mac, M4)
+**Current milestone:** February review (2027-02-19) · **Status snapshot:** 2026-12-23 (Mac, docs)
 
 Each machine keeps its own handoff log, so the two never edit the same file:
 
@@ -23,21 +23,30 @@ To see what the other machine is doing, `git pull` and read its `state/<machine>
 - The paper wins on **validation + overhead** (Module 6), not on the tool alone.
 - Research docs (Claude artifacts): Module 1 foundation https://claude.ai/artifact/4iAcsC3Hp3ygqWsPkCsfXs · Brief https://claude.ai/artifact/2a9w167urDgkFoDLYyraFc
 
-## Review target (~2026-12-17)
-Run the demo app under load and show a live table + flamegraph of joules per function and per endpoint. Per-interval sums must equal RAPL active energy.
+## Review target (2027-02-19)
+**Theme: "Drop it on a server you didn't build, and it shows which function wastes energy."**
+- Show it on Caddy, a server we did not write: one command installs the agent, and it names the functions and the request handlers that use the energy.
+- Then the terminal view, a before/after graph, ghost joules and "what if". Races on the Victus have to back the last two.
+- Per-interval sums must still equal RAPL active energy.
+- Order and sessions: PLAN.md → "Road to 2027-02-19". The last week is rehearsal only.
 
-## Status snapshot (2026-12-16, Mac)
-- **Victus: start with VICTUS.md §0.** M4 and M5 are merged into `main` (2026-12-16); the next Victus session must run on them (tasks V1–V15).
-- **Userspace is complete and green:** S1–S11, M1–M4 done on the Mac; CI green on every push; `make check` passes with the host Go and go1.25.0. Per-endpoint joules (S12's userspace part) landed in M4: `/api/v1/endpoints` + an Endpoints table in the dashboard's Processes tab.
-- **No hardware evidence yet:** none of V1–V15 has run on the Victus, so the eBPF sampler has never run on a real PMU and RAPL was never read on real hardware. This is the biggest risk for the review. `scripts/victus.sh` runs every task that needs no browser in one go (about 12 minutes plus V12's races) and writes PASS / FAIL / CHECK with the key numbers.
-- **Open sessions:** Victus: V1–V15, then S13 (demo script, recording, slide numbers). Mac: the Advisor, S13 drafts.
-- **If the Victus is not ready for the review:** demo on the Mac with `ecobpf serve -mock-watts 15 -idle-watts 5` + On Campus + loadgen. Everything works except real joules for On Campus (the mock agent samples a made-up workload), so say so on the slide.
+The December review is done. Its target was the demo app under load with a live table + flamegraph of joules per function and per endpoint.
+
+## Status snapshot (2026-12-23, Mac)
+- **Userspace is complete and green:** S1–S11 and M1–M5 are done on the Mac and merged into `main`. CI is green on the last code commit (`b1f167b`, 2026-12-17), and `make check` passes with the host Go and go1.25.0.
+- **No Victus result is in this repo.** V1–V16 are all unticked in `state/victus.md` and there is no `victus/results/` folder, so nothing here counts as hardware evidence yet. The paper's draft quotes numbers from the Victus; committing the raw logs behind them is the first open item. S12's check on real stacks (V14) is part of that.
+- **Next sessions:** Victus: S14, then S15. Mac: S16, then S17.
+- **Dashboard:** no mockups and no code until the owner says so (PLAN.md → "Dashboard direction"). The Advisor tab explains On Campus's versions from fixed rules (M5.8). The Advisor with a language model is not built and waits with the dashboard.
+- **If the Victus is not available for a review:** demo on the Mac with `ecobpf serve -mock-watts 15 -idle-watts 5` + On Campus + loadgen. Everything works except real joules for On Campus (the mock agent samples a made-up workload), so say so on the slide.
 
 ## Open items
-- [ ] Victus CPU: Intel or AMD? (`lscpu | head -20`; answered by V1). AMD RAPL is less accurate, which changes how strong our claims can be. A hybrid Intel CPU (P + E cores) shows as `cpu_core` + `cpu_atom` PMUs; `ecobpf doctor` now reports it (M4).
+- [ ] **Commit the Victus results behind the paper (S14).** The draft quotes attribution against perf, power against turbostat, the races, the overhead and the endpoints, but none of the raw logs is in this repo. V16 leaves some raw data only in `/tmp`, so copy it before the Victus is rebooted.
+- [ ] **Explain 10.79 W at full load (S15)** on a CPU that Intel rates at 45 W base power. Clues and what to check: PLAN.md → "S15 notes".
+- [ ] **Cite ALEA in the paper:** Mukhanov et al., "ALEA: Fine-grain Energy Profiling with Basic Block Sampling", PACT 2015, and the longer version in ACM TACO 14(1), 2017, doi 10.1145/3050436. It estimates energy per basic block by sampling, in user space. Check the "defensible gap" above, and the paper's "as far as we know the idea has not been implemented", against it.
+- [ ] Victus CPU: Intel i5-12450H (4 P-cores + 4 E-cores) according to the paper; tick this when V1's log is committed. A P-core cycle and an E-core cycle cost different energy, but cycle share treats them the same (`ecobpf doctor` warns about it, M4), so say that next to every accuracy claim.
 - [x] Mac: Apple Silicon (arm64, `uname -m`). Linux VM option, if needed: OrbStack/Lima arm64. Note: the Victus is x86_64, so VM tests won't cover x86 RAPL/PMU.
 - [x] GitHub repo created and pushed (owner/name: AkileshD/Eco-BPF-real-)
-- [x] Dashboard v1 tech: static page embedded in the Go binary, no JS framework, our own SVG flamegraph (no d3-flame-graph). See PLAN.md → "S11 dashboard design".
+- [x] Dashboard v1 tech: static page embedded in the Go binary, no JS framework, our own SVG flamegraph (no d3-flame-graph). See PLAN.md → "S11 dashboard design"; its look is superseded by "Dashboard direction" (2026-12-23).
 - [ ] Reference fixes for slides: [1] [2] [4] [5] [7] (see the Brief doc)
 
 ## Known risks

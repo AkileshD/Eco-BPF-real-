@@ -2,13 +2,18 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: docs session (2026-12-23): February roadmap, ideas list and dashboard direction. Docs only, no code.
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: —
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `PLAN.md`, `STATE.md`, `CLAUDE.md`, `state/decisions.md`, `state/mac.md`
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: —
 
-**Next session (Mac):** S13 drafts (README quickstart, demo script, slide reference fixes) or the Advisor. M4 and M5 are merged into `main` (2026-12-16).
+**Next session (Mac):** S16 (endpoints for Caddy), then S17 (easy install): PLAN.md → "Road to 2027-02-19". No mockups and no dashboard code until the owner says so; the Ollama Advisor waits with them.
 
-**Notes for the Victus:** start with VICTUS.md §0. The runner `scripts/victus.sh` does V1–V9, V11, V12 and V14 in one go (see VICTUS.md §4). V10, V13 and V15 need a browser. **V15 is new (M5):** the usability fixes on real data (`victus/tasks/V15-usability.md`). **V16 is new (paper):** every number the conference paper still needs, 5 repetitions each (`victus/tasks/V16-paper-numbers.md`); run it after V3, V5, V6, V9, V12 and V14 pass. It changes no code; the paper is changed to match the numbers, never the reverse.
+**Notes for the Victus (2026-12-23):** your next sessions are S14 and S15 (PLAN.md → "Road to 2027-02-19").
+1. **Before the next reboot,** copy V16's raw data out of `/tmp`: `bl*.json`, `bl*.perf`, `p2.json`, `p2.turbo`, `p2.err`. V16 saves only the summaries of P1 and P2 in `victus/results/`.
+2. **S14:** push everything in `victus/results/`, and list in `state/victus.md` which file each number in the paper comes from. Nothing from the Victus is in this repo yet, so none of the paper's numbers counts as evidence here.
+3. **S15:** find out why full load draws only 10.79 W. Clues and what to look at: PLAN.md → "S15 notes".
+
+The tasks themselves: `scripts/victus.sh` does V1–V9, V11, V12 and V14 in one go (VICTUS.md §0 and §4). V10, V13 and V15 need a browser. V16 (every number the paper needs, 5 repetitions each) runs after V3, V5, V6, V9, V12 and V14 pass. It changes no code; the paper is changed to match the numbers, never the reverse.
 
 ## Done (Mac), oldest first
 _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16, Mac):**`._
@@ -193,3 +198,13 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - **On Campus and Staff Room:** portal-styled 404 for unknown URLs (tested); footer at the bottom on short pages; tables scroll inside themselves on phones; the roll call's Save bar sticks to the bottom of the window (CSS only); the Staff Room's EcoBPF readout links to the dashboard; on phones its top bar wraps and its tables and panels scroll in place. On Campus tables on phones (`M5.6`): codes and dates stay whole (a post date wraps to date / time), Attendance and Reports hide Department and Enrolled so the course list and its "Take roll call" link fit; only the two detailed reports scroll in place. Every page of the three apps is now 375 px wide at 375 px (the dashboard was 650, the Staff Room 573).
   - **Found on the way:** `make check`'s Linux vet caught that `rapl.ErrUnsupported`, which the M5.1 hints test for, existed only off Linux, so `cmd/ecobpf` did not build on Linux from M5.1 until `M5.5` (on the branch only, never on `main`; CI runs only on `main` and on PRs). It is now declared for every OS, like `sampler.ErrUnsupported`, with a test; a Linux VM's `rapl.ErrNoPackage` gets the same mock-watts hint. M5.1's `overflow-wrap: anywhere` broke roll numbers mid-code on phones ("2023ECE001 / 3"); `M5.6` replaced it. Also, my own commit chain let a page-contract failure through (`go test | tail` hides the exit code; fixed in `M5.1 fix`, chains now use `set -o pipefail`). `victus_check_test.py`'s error-path test printed a stray CHECK line after `OK`; it now captures and checks it.
   - No new dependencies; no data contract or API change (the doctor summary is a new last line; the check lines are unchanged).
+- **M5.8 and V16 (2026-12-17, Mac):** two commits that this log had missed (added on 2026-12-23). CI is green on both.
+  - `b1f167b` (`M5.8`): the dashboard's Advisor tab explains On Campus's versions in plain words: what a version does, why it costs energy, its estimated joules when EcoBPF has samples, and which cheaper version to switch to and race. "Ask Advisor" in Functions answers in the side panel. Fixed rules (`pickFix`, `advisorFindings`, `advise` in `web/static/logic.js`, tested), no language model, no code changes. PLAN.md's Advisor session (local Ollama) is still open.
+  - `fb6632d`: Victus task V16, every number the conference paper still needs.
+- **Docs (2026-12-23, Mac):** February roadmap, ideas and dashboard direction, from the owner's brief. Docs only: no code, mockups, dependencies or data contract changes. `make check` passes (host Go and go1.25.0; cached, because no code changed).
+  - **PLAN.md:** new "Road to 2027-02-19" (S14–S26, proposed, in the agreed order) and "Dashboard direction". The S11 look is marked superseded, not deleted. The ideas are grouped with the owner's numbers, each with its interface, what blocks it and a size; the overlapping old rows are merged into them with their notes. "After the first review" points to these sections.
+  - **Others:** STATE.md (new target and theme, status, open items), CLAUDE.md (review dates and the mockup rule), `state/decisions.md` (3 decisions).
+  - **VICTUS.md is unchanged:** `state/victus.md` records no run, so §0 is not stale. The Caddy run and the mock-watts search test have no log in this repo or its history either; their numbers are quoted from the owner's brief.
+  - **For S16** (from Caddy's source): every request goes through `caddyhttp.(*Server).ServeHTTP`, which is where `GoHTTP` stops, so all requests share one row. Below it come closures from `wrapRoute` and `wrapMiddleware`, then the module's own `ServeHTTP` (`fileserver.(*FileServer)`, `reverseproxy.(*Handler)`, `caddyhttp.StaticResponse`); the deepest of these is the module doing the work. Routes are data inside shared closures, so a stack can't show which route ran. HTTP/3 comes in through quic-go without net/http's server, so anchor on Caddy's own frame (to check on a run). The official binary is stripped, but the names come from Go's pclntab, which stays (S6).
+  - **Found on the way:** "`/api/v1` only" and "every existing capability" clash in the dashboard direction (`status.json`; options in PLAN.md). `Exporter` is not a Go interface yet. The API drops the per-cgroup sums that `attrib` already computes.
+  - **Left alone:** CLAUDE.md still says that Victus results are recorded in `STATE.md`; since M4 they go in `state/victus.md`. The owner asked to keep every other rule, so that wording is theirs to change.
