@@ -2,13 +2,13 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: docs (2026-12-23): the other ideas join the road to February. Docs only.
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: —
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `PLAN.md`, `state/decisions.md`, `state/mac.md`
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: —
 
-**Next session (Mac):** S16 (endpoints for Caddy), then S17 (easy install): PLAN.md → "Road to 2027-02-19". No mockups and no dashboard code until the owner says so; the Ollama Advisor waits with them.
+**Next session (Mac):** S16 (endpoints for Caddy), then S17 (easy install): PLAN.md → "Road to 2027-02-19". S27 (the sampler proposal) and S28 (history on disk) can start any time while the Mac waits for the Victus. No mockups and no dashboard code until the owner says so; the Ollama Advisor waits with them.
 
-**Notes for the Victus (2026-12-23):** your next sessions are S14 and S15 (PLAN.md → "Road to 2027-02-19").
+**Notes for the Victus (2026-12-23):** your next sessions are S14 and S15 (PLAN.md → "Road to 2027-02-19"). 13 sessions there run on the Victus before 2027-02-13, about two a week.
 1. **Before the next reboot,** copy V16's raw data out of `/tmp`: `bl*.json`, `bl*.perf`, `p2.json`, `p2.turbo`, `p2.err`. V16 saves only the summaries of P1 and P2 in `victus/results/`.
 2. **S14:** push everything in `victus/results/`, and list in `state/victus.md` which file each number in the paper comes from. Nothing from the Victus is in this repo yet, so none of the paper's numbers counts as evidence here.
 3. **S15:** find out why full load draws only 10.79 W. Clues and what to look at: PLAN.md → "S15 notes".
@@ -203,7 +203,8 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - `fb6632d`: Victus task V16, every number the conference paper still needs.
 - **Docs (2026-12-23, Mac):** February roadmap, ideas and dashboard direction, from the owner's brief. Docs only: no code, mockups, dependencies or data contract changes. `make check` passes (host Go and go1.25.0; cached, because no code changed).
   - **PLAN.md:** new "Road to 2027-02-19" (S14–S26, proposed, in the agreed order) and "Dashboard direction". The S11 look is marked superseded, not deleted. The ideas are grouped with the owner's numbers, each with its interface, what blocks it and a size; the overlapping old rows are merged into them with their notes. "After the first review" points to these sections.
-  - **Others:** STATE.md (new target and theme, status, open items), CLAUDE.md (review dates and the mockup rule), `state/decisions.md` (3 decisions).
+  - **Added later the same day, at the owner's request:** a second table with the other ideas as first versions (S27–S47), to finish by 2027-02-12, with checkpoints, what to cut first and what waits for the owner. Ideas 1, 8, 10, 14, 22 and 24–28 are not on the road.
+  - **Others:** STATE.md (new target and theme, status, open items), CLAUDE.md (review dates and the mockup rule), `state/decisions.md` (4 decisions).
   - **VICTUS.md is unchanged:** `state/victus.md` records no run, so §0 is not stale. The Caddy run and the mock-watts search test have no log in this repo or its history either; their numbers are quoted from the owner's brief.
   - **For S16** (from Caddy's source): every request goes through `caddyhttp.(*Server).ServeHTTP`, which is where `GoHTTP` stops, so all requests share one row. Below it come closures from `wrapRoute` and `wrapMiddleware`, then the module's own `ServeHTTP` (`fileserver.(*FileServer)`, `reverseproxy.(*Handler)`, `caddyhttp.StaticResponse`); the deepest of these is the module doing the work. Routes are data inside shared closures, so a stack can't show which route ran. HTTP/3 comes in through quic-go without net/http's server, so anchor on Caddy's own frame (to check on a run). The official binary is stripped, but the names come from Go's pclntab, which stays (S6).
   - **Found on the way:** "`/api/v1` only" and "every existing capability" clash in the dashboard direction (`status.json`; options in PLAN.md). `Exporter` is not a Go interface yet. The API drops the per-cgroup sums that `attrib` already computes.
