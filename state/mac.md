@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: —
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S17 (2026-12-23): easy install as a systemd service. Then, one at a time: S20, S22, S24, S27, S28, S29 (each claimed here when it starts).
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: —
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `cmd/ecobpf/`, `internal/install/` (new), `README.md`, `Makefile`, `.github/workflows/ci.yml`, `scripts/victus.sh`, `scripts/victus_check*.py`, `victus/tasks/V18-install.md` (new)
 
 **Next session (Mac):** S17 (easy install), then S20, S22, S24, S27, S28, S29, one at a time (PLAN.md → "Road to 2027-02-19"). No mockups and no dashboard code until the owner says so; the terminal view (S19) and the Ollama Advisor wait with them.
 
