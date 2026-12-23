@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: —
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: docs session (2026-12-23): February roadmap, ideas list and dashboard direction. Docs only, no code.
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: —
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `PLAN.md`, `STATE.md`, `CLAUDE.md`, `state/decisions.md`, `state/mac.md`
 
 **Next session (Mac):** S13 drafts (README quickstart, demo script, slide reference fixes) or the Advisor. M4 and M5 are merged into `main` (2026-12-16).
 
