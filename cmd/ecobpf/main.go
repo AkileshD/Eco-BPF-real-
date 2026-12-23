@@ -29,6 +29,8 @@ var commands = map[string]command{
 	"top":       {session: "S7", run: runTop},
 	"energy":    {session: "S9", run: runEnergy},
 	"serve":     {session: "S10", run: runServe},
+	"record":    {session: "S20", run: runRecord},
+	"compare":   {session: "S20", run: runCompare},
 	"doctor":    {session: "S2", run: runDoctor},
 	"install":   {session: "S17", run: runInstall},
 	"uninstall": {session: "S17", run: runUninstall},
@@ -43,14 +45,19 @@ var summaries = map[string]string{
 	"top":       "functions ranked by their share of sampled CPU cycles (no energy)",
 	"energy":    "estimated joules per function and process, one table per interval",
 	"serve":     "JSON API (/api/v1) and the dashboard, by default on http://127.0.0.1:7070/",
+	"record":    "save the next 20 s of a running agent to a file, for compare",
+	"compare":   "what changed between two recorded runs: a list, and flamegraphs with -svg",
 	"doctor":    "check this machine: kernel, BTF, PMU, RAPL, permissions",
 	"install":   "set the agent up as a systemd service: starts now and at every boot",
 	"uninstall": "stop the service and remove everything install put on the machine",
 	"version":   "print the build: git commit, commit time, Go version",
 }
 
+// arguments names what a command needs besides flags.
+var arguments = map[string]string{"record": "FILE", "compare": "BEFORE AFTER"}
+
 // order fixes the order subcommands appear in the usage text.
-var order = []string{"power", "calibrate", "top", "energy", "serve", "doctor", "install", "uninstall", "version"}
+var order = []string{"power", "calibrate", "top", "energy", "serve", "record", "compare", "doctor", "install", "uninstall", "version"}
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "usage: ecobpf <command> [flags]")
@@ -84,6 +91,8 @@ func hint(cmd string, err error) string {
 		return "add -mock-watts 15 to try it on mock energy and a made-up workload"
 	case errors.Is(err, os.ErrPermission):
 		return "run it as root (sudo); 'sudo ecobpf doctor' shows what is missing"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "no agent answers there; is it running? Start it with 'sudo ecobpf serve', or name another with -agent"
 	case errors.Is(err, syscall.EADDRINUSE):
 		return "the port is taken (another 'ecobpf serve'?); pick another with -addr 127.0.0.1:7071"
 	}

@@ -7,6 +7,7 @@ holds), FAIL (one broke; the reason says which) or CHECK (nothing broke, but a p
 must look: a finding, or a criterion only a person can judge). Standard library only.
 Tests: scripts/victus_check_test.py (run by `go test ./scripts`).
 """
+import datetime
 import json
 import re
 import statistics
@@ -499,10 +500,57 @@ def cmd_install(out):
     return v
 
 
+# ---- V19: before/after ----
+
+def cmd_compare(out, rate=40.0):
+    """compare's numbers, computed again from the two recorded files, and a race of the same pair."""
+    v = Verdict()
+    runs = [load("%s/v19-%s.json" % (out, n)) for n in ("naive", "optimized")]
+    if not v.need(all(runs), "a recording is missing (see v19-record.txt)"):
+        return v
+
+    def per_request(run, frame=None):  # mJ of On Campus per request, or of the stacks with this frame
+        w = run["flame"]["window"]
+        t0, t1 = (datetime.datetime.fromisoformat(re.sub(r"(\.\d{6})\d*", r"\1", w[k]).replace("Z", "+00:00")) for k in ("from", "to"))
+        j = sum(s["energy_j"] for s in run["flame"]["stacks"]
+                if s["comm"] == "oncampus" and (frame is None or any(f.endswith(frame) for f in s["frames"])))
+        return 1000 * j / (t1 - t0).total_seconds() / rate
+
+    want = [per_request(r) for r in runs]
+    rows = [(m[0], m[1], m[2], m[3]) for m in
+            re.findall(r"^ *([+-]?[0-9.]+) +([0-9.]+|-) +([0-9.]+|-)  (\S.*)$", read(out + "/v19-compare.txt"), re.M)]
+    if not v.need(len(rows) > 2 and rows[-1][3] == "total", "compare printed no table (see v19-compare.txt)"):
+        return v
+    num = lambda x: 0.0 if x == "-" else float(x)
+    total, rows = rows[-1], rows[:-1]
+    for i, name in ((1, "before"), (2, "after")):
+        v.need(near(num(total[i]), want[i - 1], 0.001), "total %s is %s mJ per request, the file says %.2f" % (name, total[i], want[i - 1]))
+    off = sum(num(r[0]) for r in rows) - num(total[0])
+    v.need(abs(off) <= 0.01 * len(rows) + 0.01, "the rows add up to %.2f more than the total change" % off)
+    v.need(num(total[2]) < num(total[1]), "Optimized used more than Naive: %s, then %s mJ per request" % (total[1], total[2]))
+    v.note("%s mJ per request with Naive, %s with Optimized" % (total[1], total[2]))
+    gone = [r[3] for r in rows if r[2] == "-" and "search.rankNaive" in r[3]]
+    new = [r[3] for r in rows if r[1] == "-" and r[3].startswith("search.rankOptimized")]
+    v.need(gone and new, "the list does not show rankNaive gone and rankOptimized new")
+    svg = read(out + "/v19.svg")
+    v.need("search.rankNaive" in svg and svg.rstrip().endswith("</svg>"), "no flamegraphs in v19.svg")
+
+    # The Staff Room's race gets joules per request in another way: from /functions and its own request counter.
+    phases = (((load(out + "/v19-race.json") or {}).get("compare") or {}).get("last") or {}).get("phases", [])
+    race = {p["variant"]["name"]: 1000 * p.get("j_per_request", 0) for p in phases if p.get("have_energy")}
+    if v.need(len(race) == 2, "no finished race to compare with"):
+        for run, name, frame, tolerance in ((runs[0], "naive", "search.rankNaive", 0.25), (runs[1], "optimized", "search.rankOptimized", 0.5)):
+            here = per_request(run, frame)
+            v.note("%s %.3g mJ here, %.3g in the race" % (name, here, race[name]))
+            if abs(here - race[name]) > tolerance * race[name]:
+                v.check("%s differs from the race by more than %.0f%%" % (name, 100 * tolerance))
+    return v
+
+
 COMMANDS = {
     "doctor": cmd_doctor, "power": cmd_power, "calibrate": cmd_calibrate, "sampler": cmd_sampler, "top": cmd_top,
     "energy": cmd_energy, "frames": cmd_frames, "serve": cmd_serve, "race": cmd_race, "loadgen": cmd_loadgen,
-    "config": cmd_config, "endpoints": cmd_endpoints, "caddy": cmd_caddy, "install": cmd_install,
+    "config": cmd_config, "endpoints": cmd_endpoints, "caddy": cmd_caddy, "install": cmd_install, "compare": cmd_compare,
 }
 
 

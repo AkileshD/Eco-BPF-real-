@@ -112,6 +112,9 @@ jobs:
       - name: install as a service, crash it, remove it (mock watts)
         continue-on-error: true
         run: sudo VICTUS_SELFTEST_MOCK_WATTS=20 scripts/victus.sh V18
+      - name: record two versions and compare them (mock watts)
+        continue-on-error: true
+        run: sudo VICTUS_SELFTEST_MOCK_WATTS=20 scripts/victus.sh V19
       - uses: actions/upload-artifact@v6
         with:
           name: caddy-run-mock-watts

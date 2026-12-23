@@ -6,6 +6,7 @@
 #   sudo scripts/victus.sh V12         # the six energy-redundant races (~6 min)
 #   sudo scripts/victus.sh V17         # Caddy, a server we did not write (~1 min; needs caddy)
 #   sudo scripts/victus.sh V18         # install as a service, crash it, remove it (~1.5 min)
+#   sudo scripts/victus.sh V19         # record search Naive and Optimized, compare them (~2 min)
 #   sudo scripts/victus.sh V2 V4       # any subset, in the order given
 #
 # Every command's output goes to victus/results/<UTC time>-<commit>/, plus summary.md:
@@ -452,9 +453,28 @@ worst() { # worst LINE...: FAIL > CHECK > PASS; notes joined
 	printf '%s\t%s' "$r" "${notes[*]}"
 }
 
+V19() { # before/after: record search Naive, then Optimized, and compare; then race the two
+	local v
+	serve_up v19-serve.txt
+	oncampus_up v19-oncampus.txt
+	staffroom_login
+	post traffic '{"action":"start","users":8,"rate":40,"mix":{"search":1}}' >"$OUT/v19-api.txt" 2>&1
+	for v in naive optimized; do
+		post variant "{\"slot\":\"search\",\"variant\":\"$v\"}" >>"$OUT/v19-api.txt" 2>&1
+		sleep 3
+		bin/ecobpf record -for 20s "$OUT/v19-$v.json" >>"$OUT/v19-record.txt" 2>&1
+	done
+	bin/ecobpf compare -comm oncampus -rps 40,40 -svg "$OUT/v19.svg" "$OUT/v19-naive.json" "$OUT/v19-optimized.json" >"$OUT/v19-compare.txt" 2>&1
+	bin/ecobpf compare "$OUT/v19-naive.json" "$OUT/v19-optimized.json" >"$OUT/v19-compare-all.txt" 2>&1
+	race search naive optimized >>"$OUT/v19-api.txt" 2>&1
+	curl -s "$U/staff-room/status.json" >"$OUT/v19-race.json"
+	stop "$OC" "$SV"
+	rm -f "$JAR"
+	record V19 "$($CHECK compare "$OUT")"
+}
 # ---- run ----
 for t in $TASKS; do
-	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 V18)"
+	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 V18 V19)"
 done
 {
 	echo "# Victus run $(date -u +%Y-%m-%dT%H:%M:%SZ), commit $COMMIT"

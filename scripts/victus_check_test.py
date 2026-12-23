@@ -252,6 +252,50 @@ class CheckTest(unittest.TestCase):
         ):
             self.assertResult(vc.cmd_install(self.installed(**change)), "FAIL", why)
 
+    def recorded(self, **change):
+        """V19's folder: Naive used 80 J in 20 s at 40 requests/s = 100 mJ each, Optimized 8 J = 10 mJ."""
+        def run(rank, rank_j, render_j):
+            stacks = [{"comm": "oncampus", "frames": ["runtime.goexit", "x/web.(*Server).search", rank, "strings.ToLower"], "energy_j": rank_j},
+                      {"comm": "oncampus", "frames": ["runtime.goexit", "x/web.(*Server).render"], "energy_j": render_j},
+                      {"comm": "loadgen", "frames": ["main.main"], "energy_j": 50}]
+            window = {"from": "2026-12-23T10:00:00.123456789Z", "to": "2026-12-23T10:00:20.123456789Z"}
+            return json.dumps({"version": 1, "flame": {"window": window, "stacks": stacks}})
+
+        def phase(name, j):
+            return {"variant": {"name": name}, "have_energy": True, "j_per_request": j}
+        files = {
+            "naive_json": run("x/search.rankNaive", 72, 8), "optimized_json": run("x/search.rankOptimized", 1.6, 6.4),
+            "compare_txt": "oncampus: 100.00 mJ per request before, 10.00 mJ per request after. That is 90% less.\n\n"
+                           "  CHANGE  BEFORE  AFTER  mJ per request, ESTIMATED\n"
+                           "  -90.00   90.00      -  search.rankNaive, called by web.(*Server).search\n"
+                           "   +2.00       -   2.00  search.rankOptimized, called by web.(*Server).search\n"
+                           "   -2.00   10.00   8.00  web.(*Server).render\n"
+                           "  -90.00  100.00  10.00  total\n\nA function's energy includes ...\n",
+            "svg": "<svg><title>x/search.rankNaive</title></svg>\n",
+            "race_json": json.dumps({"compare": {"last": {"slot": "search", "phases": [phase("naive", 0.085), phase("optimized", 0.0021)]}}}),
+        }
+        files.update(change)
+        for name, text in files.items():
+            self.f.put("v19.svg" if name == "svg" else "v19-" + name.replace("_", "."), text)
+        return self.f.dir
+
+    def test_compare(self):
+        self.assertResult(vc.cmd_compare(self.recorded()), "PASS", "naive 90 mJ here, 85 in the race")
+        table = vc.read(os.path.join(self.f.dir, "v19-compare.txt"))
+        for change, want, why in (
+            ({"naive_json": "{"}, "FAIL", "a recording is missing"),
+            ({"compare_txt": "ecobpf compare: no such file\n"}, "FAIL", "printed no table"),
+            ({"compare_txt": table.replace("100.00  10.00  total", "120.00  10.00  total")}, "FAIL", "the file says 100.00"),
+            ({"compare_txt": table.replace("  -90.00   90.00 ", "  -80.00   80.00 ")}, "FAIL", "the rows add up to 10.00 more"),
+            ({"compare_txt": table.replace("search.rankOptimized", "search.other")}, "FAIL", "rankOptimized new"),
+            ({"svg": "<svg>"}, "FAIL", "no flamegraphs"),
+            ({"race_json": "{}"}, "FAIL", "no finished race"),
+            ({"race_json": json.dumps({"compare": {"last": {"phases": [
+                {"variant": {"name": "naive"}, "have_energy": True, "j_per_request": 0.2},
+                {"variant": {"name": "optimized"}, "have_energy": True, "j_per_request": 0.002}]}}})}, "CHECK", "naive differs from the race"),
+        ):
+            self.assertResult(vc.cmd_compare(self.recorded(**change)), want, why)
+
     def test_main_never_raises(self):
         # A checker bug becomes a CHECK line, so the other tasks' results survive.
         out = io.StringIO()

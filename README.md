@@ -44,6 +44,36 @@ sudo ecobpf uninstall                      # stops it and removes all four files
 
 It takes the same flags as `ecobpf serve` and saves them in `/etc/ecobpf/config.json`. The dashboard listens on `127.0.0.1:7070` only; to open it from your own machine, use `ssh -L 7070:127.0.0.1:7070 <server>`. Running `install` again updates the program and keeps the settings.
 
+## What changed?
+
+Record a running agent before and after a change, then compare the two files. Neither command needs root.
+
+```sh
+ecobpf record before.json                  # the next 20 s; keep the load running
+# ... deploy the change, start the same load again ...
+ecobpf record after.json
+ecobpf compare -comm oncampus -svg diff.svg before.json after.json
+```
+
+On Campus's search, Naive against Optimized (cloud, mock watts, `-rps 395,4381`, the smaller changes left out here):
+
+```
+oncampus: 49.33 mJ per request before, 3.85 mJ per request after. That is 92% less.
+
+  CHANGE  BEFORE  AFTER  mJ per request, ESTIMATED
+  -19.26   19.26      -  search.Tokenize, called by search.rankNaive
+  -18.35   18.35      -  search.rankNaive, called by web.(*Server).search
+   -5.87    6.31   0.45  runtime.gcBgMarkWorker
+   +0.20       -   0.20  search.rankOptimized, called by web.(*Server).search
+   ...
+  -45.48   49.33   3.85  total
+```
+
+- The lines add up to the total. A line is a function of your own code with the library code it calls, or work of the Go runtime.
+- If the two runs did not serve the same load, add `-rps BEFORE,AFTER`, the requests per second your load generator printed. EcoBPF does not count requests.
+- `diff.svg` holds both runs as flamegraphs with the same scale: green uses less, red uses more, grey is about the same.
+- Two recordings of the same program differ too: by up to 10% for one function in our cloud test. Record twice before you trust a small change.
+
 ## Build
 
 Needs Go (see `go.mod` for the version).
@@ -74,7 +104,7 @@ Under `sudo`, `~` is usually root's home.
 
 | Path | Purpose |
 |---|---|
-| `cmd/ecobpf/` | CLI: `power`, `calibrate`, `top`, `energy`, `serve`, `doctor`, `install`, `uninstall` |
+| `cmd/ecobpf/` | CLI: `power`, `calibrate`, `top`, `energy`, `serve`, `record`, `compare`, `doctor`, `install`, `uninstall` |
 | `internal/rapl/` | Energy sources (sysfs RAPL, mock) and wraparound |
 | `internal/bpf/` | eBPF sampler program and generated bindings |
 | `internal/sampler/` | Linux loader plus a stub for other OSes |
@@ -83,6 +113,8 @@ Under `sudo`, `~` is usually root's home.
 | `internal/attrib/` | Pure attribution engine |
 | `internal/energy/` | One interval: RAPL delta + samples → joules per function (shared by `energy` and `serve`) |
 | `internal/endpoint/` | Joules per endpoint: the request handler frame in each sampled stack (Go net/http; Caddy by module) |
+| `internal/owner/` | Which of the program's own functions a stack belongs to, by its function names |
+| `internal/compare/` | What changed between two recorded runs: the pure comparison, the list, the SVG |
 | `internal/top/`, `internal/calibrate/` | `top`'s aggregation; the idle baseline |
 | `internal/export/` | Ring buffer of intervals, window sums, `/api/v1` HTTP handler (`ecobpf serve`) |
 | `internal/install/` | The agent as a systemd service: the unit file, installing and removing |

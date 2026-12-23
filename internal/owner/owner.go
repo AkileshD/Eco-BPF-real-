@@ -1,0 +1,171 @@
+// Package owner finds the program's own function a stack belongs to: the one that did
+// the work, or asked a library to do it. "runtime.mallocgc" at the end of a stack says
+// little; "search.rankNaive", which asked for the memory, says where to look (S20).
+//
+// It goes by function names only, so it works on every answer of /api/v1.
+package owner
+
+import (
+	"regexp"
+	"strings"
+
+	"github.com/AkileshD/Eco-BPF-real-/internal/api"
+)
+
+// Program knows which functions of one program are its own code.
+type Program struct {
+	golang bool
+	home   string // where a Go program's own packages live, e.g. github.com/caddyserver/caddy
+}
+
+// Learn works that out from the program's stacks. A Go program's own packages share the
+// path of its repository. That is the first path on most stacks, because modules it only
+// uses (a database driver) are called from its own code, further down. The Go standard
+// library does not count. Outside Go, names carry no path, so every function is its own.
+func Learn(stacks []api.Stack) Program {
+	var p Program
+	energy := map[string]float64{}
+	for _, s := range stacks {
+		for _, f := range s.Frames {
+			if strings.HasPrefix(f, "runtime.") {
+				p.golang = true
+			}
+			if repo := repository(goPackage(f)); repo != "" {
+				energy[repo] += s.EnergyJ
+				break
+			}
+		}
+	}
+	for repo, j := range energy {
+		if j > energy[p.home] || j == energy[p.home] && repo < p.home {
+			p.home = repo
+		}
+	}
+	return p
+}
+
+// LearnAll learns every program in the stacks, by its command name: process ids change
+// from run to run.
+func LearnAll(stacks []api.Stack) map[string]Program {
+	byComm := map[string][]api.Stack{}
+	for _, s := range stacks {
+		byComm[s.Comm] = append(byComm[s.Comm], s)
+	}
+	out := map[string]Program{}
+	for comm, s := range byComm {
+		out[comm] = Learn(s)
+	}
+	return out
+}
+
+// Own reports whether a function is the program's own code, not a library's.
+func (p Program) Own(function string) bool {
+	if strings.HasPrefix(function, "[") { // [kernel], [unknown]
+		return false
+	}
+	if !p.golang {
+		return !libraryCrate.MatchString(function)
+	}
+	pkg := goPackage(function)
+	return pkg == "main" || p.home != "" && repository(pkg) == p.home
+}
+
+// Of returns the function a stack (root first) belongs to, and the program's own
+// function that called it ("" if there is none). A stack without own code belongs to the
+// function its goroutine or thread started with, such as Go's garbage collector.
+func (p Program) Of(frames []string) (function, caller string, own bool) {
+	for i := len(frames) - 1; i >= 0; i-- {
+		f := writtenIn(frames[i])
+		switch {
+		case !p.Own(f) || f == function:
+		case function == "":
+			function = f
+		default:
+			return function, f, true
+		}
+	}
+	if function != "" {
+		return function, "", true
+	}
+	for _, f := range frames {
+		if f != "runtime.goexit" && !strings.Contains(f, ".gowrap") { // Go's own start of a goroutine
+			return writtenIn(f), "", false
+		}
+	}
+	return "[unknown]", "", false
+}
+
+// writtenIn is the function that a Go function without a name is written in:
+// "search.Tokenize.func1" is part of search.Tokenize. One that belongs to a variable of
+// the package ("web.init.func2") keeps its name.
+func writtenIn(function string) string {
+	for {
+		cut := nameless.FindStringIndex(function)
+		if cut == nil || strings.HasSuffix(function[:cut[0]], ".init") {
+			return function
+		}
+		function = function[:cut[0]]
+	}
+}
+
+// Short is a function's name without its import path: "web.(*Server).search".
+func Short(function string) string {
+	return function[strings.LastIndexByte(function[:pathEnd(function)], '/')+1:]
+}
+
+// pathEnd is where a type starts in a Go name. Type names can hold paths of their own:
+// "slices.SortFunc[go.shape.[]github.com/a/b.T]".
+func pathEnd(function string) int {
+	if i := strings.IndexAny(function, "(["); i >= 0 {
+		return i
+	}
+	return len(function)
+}
+
+// goPackage is the import path in a Go function's name, or "" if there is none: some of
+// the runtime's assembly functions have bare names, like C functions.
+func goPackage(function string) string {
+	name := function[:pathEnd(function)]
+	slash := strings.LastIndexByte(name, '/') + 1
+	if dot := strings.IndexByte(name[slash:], '.'); dot >= 0 {
+		return name[:slash+dot]
+	}
+	return ""
+}
+
+// repository is the part of an import path that names the project: github.com/user/repo,
+// gopkg.in/yaml, or the first word of a module without a host. It is "" for package main
+// and for Go's own packages.
+func repository(pkg string) string {
+	parts := strings.Split(pkg, "/")
+	if pkg == "" || pkg == "main" || standard[parts[0]] || strings.HasPrefix(pkg, "golang.org/x/") {
+		return ""
+	}
+	n := 1
+	if strings.Contains(parts[0], ".") {
+		n = 2
+	}
+	if codeHost.MatchString(parts[0]) {
+		n = 3
+	}
+	return strings.Join(parts[:min(n, len(parts))], "/")
+}
+
+var (
+	nameless     = regexp.MustCompile(`(\.(func|gowrap|deferwrap)\d+(\.\d+)*|-range\d+|-fm)$`) // how Go calls them
+	codeHost     = regexp.MustCompile(`^(github|gitlab|bitbucket)\.`)
+	libraryCrate = regexp.MustCompile(`^<?(std|core|alloc)::|^__rust_`) // Rust's standard library
+)
+
+// standard holds the first word of every package in Go's standard library (Go 1.27).
+var standard = map[string]bool{}
+
+func init() {
+	for _, w := range strings.Fields(`archive arena bufio builtin bytes cmp compress container
+		context crypto database debug embed encoding errors expvar flag fmt go hash html image
+		index internal io iter log maps math mime net os path plugin reflect regexp runtime simd
+		slices sort strconv strings structs sync syscall testing text time type unicode unique
+		unsafe uuid vendor weak`) {
+		standard[w] = true
+	}
+}

@@ -2,11 +2,11 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S20 (2026-12-23): save a run and compare two (terminal list and SVG). Then, one at a time: S22, S24, S27, S28, S29 (each claimed here when it starts).
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: —
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `cmd/ecobpf/`, `internal/compare/` (new), `README.md`, `.github/workflows/ci.yml`, `scripts/victus.sh`, `scripts/victus_check*.py`, `victus/tasks/V19-compare.md` (new)
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: —
 
-**Next session (Mac):** S20 (before/after), then S22, S24, S27, S28, S29, one at a time (PLAN.md → "Road to 2027-02-19"). No mockups and no dashboard code until the owner says so; the terminal view (S19) and the Ollama Advisor wait with them.
+**Next session (Mac):** S22 (ghost joules), then S24, S27, S28, S29, one at a time (PLAN.md → "Road to 2027-02-19"). No mockups and no dashboard code until the owner says so; the terminal view (S19) and the Ollama Advisor wait with them.
 
 **Notes for the Victus (2026-12-23):** your next sessions are S14 and S15 (PLAN.md → "Road to 2027-02-19"). 13 sessions there run on the Victus before 2027-02-13, about two a week.
 1. **Before the next reboot,** copy V16's raw data out of `/tmp`: `bl*.json`, `bl*.perf`, `p2.json`, `p2.turbo`, `p2.err`. V16 saves only the summaries of P1 and P2 in `victus/results/`.
@@ -14,6 +14,7 @@
 3. **S15:** find out why full load draws only 10.79 W. Clues and what to look at: PLAN.md → "S15 notes".
 4. **V17 (new, from S16):** Caddy on real joules, about a minute: `sudo scripts/victus.sh V17` (needs `caddy`; the task file says how to get it). S18 uses it.
 5. **V18 (new, from S17):** the agent as a service: `sudo scripts/victus.sh V18` (about 1.5 minutes, leave the machine idle), then one real reboot. S18 uses it.
+6. **V19 (new, from S20):** before/after on real joules: `sudo scripts/victus.sh V19` (about 2 minutes). It checks `ecobpf compare` against a race of the same pair.
 
 The tasks themselves: `scripts/victus.sh` does V1–V9, V11, V12 and V14 in one go (VICTUS.md §0 and §4). V10, V13 and V15 need a browser. V16 (every number the paper needs, 5 repetitions each) runs after V3, V5, V6, V9, V12 and V14 pass. It changes no code; the paper is changed to match the numbers, never the reverse.
 
@@ -228,3 +229,12 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - **CI:** V18's script runs after V17 in the `caddy` job (mock watts, informational). The reboot test ran once from a temporary branch; it is not in CI.
   - **Also fixed:** `go test ./scripts` repeated an old pass when only the Python or shell files had changed, so `make check` could miss a broken checker.
   - No new dependency. No public download: that needs the owner's OK. To use it on another machine, copy `bin/ecobpf-linux-amd64` (`make cross`) there; it is one file.
+- **S20 (2026-12-23, Mac):** before/after. `ecobpf record FILE` saves the next 20 s of a running agent, `ecobpf compare BEFORE AFTER` says what changed: a list in the terminal, and with `-svg` both runs as flamegraphs with the same scale (green less, red more, grey the same). Neither needs root. Done to "make check + every version of On Campus recorded and compared in the cloud", with **mock watts**; real joules need V19.
+  - **How:** `internal/compare` (`run.go` the file, `compare.go` the pure comparison, `list.go`, `svg.go`) and `cmd/ecobpf/compare.go`. A test with 200 random pairs checks that the lines add up to the change of the total.
+  - **A line is one of the program's own functions with the library code it calls** (`internal/owner`, new): "`search.Tokenize`, called by `search.rankNaive`" instead of `runtime.mallocgc`. It learns from the function names which code is the program's own. S22 uses it too.
+  - **Per request** with `-rps BEFORE,AFTER`, because EcoBPF does not count requests. Without it: watts, with a note that both runs must have had the same load.
+  - **Search Naive → Optimized (cloud, full speed, mock watts):** 49.33 → 3.85 mJ per request. The list's first lines: `Tokenize` called by `rankNaive` gone, `rankNaive` gone, less garbage collection, `rankOptimized` new. The other seven pairs also name the right function.
+  - **How much two recordings of the same version differ (cloud):** 2% in the total, up to 10% for one function. So the picture calls anything within 10% "about the same".
+  - **Mock watts are the same at any load,** so at a fixed request rate code that did not change can look dearer (page rendering did). `compare` says so. In the cloud, compare only runs that keep every CPU busy.
+  - **CI:** V19's script runs after V18 in the `caddy` job (mock watts, informational).
+  - No new dependency, no API change, no dashboard code.

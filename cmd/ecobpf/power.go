@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"strings"
 	"time"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/config"
@@ -63,12 +64,16 @@ func (s *sourceFlags) meter() (*rapl.Meter, string, error) {
 func parseFlags(fl *flag.FlagSet, args []string, stderr io.Writer, validate func() error) bool {
 	fl.SetOutput(stderr)
 	fl.Usage = func() {
-		fmt.Fprintf(fl.Output(), "usage: ecobpf %s [flags]\n%s\n\nflags:\n", fl.Name(), summaries[fl.Name()])
+		fmt.Fprintf(fl.Output(), "usage: ecobpf %s\n%s\n\nflags:\n", strings.TrimSpace(fl.Name()+" [flags] "+arguments[fl.Name()]), summaries[fl.Name()])
 		fl.PrintDefaults()
 	}
 	cfg := fl.String(config.FlagName, "", "config file, JSON with one section per command; flags given here win\n"+
 		"(default $XDG_CONFIG_HOME or ~/.config, then ecobpf/config.json, if it exists)")
 	if err := fl.Parse(args); err != nil {
+		return false
+	}
+	if want := arguments[fl.Name()]; want != "" && fl.NArg() != len(strings.Fields(want)) {
+		fmt.Fprintf(stderr, "ecobpf %s: want %s, after any flags\n", fl.Name(), want)
 		return false
 	}
 	if err := applyConfig(fl, *cfg); err != nil {
