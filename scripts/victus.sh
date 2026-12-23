@@ -503,7 +503,7 @@ V20() { # ghost joules, the candidates: On Campus with its normal versions, then
 # rates every version keeps up, on four CPUs too. Fewer pairs: PAIRS="..." before the script.
 WHATIF_PAIRS=${PAIRS:-"search:naive:optimized:search:150 search:prefetch:optimized:search:800
 	search:allcores:naive:search:150 report:rowbyrow:batched:report:8 report:rebuildall:batched:report:6
-	notices:precompress:standard:notices:600 login:everycore:standard:login:14 attendance:recount:standard:attendance:300"}
+	notices:precompress:standard:notices:600 login:everycore:standard:login:14 attendance:recount:standard:attendance:150"}
 
 served() { curl -s -b "$JAR" "$U/staff-room/api/state" | $CHECK served; } # requests and seconds of the running traffic
 
