@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: —
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S24 (2026-12-23): "what if": predict the joules saved if a function got X% cheaper (`ecobpf whatif`), and the script that checks the prediction on the Victus. Then, one at a time: S27, S28, S29.
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: —
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `cmd/ecobpf/`, `internal/whatif/` (new), `README.md`, `.github/workflows/ci.yml`, `scripts/victus.sh`, `scripts/victus_check*.py`, `victus/tasks/V21-whatif.md` (new)
 
 **Next session (Mac):** S24 ("what if"), then S27, S28, S29, one at a time (PLAN.md → "Road to 2027-02-19"). No mockups and no dashboard code until the owner says so; the terminal view (S19) and the Ollama Advisor wait with them.
 
