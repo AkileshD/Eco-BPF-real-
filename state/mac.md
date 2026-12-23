@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S16 (2026-12-23): endpoints for Caddy. Then, one at a time: S17, S20, S22, S24, S27, S28, S29 (each claimed here when it starts).
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S16 (2026-12-23): endpoints for Caddy, and right names for Go programs linked by the system's linker. Then, one at a time: S17, S20, S22, S24, S27, S28, S29 (each claimed here when it starts).
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/endpoint/`, `internal/export/server.go`, `internal/export/*_test.go`, `internal/api/api.go`, `.github/workflows/ci.yml`, `victus/tasks/V17-caddy.md` (new)
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/endpoint/`, `internal/symbol/`, `internal/export/server.go`, `internal/export/*_test.go`, `internal/api/api.go`, `.github/workflows/ci.yml`, `scripts/victus.sh`, `scripts/victus_check*.py`, `victus/tasks/V17-caddy.md` (new)
 
 **Next session (Mac):** S16 (endpoints for Caddy), then S17 (easy install): PLAN.md → "Road to 2027-02-19". S27 (the sampler proposal) and S28 (history on disk) can start any time while the Mac waits for the Victus. No mockups and no dashboard code until the owner says so; the Ollama Advisor waits with them.
 
