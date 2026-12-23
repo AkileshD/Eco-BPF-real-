@@ -1,0 +1,429 @@
+package export
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"math/rand"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/AkileshD/Eco-BPF-real-/internal/api"
+	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
+	"github.com/AkileshD/Eco-BPF-real-/internal/endpoint"
+	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
+	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
+)
+
+func openHistory(t *testing.T, dir string, limit int64) *History {
+	t.Helper()
+	h, err := OpenHistory(dir, limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+// at is a time in the scripted run, which starts at t0.
+func at(seconds float64) time.Time { return t0.Add(time.Duration(seconds * float64(time.Second))) }
+
+// randomInput is an interval with up to 40 random samples (sometimes none).
+func randomInput(rng *rand.Rand, seq int) (int, uint64, float64, []attrib.Sample) {
+	addrs := []uint64{aHot, aWarm, aRound, aMain, aHash, aHandler, aServe}
+	var samples []attrib.Sample
+	for i := rng.Intn(40); i > 0; i-- {
+		s := attrib.Sample{TGID: uint32(40 + rng.Intn(5)), Weight: uint64(rng.Int63n(3_000_000_000 / 99))}
+		for d := rng.Intn(6); d > 0; d-- {
+			s.User = append(s.User, addrs[rng.Intn(len(addrs))]+0x10+uint64(rng.Intn(0x80)))
+		}
+		if rng.Intn(4) == 0 {
+			s.Kernel = []uint64{aKern}
+		}
+		samples = append(samples, s)
+	}
+	return seq, uint64(rng.Int63n(60_000_000)), 5, samples
+}
+
+// sameJSON compares two answers, floats within 1e-9.
+func sameJSON(t *testing.T, name string, got, want any) {
+	t.Helper()
+	var g, w any
+	for _, x := range []struct {
+		from any
+		to   *any
+	}{{got, &g}, {want, &w}} {
+		b, err := json.Marshal(x.from)
+		if err == nil {
+			err = json.Unmarshal(b, x.to)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var same func(a, b any) bool
+	same = func(a, b any) bool {
+		switch a := a.(type) {
+		case float64:
+			b, ok := b.(float64)
+			return ok && near(a, b)
+		case []any:
+			b, ok := b.([]any)
+			for i := 0; ok && len(a) == len(b) && i < len(a); i++ {
+				ok = same(a[i], b[i])
+			}
+			return ok && len(a) == len(b)
+		case map[string]any:
+			b, ok := b.(map[string]any)
+			for k := range a { // the invariant's error is rounding noise, checked by invariant_ok
+				ok = ok && (k == "invariant_err_uj" || same(a[k], b[k]))
+			}
+			return ok && len(a) == len(b)
+		}
+		return reflect.DeepEqual(a, b)
+	}
+	if !same(g, w) {
+		t.Fatalf("%s: the replay differs from the live answer\n got %.300v\nwant %.300v", name, g, w)
+	}
+}
+
+// After a restart, every answer about any past time is the one the live agent gave.
+func TestHistoryReplaysTheSame(t *testing.T) {
+	rng := rand.New(rand.NewSource(28))
+	dir := t.TempDir()
+	h := openHistory(t, dir, 1<<20)
+	var live []Interval
+	for seq := 1; seq <= 200; seq++ {
+		if seq == 90 { // a restart in the middle of a minute
+			if err := h.Close(); err != nil {
+				t.Fatal(err)
+			}
+			h = openHistory(t, dir, 1<<20)
+		}
+		meta, res := resultOf(randomInput(rng, seq))
+		live = append(live, NewInterval(meta, res))
+		if err := h.Add(meta, res); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.Close(); err != nil {
+		t.Fatal(err)
+	}
+	again := openHistory(t, dir, 1<<20)
+	if got := again.Health(); got.Minutes != 4 || !got.Oldest.Equal(t0) || got.LastError != "" {
+		t.Errorf("health after 60 + 29 + 60 + 51 s: %+v", got)
+	}
+	for trial := 0; trial < 60; trial++ {
+		from := at(rng.Float64() * 200)
+		span := Span{From: from, To: from.Add(time.Duration(1+rng.Intn(90_000)) * time.Millisecond)}
+		past, err := again.Between(span.From, span.To)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := Select(live, span); len(past) != len(want) {
+			t.Fatalf("%v to %v: %d intervals, want %d", span.From, span.To, len(past), len(want))
+		}
+		f := api.Filter{PID: []uint32{0, 41}[rng.Intn(2)]}
+		sameJSON(t, "functions", Functions(past, span, f, 0), Functions(live, span, f, 0))
+		sameJSON(t, "processes", Processes(past, span, f, 0), Processes(live, span, f, 0))
+		sameJSON(t, "flame", Flame(past, span, f), Flame(live, span, f))
+		sameJSON(t, "endpoints", Endpoints(past, span, f, 0, endpoint.Default), Endpoints(live, span, f, 0, endpoint.Default))
+		for i, iv := range Select(live, span) {
+			sameJSON(t, "interval", past[i].Interval, iv.Interval)
+		}
+	}
+}
+
+// The summary of a minute names the program's own functions, with what they called.
+func TestHistoryMinutes(t *testing.T) {
+	h := openHistory(t, t.TempDir(), 1<<20)
+	for seq := 1; seq <= 130; seq++ {
+		h.Add(resultOf(scriptedInput(seq)))
+	}
+	minutes, unreadable := h.Minutes(at(0), at(3600))
+	if len(minutes) != 2 || unreadable != 0 { // the last 10 s are not saved yet
+		t.Fatalf("%d minutes, %d unreadable", len(minutes), unreadable)
+	}
+	m := minutes[0]
+	want := Functions(scriptedRun(60), Last(time.Hour), api.Filter{}, 0)
+	if !m.From.Equal(at(0)) || !m.To.Equal(at(60)) || m.Seconds != 60 || !near(m.PackageJ, want.Window.PackageJ) || !near(m.ActiveJ, want.Window.ActiveJ) || !near(m.PeakWatts, 70) {
+		t.Errorf("summary %+v, want %+v", m, want.Window)
+	}
+	joules := map[string]float64{}
+	for _, f := range want.Functions {
+		joules[f.Function] = f.SelfJ
+	}
+	joules["main.handleLogin"] = joules["[kernel]"] // it asked the kernel for that work
+	if len(m.Functions) != 4 || m.Functions[0].Function != "crypto/sha256.block" || m.Functions[0].Comm != "webapp" {
+		t.Fatalf("functions: %+v", m.Functions)
+	}
+	for _, f := range m.Functions {
+		if !near(f.EnergyJ, joules[f.Function]) {
+			t.Errorf("%+v, /functions says %v J", f, joules[f.Function])
+		}
+	}
+	if got, _ := h.Minutes(at(70), at(80)); len(got) != 1 || !got[0].From.Equal(at(60)) {
+		t.Errorf("minutes around 70 s: %+v", got)
+	}
+	if got, _ := h.Minutes(at(-90), at(-10)); got == nil || len(got) != 0 {
+		t.Errorf("minutes before the start: %+v", got)
+	}
+}
+
+// folderSize is what du would say: whole blocks of 4 KiB.
+func folderSize(t *testing.T, dir string) (size int64, files []string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		info, err := e.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		size += onDisk(info.Size())
+		files = append(files, e.Name())
+	}
+	return size, files
+}
+
+func TestHistoryStaysUnderTheLimit(t *testing.T) {
+	rng := rand.New(rand.NewSource(3))
+	dir := t.TempDir()
+	other := filepath.Join(dir, "notes.txt") // not ours
+	os.WriteFile(filepath.Join(dir, historyDraft), []byte("a crash left this"), 0o600)
+	const limit = 100 << 10
+	h := openHistory(t, dir, limit)
+	most := int64(0)
+	for seq := 1; seq <= 60*40; seq++ {
+		if err := h.Add(resultOf(randomInput(rng, seq))); err != nil {
+			t.Fatal(err)
+		}
+		if seq%60 == 0 {
+			size, _ := folderSize(t, dir)
+			if used := h.Health().UsedBytes; size != used || size > limit {
+				t.Fatalf("after %d s: %d bytes on disk, %d counted, limit %d", seq, size, used, limit)
+			}
+			most = max(most, size)
+		}
+	}
+	size, files := folderSize(t, dir)
+	if most < limit/2 || len(files) >= 40 || len(files) < 3 {
+		t.Errorf("%d files with %d bytes, never more than %d: the limit was not tested", len(files), size, most)
+	}
+	if past, err := h.Between(at(60*39), at(60*40)); err != nil || len(past) != 60 {
+		t.Errorf("the newest minute: %d intervals, %v", len(past), err)
+	}
+	if past, err := h.Between(at(0), at(60)); err != nil || len(past) != 0 {
+		t.Errorf("the oldest minute is still there: %d intervals, %v", len(past), err)
+	}
+
+	os.WriteFile(other, []byte("mine"), 0o600)
+	h = openHistory(t, dir, limit/3) // a restart with a lower limit
+	if used := h.Health().UsedBytes; used > limit/3 || used == 0 {
+		t.Errorf("%d bytes after a restart with a limit of %d", used, limit/3)
+	}
+	if b, _ := os.ReadFile(other); string(b) != "mine" {
+		t.Error("a file that is not ours was touched")
+	}
+}
+
+func TestHistoryErrors(t *testing.T) {
+	dir := t.TempDir()
+	h := openHistory(t, dir, 4096) // room for one small file
+	rng := rand.New(rand.NewSource(1))
+	var err error
+	for seq := 1; seq <= 60; seq++ {
+		err = errors.Join(err, h.Add(resultOf(randomInput(rng, seq))))
+	}
+	if err == nil || !strings.Contains(err.Error(), "the limit is 4096") || h.Health().LastError == "" {
+		t.Errorf("a minute above the limit: %v, health %+v", err, h.Health())
+	}
+	if past, err := h.Between(at(0), at(60)); err != nil || len(past) != 0 {
+		t.Errorf("the lost minute: %d intervals, %v", len(past), err)
+	}
+
+	h = openHistory(t, dir, 1<<20)
+	for seq := 1; seq <= 120; seq++ {
+		h.Add(resultOf(randomInput(rng, seq)))
+	}
+	_, files := folderSize(t, dir)
+	path := filepath.Join(dir, files[0])
+	b, _ := os.ReadFile(path)
+	b[len(b)/2] ^= 0xff
+	os.WriteFile(path, b, 0o600)
+	if _, err := h.Between(at(0), at(60)); err == nil || !strings.Contains(err.Error(), files[0]) {
+		t.Errorf("a damaged file: %v", err)
+	}
+	os.WriteFile(path, []byte("no gzip"), 0o600)
+	if minutes, unreadable := h.Minutes(at(0), at(120)); len(minutes) != 1 || unreadable != 1 {
+		t.Errorf("%d minutes and %d unreadable, want 1 and 1", len(minutes), unreadable)
+	}
+	os.Remove(path) // as if it had just made room
+	if past, err := h.Between(at(0), at(120)); err != nil || len(past) != 60 {
+		t.Errorf("a file that is gone: %d intervals, %v", len(past), err)
+	}
+
+	if _, err := OpenHistory(filepath.Join(path, "x"), 1<<20); err != nil {
+		t.Errorf("a folder that has to be made: %v", err)
+	}
+	if os.Geteuid() != 0 {
+		readOnly := t.TempDir()
+		os.Chmod(readOnly, 0o500)
+		if _, err := OpenHistory(readOnly, 1<<20); !errors.Is(err, fs.ErrPermission) {
+			t.Errorf("a folder it can't write to: %v", err)
+		}
+	}
+}
+
+// Readers and the collector share the history. Run with -race. The minute that is not on
+// disk yet can be read too.
+func TestHistoryConcurrent(t *testing.T) {
+	h := openHistory(t, t.TempDir(), 64<<10) // small, so files go while they are read
+	var wg sync.WaitGroup
+	done := make(chan struct{})
+	for i := 0; i < 3; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-done:
+					return
+				default:
+				}
+				if past, err := h.Between(at(0), at(1e6)); err != nil {
+					t.Error(err)
+				} else {
+					for i := 1; i < len(past); i++ {
+						if past[i].Seq != past[i-1].Seq+1 {
+							t.Errorf("interval %d after %d", past[i].Seq, past[i-1].Seq)
+						}
+					}
+				}
+				h.Minutes(at(0), at(1e6))
+				h.Health()
+			}
+		}()
+	}
+	for seq := 1; seq <= 1000; seq++ {
+		if err := h.Add(resultOf(scriptedInput(seq))); err != nil {
+			t.Error(err)
+		}
+	}
+	close(done)
+	wg.Wait()
+	if past, err := h.Between(at(990), at(1000)); err != nil || len(past) != 10 {
+		t.Errorf("the unsaved minute: %d intervals, %v", len(past), err)
+	}
+}
+
+// from and to reach back behind the ring, and an answer never counts an interval twice.
+func TestFromTo(t *testing.T) {
+	h := openHistory(t, t.TempDir(), 1<<20)
+	ring := NewRing[Interval](40)
+	for seq := 1; seq <= 200; seq++ {
+		meta, res := resultOf(scriptedInput(seq))
+		ring.Push(NewInterval(meta, res))
+		h.Add(meta, res)
+	}
+	info := testInfo
+	info.Interval = 3 * time.Second // so that 40 of them reach over two minutes
+	srv := httptest.NewServer(NewServer(ring, h, info, nil))
+	defer srv.Close()
+	live := scriptedRun(200)
+	query := func(from, to float64) string {
+		return "?" + url.Values{"from": {at(from).Format(time.RFC3339Nano)}, "to": {at(to).Format(time.RFC3339Nano)}}.Encode()
+	}
+	for _, tc := range [][2]float64{{0, 10}, {100, 200}, {155, 165}, {170.5, 199}, {150, 160}, {58.7, 61.2}, {190, 300}, {-50, 5}} {
+		span := Span{From: at(tc[0]), To: at(tc[1])}
+		var functions api.FunctionsResponse
+		get(t, srv, api.PathFunctions+query(tc[0], tc[1])+"&n=0", 200, &functions)
+		sameJSON(t, "functions", functions, Functions(live, span, api.Filter{}, 0))
+		if functions.Window.Seconds != tc[1]-tc[0] || functions.Window.Intervals == 0 {
+			t.Errorf("%v: window %+v", tc, functions.Window)
+		}
+		var ivs api.IntervalsResponse
+		get(t, srv, api.PathIntervals+query(tc[0], tc[1]), 200, &ivs)
+		if len(ivs.Intervals) != functions.Window.Intervals || ivs.LatestSeq != 200 {
+			t.Errorf("%v: %d intervals, /functions has %d", tc, len(ivs.Intervals), functions.Window.Intervals)
+		}
+	}
+	for path, want := range map[string]string{
+		api.PathFlame + query(0, 121):                  "at most 2m0s at a time (-keep 40)",
+		api.PathFlame + query(10, 10):                  "from must be before to",
+		api.PathFlame + "?from=07:30&to=08:00":         "2027-02-13T09:30:00Z",
+		api.PathFlame + "?from=2026-12-04T10:00:00Z":   "want two times",
+		api.PathIntervals + "?to=2026-12-04T10:00:00Z": "want two times",
+		api.PathFlame + query(0, 10) + "&window=10s":   "not together",
+		api.PathHistory + "?window=-1h":                "positive duration",
+	} {
+		var e api.Error
+		if get(t, srv, path, 400, &e); !strings.Contains(e.Error, want) {
+			t.Errorf("%s: %q, want %q", path, e.Error, want)
+		}
+	}
+	var all api.HistoryResponse
+	if get(t, srv, api.PathHistory+"?window=all", 200, &all); len(all.Minutes) != 3 {
+		t.Errorf("/history?window=all: %d minutes", len(all.Minutes))
+	}
+	if get(t, srv, api.PathHistory, 200, &all); len(all.Minutes) != 0 || all.To.Sub(all.From) != 24*time.Hour { // t0 is long ago
+		t.Errorf("/history: %+v", all)
+	}
+
+	noHistory, _ := newTestServer(t, 300, 20)
+	var e api.Error
+	if get(t, noHistory, api.PathHistory, 404, &e); !strings.Contains(e.Error, "-history FOLDER") {
+		t.Errorf("/history without a history: %q", e.Error)
+	}
+	var functions api.FunctionsResponse
+	get(t, noHistory, api.PathFunctions+query(5, 15), 200, &functions) // from the ring
+	if functions.Window.FirstSeq != 6 || functions.Window.LastSeq != 15 {
+		t.Errorf("without a history: %+v", functions.Window)
+	}
+}
+
+// BenchmarkHistoryMinute is what a busy minute costs the agent: 60 intervals of 400
+// stacks, out of 2000 different ones, 20 calls deep.
+func BenchmarkHistoryMinute(b *testing.B) {
+	rng := rand.New(rand.NewSource(5))
+	names := make([]symbol.StaticSym, 1500)
+	for i := range names {
+		names[i] = symbol.StaticSym{Addr: uint64(i) * 64, Size: 64, Name: fmt.Sprintf("example.com/shop/part%d.(*Server).function%d", i%40, i), Module: "/usr/bin/shop"}
+	}
+	stacks := make([][]uint64, 2000)
+	for i := range stacks {
+		for d := 0; d < 20; d++ {
+			stacks[i] = append(stacks[i], uint64(rng.Intn(len(names)))*64+8)
+		}
+	}
+	sym, results := symbol.NewStatic(names), make([]energy.Result, 60)
+	for i := range results {
+		var samples []attrib.Sample
+		for range 400 {
+			samples = append(samples, attrib.Sample{TGID: 42, User: stacks[rng.Intn(len(stacks))], Weight: uint64(1 + rng.Intn(1e7))})
+		}
+		results[i] = energy.Compute(energy.Input{Start: at(float64(i)), End: at(float64(i + 1)), PackageUJ: 2e7, Samples: samples}, sym, scriptComm, energy.Options{})
+	}
+	h, err := OpenHistory(b.TempDir(), 1<<30)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ResetTimer()
+	for n := range b.N {
+		for i, res := range results {
+			if err := h.Add(Meta{Seq: uint64(i + 1), End: at(float64(60*n + i + 1)), Dt: time.Second}, res); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+	b.ReportMetric(float64(h.Health().UsedBytes)/float64(b.N), "disk-bytes/op")
+}

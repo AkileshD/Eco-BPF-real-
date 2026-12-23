@@ -493,6 +493,8 @@ def cmd_install(out):
     v.note("%s, idle %.2f W, event %s" % (h.get("source"), h.get("idle_watts", 0), h.get("event")))
     v.need(text("state").split() == ["enabled", "active"], "state is %s, want enabled and active" % text("state").split())
     v.need(text("dashboard") == "200", "the dashboard answers %s" % text("dashboard"))
+    history = h.get("history") or {}
+    v.need(history.get("limit_bytes") and not history.get("last_error"), "the service saves no history: %s" % (h.get("history"),))
     listens = [ln.split()[3] for ln in text("listen").splitlines()]
     v.need(listens and all(a.startswith("127.0.0.1:") for a in listens), "listens on %s, want loopback only" % listens)
     # The locked-down service must still read other people's programs to name functions.

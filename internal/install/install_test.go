@@ -123,6 +123,29 @@ func TestUninstallWithoutCalibration(t *testing.T) {
 }
 
 // Uninstall leaves files it does not know alone, and can run on a half-done install.
+func TestUninstallRemovesTheHistory(t *testing.T) {
+	for _, tc := range []struct {
+		files []string
+		want  string
+		left  int
+	}{
+		{nil, "/var/lib/ecobpf (0 files)", 0},
+		{[]string{"20270213T093000.000Z.json.gz", "20270213T093100.000Z.json.gz", "unfinished"}, "/var/lib/ecobpf (2 files)", 0},
+		{[]string{"20270213T093000.000Z.json.gz", "mine.txt"}, "", 1}, // the folder stays for the file that is not ours
+	} {
+		h := Host{Root: t.TempDir(), Systemctl: func(...string) error { return nil }}
+		os.MkdirAll(h.Path(History), 0o700)
+		for _, f := range tc.files {
+			os.WriteFile(h.Path(History+"/"+f), nil, 0o600)
+		}
+		removed, err := h.Uninstall()
+		left, _ := os.ReadDir(h.Path(History))
+		if err != nil || strings.Join(removed, ",") != tc.want || len(left) != tc.left {
+			t.Errorf("%v: removed %v, %v, left %v", tc.files, removed, err, left)
+		}
+	}
+}
+
 func TestUninstallKeepsOthersFiles(t *testing.T) {
 	h, _ := host(t)
 	for _, f := range []string{Unit, "/etc/ecobpf/notes.txt"} {

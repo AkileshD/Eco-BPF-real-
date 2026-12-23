@@ -51,9 +51,11 @@ func (f *fakeSystem) systemctl(args ...string) error {
 	serveContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
 	done := make(chan int, 1)
 	var log bytes.Buffer
-	go func() {
-		done <- run([]string{"serve", "-config", installHost.Path(install.Config), "-calibration", installHost.Path(install.Calibration)}, &log, &log)
-	}()
+	serve := []string{"serve", "-config", installHost.Path(install.Config), "-calibration", installHost.Path(install.Calibration)}
+	if cfg, _ := os.ReadFile(installHost.Path(install.Config)); strings.Contains(string(cfg), `"history": "`+install.History) {
+		serve = append(serve, "-history", installHost.Path(install.History))
+	}
+	go func() { done <- run(serve, &log, &log) }()
 	f.stop = func() {
 		cancel()
 		if code := <-done; code != 0 {
@@ -109,7 +111,7 @@ func TestInstallCommand(t *testing.T) {
 		t.Errorf("the idle baseline was not measured:\n%s", errOut)
 	}
 	cfg, _ := os.ReadFile(installHost.Path(install.Config))
-	for _, want := range []string{`"addr": "` + addr + `"`, `"interval": "100ms"`, `"keep": 5`, `"calibration": "/etc/ecobpf/calibration.json"`} {
+	for _, want := range []string{`"addr": "` + addr + `"`, `"interval": "100ms"`, `"keep": 5`, `"calibration": "/etc/ecobpf/calibration.json"`, `"history": "/var/lib/ecobpf"`} {
 		if !strings.Contains(string(cfg), want) {
 			t.Errorf("config lacks %s:\n%s", want, cfg)
 		}
@@ -122,8 +124,19 @@ func TestInstallCommand(t *testing.T) {
 		t.Errorf("update: exit %d\n%s\n%s\n%s", code, out, errOut, cfg)
 	}
 
+	if _, errOut, code := runCLI("install", "-history", "/srv/h"); code != 1 || !strings.Contains(errOut, "can only write to /var/lib/ecobpf") {
+		t.Errorf("a folder the service can't write to: exit %d\n%s", code, errOut)
+	}
+	if _, errOut, code := runCLI("install", "-history", ""); code != 0 {
+		t.Errorf("install without a history: exit %d\n%s", code, errOut)
+	}
+	runCLI("install", "-keep", "8") // and it stays off
+	if cfg, _ = os.ReadFile(installHost.Path(install.Config)); !strings.Contains(string(cfg), `"history": ""`) {
+		t.Errorf("the history is on again:\n%s", cfg)
+	}
+
 	out, errOut, code = runCLI("uninstall")
-	if code != 0 || strings.Count(out, "removed ") != 4 || len(f.files()) != 0 {
+	if code != 0 || strings.Count(out, "removed ") != 5 || !strings.Contains(out, "removed "+install.History+" (") || len(f.files()) != 0 {
 		t.Errorf("uninstall: exit %d\n%s\n%s\nleft: %v", code, out, errOut, f.files())
 	}
 	if out, _, code = runCLI("uninstall"); code != 0 || !strings.Contains(out, "nothing to remove") {

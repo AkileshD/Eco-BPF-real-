@@ -20,6 +20,7 @@ const (
 	PathFlame     = Version + "/flame"
 	PathEndpoints = Version + "/endpoints"
 	PathHealth    = Version + "/health"
+	PathHistory   = Version + "/history"
 )
 
 // Query defaults.
@@ -30,6 +31,8 @@ const (
 	// DefaultN is how many rows /functions and /processes return when the request
 	// gives no n.
 	DefaultN = 100
+	// DefaultHistory is the window of /history when the request gives none.
+	DefaultHistory = 24 * time.Hour
 )
 
 // Health is sampler health for one interval, summed over CPUs.
@@ -72,7 +75,7 @@ type Interval struct {
 	Processes []ProcessEnergy `json:"processes"` // all processes, by energy descending
 }
 
-// IntervalsResponse is GET /intervals?since=.
+// IntervalsResponse is GET /intervals?since=, or ?from=&to=.
 type IntervalsResponse struct {
 	LatestSeq uint64     `json:"latest_seq"` // 0 before the first interval
 	Intervals []Interval `json:"intervals"`  // oldest first
@@ -87,7 +90,7 @@ type Filter struct {
 
 // Window describes the intervals a /functions, /processes or /flame answer sums over.
 // An interval belongs to the window when its midpoint is within Seconds of the end of
-// the newest interval.
+// the newest interval, or between the request's from and to.
 type Window struct {
 	Seconds   float64   `json:"seconds"`   // requested window length
 	Intervals int       `json:"intervals"` // intervals summed
@@ -127,7 +130,8 @@ type Function struct {
 	TotalWeight uint64 `json:"total_weight"`
 }
 
-// FunctionsResponse is GET /functions?window=&pid=&comm=&n=.
+// FunctionsResponse is GET /functions?window=&pid=&comm=&n=. Here and in the next three,
+// from= and to= (RFC 3339 times) ask for a time in the past instead of window=.
 type FunctionsResponse struct {
 	Window    Window     `json:"window"`
 	Count     int        `json:"count"`     // functions before the n cut
@@ -200,6 +204,44 @@ type HealthResponse struct {
 	Sampler      Health     `json:"sampler"`       // of the newest interval
 	Skipped      uint64     `json:"skipped"`       // implausible RAPL intervals dropped
 	LastError    string     `json:"last_error"`
+
+	History *HistoryHealth `json:"history"` // null when nothing is saved on disk
+}
+
+// HistoryHealth is what the agent has saved on disk.
+type HistoryHealth struct {
+	LimitBytes int64      `json:"limit_bytes"`
+	UsedBytes  int64      `json:"used_bytes"`
+	Minutes    int        `json:"minutes"`    // files, one for each minute
+	Oldest     *time.Time `json:"oldest"`     // start of the oldest one; null if there is none
+	LastError  string     `json:"last_error"` // why the last minute could not be saved
+}
+
+// HistoryResponse is GET /history?window=, or ?from=&to=: one summary for each saved
+// minute, to find a past spike in. The minute that is running is not in it yet.
+type HistoryResponse struct {
+	From       time.Time       `json:"from"`
+	To         time.Time       `json:"to"`
+	Minutes    []HistoryMinute `json:"minutes"`    // oldest first
+	Unreadable int             `json:"unreadable"` // saved minutes that could not be read
+}
+
+// HistoryMinute sums up one saved minute.
+type HistoryMinute struct {
+	From      time.Time         `json:"from"`
+	To        time.Time         `json:"to"`
+	Seconds   float64           `json:"seconds"` // recorded in it; a restart leaves less than 60
+	PackageJ  float64           `json:"package_j"`
+	ActiveJ   float64           `json:"active_j"`
+	PeakWatts float64           `json:"peak_watts"` // package power of its highest interval
+	Functions []HistoryFunction `json:"functions"`  // the ones that used the most, first
+}
+
+// HistoryFunction is one of a program's own functions, with the library code it called.
+type HistoryFunction struct {
+	Comm     string  `json:"comm"`
+	Function string  `json:"function"`
+	EnergyJ  float64 `json:"energy_j"`
 }
 
 // Error is the body of every non-200 answer.

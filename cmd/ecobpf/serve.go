@@ -25,6 +25,7 @@ import (
 const (
 	defaultServeAddr = "127.0.0.1:7070"
 	defaultKeep      = 300 // intervals: 5 minutes at the default 1 s interval
+	defaultHistoryMB = 500
 	shutdownTimeout  = 5 * time.Second
 )
 
@@ -41,14 +42,18 @@ var (
 // serveOptions are the parsed flags of `ecobpf serve`.
 type serveOptions struct {
 	pipelineFlags
-	addr string
-	keep int
+	addr      string
+	keep      int
+	history   string // folder; "" = save nothing
+	historyMB int
 }
 
 func (o *serveOptions) register(fl *flag.FlagSet) {
 	o.pipelineFlags.register(fl) // -interval, -max-watts, -mock-watts, -freq, -event, -idle-watts
 	fl.StringVar(&o.addr, "addr", defaultServeAddr, "listen address for the JSON API")
 	fl.IntVar(&o.keep, "keep", defaultKeep, "intervals kept in memory (ring buffer)")
+	fl.StringVar(&o.history, "history", "", "also save every interval in this folder, to look at past spikes (see ecobpf history)")
+	fl.IntVar(&o.historyMB, "history-mb", defaultHistoryMB, "the most disk space the history may take, in MB; the oldest minutes go first")
 }
 
 func (o *serveOptions) validate() error {
@@ -58,12 +63,16 @@ func (o *serveOptions) validate() error {
 	if o.keep < 1 {
 		return errors.New("-keep must be >= 1")
 	}
+	if o.historyMB < 1 {
+		return errors.New("-history-mb must be >= 1")
+	}
 	return nil
 }
 
 // runServe is `ecobpf serve`: one collector loop runs the `energy` pipeline every
-// interval and keeps the last -keep intervals in a ring buffer; the JSON API under
-// /api/v1 (see internal/api) reads from that ring. The API is read-only.
+// interval and keeps the last -keep intervals in a ring buffer, and all of them on disk
+// with -history. The JSON API under /api/v1 (see internal/api) reads from both. The API
+// is read-only.
 func runServe(args []string, stdout, stderr io.Writer) int {
 	fl := flag.NewFlagSet("serve", flag.ContinueOnError)
 	var o serveOptions
@@ -78,6 +87,18 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	}
 	defer p.Close()
 
+	var history *export.History
+	if o.history != "" {
+		if history, err = export.OpenHistory(o.history, int64(o.historyMB)<<20); err != nil {
+			return fail(stderr, "serve", fmt.Errorf("history: %w", err))
+		}
+		defer func() {
+			if err := history.Close(); err != nil {
+				fmt.Fprintf(stderr, "ecobpf serve: history: %v\n", err)
+			}
+		}()
+	}
+
 	ln, err := net.Listen("tcp", o.addr)
 	if err != nil {
 		return fail(stderr, "serve", err)
@@ -89,7 +110,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	ring := export.NewRing[export.Interval](o.keep)
 	var mu sync.Mutex
 	var status export.Status
-	handler := export.NewServer(ring, export.Info{
+	handler := export.NewServer(ring, history, export.Info{
 		Event: p.s.Event().String(), Source: p.source, IdleWatts: p.idleWatts, IdleSource: p.idleSource,
 		FreqHz: o.freq, CPUs: len(p.s.CPUs()), Interval: o.sf.interval,
 	}, func() export.Status {
@@ -104,13 +125,16 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "# serving http://%s%s/ (intervals, functions, processes, flame, endpoints, health)\n", ln.Addr(), api.Version)
 	fmt.Fprintf(stdout, "# energy source %s, idle %.2f W (%s); event %s @ %d Hz on %d CPUs, interval %v, keep %d\n",
 		p.source, p.idleWatts, p.idleSource, p.s.Event(), o.freq, len(p.s.CPUs()), o.sf.interval, o.keep)
+	if history != nil {
+		fmt.Fprintf(stdout, "# history in %s, at most %d MB\n", o.history, o.historyMB)
+	}
 	fmt.Fprintf(stdout, "# dashboard http://%s/\n", ln.Addr())
 	fmt.Fprintln(stdout, "# per-function joules are estimates (cycle share of active package energy)")
 	serveListening(ln.Addr().String())
 
 	ctx, stop := serveContext()
 	defer stop()
-	code := collect(ctx, p, o.sf.interval, ring, func(err error) {
+	code := collect(ctx, p, o.sf.interval, ring, history, func(err error) {
 		mu.Lock()
 		status.Skipped++
 		status.LastError = err.Error()
@@ -130,9 +154,10 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 }
 
 // collect runs the pipeline once per interval until ctx is done and pushes every
-// attributed interval into ring. Skipped (implausible RAPL) intervals go to skipped.
-// It returns the exit code: 0 when stopped, 1 on a fatal pipeline error.
-func collect(ctx context.Context, p *pipeline, every time.Duration, ring *export.Ring[export.Interval], skipped func(error), stderr io.Writer) int {
+// attributed interval into ring, and into history unless it is nil. Skipped (implausible
+// RAPL) intervals go to skipped. It returns the exit code: 0 when stopped, 1 on a fatal
+// pipeline error.
+func collect(ctx context.Context, p *pipeline, every time.Duration, ring *export.Ring[export.Interval], history *export.History, skipped func(error), stderr io.Writer) int {
 	tick := time.NewTicker(every)
 	defer tick.Stop()
 	var seq uint64
@@ -152,11 +177,17 @@ func collect(ctx context.Context, p *pipeline, every time.Duration, ring *export
 			return 1
 		}
 		seq++
-		ring.Push(export.NewInterval(export.Meta{
+		meta := export.Meta{
 			Seq: seq, End: iv.Report.End, Dt: iv.Report.End.Sub(iv.Report.Start),
 			Event: iv.Event, Source: iv.Source, CPUs: iv.CPUs, IdleWatts: iv.IdleWatts,
 			Health: api.Health(iv.health),
-		}, iv.Result))
+		}
+		ring.Push(export.NewInterval(meta, iv.Result))
+		if history != nil {
+			if err := history.Add(meta, iv.Result); err != nil { // a full disk must not stop the agent
+				p.warn.warnOnce("history", fmt.Sprintf("history: a minute was not saved: %v (shown once; /health has the newest error)", err))
+			}
+		}
 	}
 }
 

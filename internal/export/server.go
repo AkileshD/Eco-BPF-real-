@@ -34,24 +34,27 @@ type Status struct {
 // EndpointsNote explains /endpoints to a reader of the raw JSON.
 const EndpointsNote = "estimated: each stack's energy goes to the request handler frame in it (Go net/http; for Caddy, the module at work); stacks outside a handler count in other_j"
 
-// Server serves /api/v1 from a ring of intervals. It is read-only and safe for
-// concurrent use (the ring does the locking; intervals are never changed after Push).
+// Server serves /api/v1 from a ring of intervals, and older ones from the history. It is
+// read-only and safe for concurrent use (ring and history do the locking; intervals are
+// never changed after Push).
 type Server struct {
-	ring   *Ring[Interval]
-	info   Info
-	status func() Status
-	mux    *http.ServeMux
+	ring    *Ring[Interval]
+	history *History
+	info    Info
+	status  func() Status
+	mux     *http.ServeMux
 }
 
-// NewServer returns the API handler. status may be nil.
-func NewServer(ring *Ring[Interval], info Info, status func() Status) *Server {
-	s := &Server{ring: ring, info: info, status: status, mux: http.NewServeMux()}
+// NewServer returns the API handler. history and status may be nil.
+func NewServer(ring *Ring[Interval], history *History, info Info, status func() Status) *Server {
+	s := &Server{ring: ring, history: history, info: info, status: status, mux: http.NewServeMux()}
 	s.mux.HandleFunc("GET "+api.PathIntervals, s.intervals)
 	s.mux.HandleFunc("GET "+api.PathFunctions, s.functions)
 	s.mux.HandleFunc("GET "+api.PathProcesses, s.processes)
 	s.mux.HandleFunc("GET "+api.PathFlame, s.flame)
 	s.mux.HandleFunc("GET "+api.PathEndpoints, s.endpoints)
 	s.mux.HandleFunc("GET "+api.PathHealth, s.health)
+	s.mux.HandleFunc("GET "+api.PathHistory, s.minutes)
 	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no such endpoint: "+r.URL.Path)
 	})
@@ -62,6 +65,10 @@ func NewServer(ring *Ring[Interval], info Info, status func() Status) *Server {
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }
 
 func (s *Server) intervals(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Has("from") || r.URL.Query().Has("to") {
+		s.pastIntervals(w, r)
+		return
+	}
 	var since uint64
 	if v := r.URL.Query().Get("since"); v != "" {
 		n, err := strconv.ParseUint(v, 10, 64)
@@ -81,40 +88,104 @@ func (s *Server) intervals(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, resp)
 }
 
-func (s *Server) functions(w http.ResponseWriter, r *http.Request) {
-	q, err := parseQuery(r.URL.Query(), true)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+// pastIntervals is /intervals?from=&to=.
+func (s *Server) pastIntervals(w http.ResponseWriter, r *http.Request) {
+	q, ivs, ok := s.ask(w, r, false)
+	if !ok {
 		return
 	}
-	writeJSON(w, Functions(s.ring.Snapshot(), q.window, q.filter, q.n))
+	resp := api.IntervalsResponse{Intervals: []api.Interval{}}
+	if last, ok := s.ring.Last(); ok {
+		resp.LatestSeq = last.Seq
+	}
+	for _, iv := range Select(ivs, q.span) {
+		resp.Intervals = append(resp.Intervals, iv.Interval)
+	}
+	writeJSON(w, resp)
+}
+
+func (s *Server) functions(w http.ResponseWriter, r *http.Request) {
+	if q, ivs, ok := s.ask(w, r, true); ok {
+		writeJSON(w, Functions(ivs, q.span, q.filter, q.n))
+	}
 }
 
 func (s *Server) processes(w http.ResponseWriter, r *http.Request) {
-	q, err := parseQuery(r.URL.Query(), true)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+	if q, ivs, ok := s.ask(w, r, true); ok {
+		writeJSON(w, Processes(ivs, q.span, q.filter, q.n))
 	}
-	writeJSON(w, Processes(s.ring.Snapshot(), q.window, q.filter, q.n))
 }
 
 func (s *Server) flame(w http.ResponseWriter, r *http.Request) {
-	q, err := parseQuery(r.URL.Query(), false)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+	if q, ivs, ok := s.ask(w, r, false); ok {
+		writeJSON(w, Flame(ivs, q.span, q.filter))
 	}
-	writeJSON(w, Flame(s.ring.Snapshot(), q.window, q.filter))
 }
 
 func (s *Server) endpoints(w http.ResponseWriter, r *http.Request) {
-	q, err := parseQuery(r.URL.Query(), true)
+	if q, ivs, ok := s.ask(w, r, true); ok {
+		writeJSON(w, Endpoints(ivs, q.span, q.filter, q.n, endpoint.Default))
+	}
+}
+
+// ask reads a request and gets the intervals it asks about (and some around them; Select
+// picks). It answers a bad request itself, and then ok is false.
+func (s *Server) ask(w http.ResponseWriter, r *http.Request, withN bool) (q query, ivs []Interval, ok bool) {
+	q, err := parseQuery(r.URL.Query(), withN)
+	if err == nil {
+		err = s.tooLong(q.span)
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return q, nil, false
+	}
+	ivs = s.ring.Snapshot()
+	if s.history == nil || q.span.To.IsZero() || len(ivs) > 0 && !q.span.From.Before(ivs[0].Start) {
+		return q, ivs, true
+	}
+	// The ring starts after from: what came before it is in the history.
+	to := q.span.To
+	if len(ivs) > 0 && ivs[0].Start.Before(to) {
+		to = ivs[0].Start
+	}
+	old, err := s.history.Between(q.span.From, to)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "history: "+err.Error())
+		return q, nil, false
+	}
+	return q, append(old, ivs...), true
+}
+
+// tooLong refuses a from..to that would need more memory than the ring itself has.
+func (s *Server) tooLong(span Span) error {
+	longest := time.Duration(s.ring.Cap()) * s.info.Interval
+	if length := span.To.Sub(span.From); length > longest {
+		return fmt.Errorf("from and to are %v apart; this agent sums up at most %v at a time (-keep %d)", length, longest, s.ring.Cap())
+	}
+	return nil
+}
+
+// minutes is /history.
+func (s *Server) minutes(w http.ResponseWriter, r *http.Request) {
+	if s.history == nil {
+		writeError(w, http.StatusNotFound, "this agent saves no history; start it with -history FOLDER")
+		return
+	}
+	span, err := parseSpan(r.URL.Query())
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, Endpoints(s.ring.Snapshot(), q.window, q.filter, q.n, endpoint.Default))
+	if span.To.IsZero() {
+		if !r.URL.Query().Has("window") {
+			span.Window = api.DefaultHistory
+		}
+		span.To = time.Now()
+		span.From = span.To.Add(-span.Window)
+	}
+	resp := api.HistoryResponse{From: span.From, To: span.To}
+	resp.Minutes, resp.Unreadable = s.history.Minutes(span.From, span.To)
+	writeJSON(w, resp)
 }
 
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
@@ -135,29 +206,24 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 		st := s.status()
 		h.Skipped, h.LastError = st.Skipped, st.LastError
 	}
+	if s.history != nil {
+		h.History = s.history.Health()
+	}
 	writeJSON(w, h)
 }
 
 type query struct {
-	window time.Duration
+	span   Span
 	filter api.Filter
 	n      int
 }
 
-// parseQuery reads window (a Go duration such as 30s or 5m, or "all"), pid, comm
-// and, when withN, n (0 = all rows).
+// parseQuery reads window or from and to, pid, comm and, when withN, n (0 = all rows).
 func parseQuery(v url.Values, withN bool) (query, error) {
-	q := query{window: api.DefaultWindow, n: api.DefaultN}
-	switch w := v.Get("window"); w {
-	case "":
-	case "all":
-		q.window = math.MaxInt64
-	default:
-		d, err := time.ParseDuration(w)
-		if err != nil || d <= 0 {
-			return q, fmt.Errorf("window: want a positive duration such as 30s, or all (got %q)", w)
-		}
-		q.window = d
+	q := query{n: api.DefaultN}
+	var err error
+	if q.span, err = parseSpan(v); err != nil {
+		return q, err
 	}
 	if p := v.Get("pid"); p != "" {
 		n, err := strconv.ParseUint(p, 10, 32)
@@ -178,6 +244,37 @@ func parseQuery(v url.Values, withN bool) (query, error) {
 		q.n = n
 	}
 	return q, nil
+}
+
+// parseSpan reads window (a Go duration such as 30s or 5m, or "all"), or from and to
+// (RFC 3339 times).
+func parseSpan(v url.Values) (Span, error) {
+	window, from, to := v.Get("window"), v.Get("from"), v.Get("to")
+	switch {
+	case from != "" || to != "":
+		var span Span
+		var errFrom, errTo error
+		span.From, errFrom = time.Parse(time.RFC3339, from)
+		span.To, errTo = time.Parse(time.RFC3339, to)
+		switch {
+		case window != "":
+			return span, errors.New("window: not together with from and to")
+		case errFrom != nil || errTo != nil:
+			return span, fmt.Errorf("from, to: want two times such as 2027-02-13T09:30:00Z (got %q and %q)", from, to)
+		case !span.From.Before(span.To):
+			return span, errors.New("from must be before to")
+		}
+		return span, nil
+	case window == "":
+		return Last(api.DefaultWindow), nil
+	case window == "all":
+		return Last(math.MaxInt64), nil
+	}
+	d, err := time.ParseDuration(window)
+	if err != nil || d <= 0 {
+		return Span{}, fmt.Errorf("window: want a positive duration such as 30s, or all (got %q)", window)
+	}
+	return Last(d), nil
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

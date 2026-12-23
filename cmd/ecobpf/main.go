@@ -31,6 +31,7 @@ var commands = map[string]command{
 	"serve":     {session: "S10", run: runServe},
 	"record":    {session: "S20", run: runRecord},
 	"compare":   {session: "S20", run: runCompare},
+	"history":   {session: "S28", run: runHistory},
 	"ghosts":    {session: "S22", run: runGhosts},
 	"whatif":    {session: "S24", run: runWhatIf},
 	"doctor":    {session: "S2", run: runDoctor},
@@ -47,8 +48,9 @@ var summaries = map[string]string{
 	"top":       "functions ranked by their share of sampled CPU cycles (no energy)",
 	"energy":    "estimated joules per function and process, one table per interval",
 	"serve":     "JSON API (/api/v1) and the dashboard, by default on http://127.0.0.1:7070/",
-	"record":    "save the next 20 s of a running agent to a file, for compare",
+	"record":    "save the next 20 s of a running agent, or a time in the past, to a file for compare",
 	"compare":   "what changed between two recorded runs: a list, and flamegraphs with -svg",
+	"history":   "past spikes: the minutes that used the most power, and the function behind each",
 	"ghosts":    "energy a server uses outside its requests, and its background work that may be waste",
 	"whatif":    "predict the energy saved if a function got cheaper",
 	"doctor":    "check this machine: kernel, BTF, PMU, RAPL, permissions",
@@ -61,7 +63,7 @@ var summaries = map[string]string{
 var arguments = map[string]string{"record": "FILE", "compare": "BEFORE AFTER", "whatif": "FUNCTION PERCENT"}
 
 // order fixes the order subcommands appear in the usage text.
-var order = []string{"power", "calibrate", "top", "energy", "serve", "record", "compare", "ghosts", "whatif", "doctor", "install", "uninstall", "version"}
+var order = []string{"power", "calibrate", "top", "energy", "serve", "record", "compare", "history", "ghosts", "whatif", "doctor", "install", "uninstall", "version"}
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "usage: ecobpf <command> [flags]")

@@ -8,7 +8,10 @@ Documentation=https://github.com/AkileshD/Eco-BPF-real-
 ExecStart=/usr/local/bin/ecobpf serve -config /etc/ecobpf/config.json
 Restart=on-failure
 RestartSec=5
-# The agent runs as root (eBPF, RAPL, other users' programs), but it only reads.
+# The agent runs as root (eBPF, RAPL, other users' programs), but it only reads. The one
+# folder it can write to is /var/lib/ecobpf, for the history.
+StateDirectory=ecobpf
+StateDirectoryMode=0700
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only

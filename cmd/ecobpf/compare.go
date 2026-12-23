@@ -24,24 +24,36 @@ const agentURL = "http://" + defaultServeAddr
 var pollEvery = 200 * time.Millisecond
 
 // runRecord is `ecobpf record FILE`: it saves the next seconds of a running agent
-// (ecobpf serve, or the service) to a file for `ecobpf compare`. It only reads the API,
-// so it needs no root.
+// (ecobpf serve, or the service), or past ones with -from, to a file for `ecobpf
+// compare`. It only reads the API, so it needs no root.
 func runRecord(args []string, stdout, stderr io.Writer) int {
 	fl := flag.NewFlagSet("record", flag.ContinueOnError)
 	agent := fl.String("agent", agentURL, "the running agent's address")
 	length := fl.Duration("for", 20*time.Second, "how long to record")
-	if !parseFlags(fl, args, stderr, func() error {
+	since := fl.String("from", "", "record the past instead, from this time on, such as 07:34 (see ecobpf history)")
+	var from time.Time
+	if !parseFlags(fl, args, stderr, func() (err error) {
 		if *length < time.Second {
 			return errors.New("-for must be at least 1s")
 		}
-		return nil
+		if *since != "" {
+			from, err = parsePast(*since, time.Now())
+		}
+		return err
 	}) {
 		return 2
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	fmt.Fprintf(stdout, "Recording %v. Keep the load running.\n", *length)
-	run, err := record(ctx, api.NewClient(strings.TrimSuffix(*agent, "/")), *length)
+	c := api.NewClient(strings.TrimSuffix(*agent, "/"))
+	var run compare.Run
+	var err error
+	if from.IsZero() {
+		fmt.Fprintf(stdout, "Recording %v. Keep the load running.\n", *length)
+		run, err = record(ctx, c, *length)
+	} else {
+		run, err = recordPast(ctx, c, from, *length)
+	}
 	if err == nil {
 		err = run.Save(fl.Arg(0))
 	}
@@ -83,6 +95,20 @@ func record(ctx context.Context, c *api.Client, length time.Duration) (compare.R
 		case <-time.After(pollEvery):
 		}
 	}
+}
+
+// recordPast reads a time that is over, from the agent's memory or its history.
+func recordPast(ctx context.Context, c *api.Client, from time.Time, length time.Duration) (compare.Run, error) {
+	run := compare.Run{Version: compare.RunVersion}
+	var err error
+	if run.Agent, err = c.Health(ctx); err != nil {
+		return run, err
+	}
+	run.Flame, err = c.Flame(ctx, api.Query{From: from, To: from.Add(length)})
+	if err == nil && run.Flame.Window.Intervals == 0 {
+		err = fmt.Errorf("the agent has nothing of the %v from %s on", length, from.Format(pastTime))
+	}
+	return run, err
 }
 
 // runCompare is `ecobpf compare BEFORE AFTER`: what changed between two recorded runs.

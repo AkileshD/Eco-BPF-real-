@@ -228,7 +228,8 @@ class CheckTest(unittest.TestCase):
         """A results folder for V18 as a good run leaves it, with some files changed."""
         files = {
             "install.txt": "service:  running\nexit 0\n", "uninstall.txt": "removed /usr/local/bin/ecobpf\nexit 0\n",
-            "health.json": json.dumps({"status": "ok", "source": "package-0", "idle_watts": 3.7, "idle_source": "/etc/ecobpf/calibration.json", "event": "cycles"}),
+            "health.json": json.dumps({"status": "ok", "source": "package-0", "idle_watts": 3.7, "idle_source": "/etc/ecobpf/calibration.json", "event": "cycles",
+                                       "history": {"limit_bytes": 524288000, "used_bytes": 0, "last_error": ""}}),
             "functions.json": json.dumps({"functions": [{"function": "main.hot", "self_pct": 69.6}]}),
             "state.txt": "enabled\nactive\n", "dashboard.txt": "200\n", "crash.txt": "812 990 active\n",
             "listen.txt": 'LISTEN 0 4096 127.0.0.1:7070 0.0.0.0:* users:(("ecobpf",pid=812,fd=9))\n',
@@ -247,6 +248,7 @@ class CheckTest(unittest.TestCase):
             ({"listen_txt": "LISTEN 0 4096 *:7070 *:*\n"}, "loopback only"),
             ({"functions_json": json.dumps({"functions": [{"function": "[unknown] busyloop+0x1"}]})}, "want main.hot"),
             ({"crash_txt": "812 0 failed\n"}, "want a new pid"),
+            ({"health_json": json.dumps({"status": "ok", "source": "mock", "history": None})}, "saves no history: None"),
             ({"after_txt": "/etc/ecobpf\n/root/x-ecobpf\n"}, "left behind: ['/etc/ecobpf']"),
             ({"gone_txt": "200\nactive\n"}, "still there"),
         ):

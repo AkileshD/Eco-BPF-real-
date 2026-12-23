@@ -39,7 +39,7 @@ On a server with systemd, one command installs the agent, starts it and starts i
 sudo ./ecobpf install                      # measures the idle baseline for 30 s first: keep the server quiet
 sudo ./ecobpf install -idle-watts 4.2      # or give the baseline yourself, on a server that is never quiet
 sudo ./ecobpf install -mock-watts 20       # no RAPL (most VMs): real functions, made-up watts
-sudo ecobpf uninstall                      # stops it and removes all four files
+sudo ecobpf uninstall                      # stops it and removes everything it wrote
 ```
 
 It takes the same flags as `ecobpf serve` and saves them in `/etc/ecobpf/config.json`. The dashboard listens on `127.0.0.1:7070` only; to open it from your own machine, use `ssh -L 7070:127.0.0.1:7070 <server>`. Running `install` again updates the program and keeps the settings.
@@ -117,6 +117,17 @@ PREDICTION: if search.rankNaive and everything it calls got 90% cheaper, oncampu
 ```
 
 It is arithmetic on a profile: that part of the function's joules goes away, and nothing else changes. In reality more changes, such as less garbage to collect or another clock speed, so only a run with the change proves it.
+
+## What was that spike?
+
+The service also saves every interval on disk, in `/var/lib/ecobpf`. `ecobpf serve` does it with `-history FOLDER`. So you can still ask hours later, and after a restart:
+
+```sh
+ecobpf history                                   # the last 24 h: the minutes with the most power, and the function behind each
+ecobpf record -from 07:34 -for 1m spike.json     # any time in the past, for compare, whatif and ghosts
+```
+
+The folder never grows above `-history-mb` (500 MB): the oldest minutes go first. A crash loses at most the last minute. In the API, `/functions`, `/processes`, `/flame`, `/endpoints` and `/intervals` take `from` and `to` (such as `2027-02-13T09:30:00Z`) in place of `window`.
 
 ## Build
 

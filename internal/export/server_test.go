@@ -30,7 +30,7 @@ func newTestServer(t *testing.T, keep, n int) (*httptest.Server, *Ring[Interval]
 	for _, iv := range scriptedRun(n) {
 		ring.Push(iv)
 	}
-	srv := httptest.NewServer(NewServer(ring, testInfo, func() Status { return Status{Skipped: 3, LastError: "reset"} }))
+	srv := httptest.NewServer(NewServer(ring, nil, testInfo, func() Status { return Status{Skipped: 3, LastError: "reset"} }))
 	t.Cleanup(srv.Close)
 	return srv, ring
 }
@@ -93,7 +93,7 @@ func TestFunctionsEndpoint(t *testing.T) {
 	if r.Window.Intervals != 10 || r.Window.FirstSeq != 21 || r.Window.Seconds != 10 || r.Count != 8 || len(r.Functions) != 8 {
 		t.Fatalf("default: %+v", r.Window)
 	}
-	want := Functions(ring.Snapshot(), 10*time.Second, api.Filter{}, api.DefaultN)
+	want := Functions(ring.Snapshot(), Last(10*time.Second), api.Filter{}, api.DefaultN)
 	if r.Functions[0] != want.Functions[0] || !near(r.Window.ActiveJ, want.Window.ActiveJ) || !r.Window.InvariantOK {
 		t.Errorf("served %+v, direct %+v", r.Functions[0], want.Functions[0])
 	}
@@ -225,7 +225,7 @@ func TestEndpointsCaddy(t *testing.T) {
 		symbol.NewStatic(table), func(uint32) string { return "caddy" }, energy.Options{})
 	ring := NewRing[Interval](1)
 	ring.Push(NewInterval(Meta{Seq: 1, End: t0.Add(time.Second), Dt: time.Second}, res))
-	srv := httptest.NewServer(NewServer(ring, testInfo, func() Status { return Status{} }))
+	srv := httptest.NewServer(NewServer(ring, nil, testInfo, func() Status { return Status{} }))
 	defer srv.Close()
 
 	var r api.EndpointsResponse
@@ -270,7 +270,7 @@ func TestHealthEndpoint(t *testing.T) {
 
 	// No status func: zero skipped.
 	ring := NewRing[Interval](1)
-	s2 := httptest.NewServer(NewServer(ring, testInfo, nil))
+	s2 := httptest.NewServer(NewServer(ring, nil, testInfo, nil))
 	defer s2.Close()
 	get(t, s2, api.PathHealth, 200, &h)
 	if h.Skipped != 0 {
@@ -337,7 +337,15 @@ var windowKeys = []string{
 // /api/v1 contract changed: add a new key on purpose (and update the dashboard),
 // never rename or drop one inside v1.
 func TestJSONKeysPinned(t *testing.T) {
-	srv, _ := newTestServer(t, 300, 3)
+	ring := NewRing[Interval](300)
+	h := openHistory(t, t.TempDir(), 1<<20)
+	for seq := 1; seq <= 3; seq++ {
+		ring.Push(scripted(seq))
+		h.Add(resultOf(scriptedInput(seq)))
+	}
+	h.Close()
+	srv := httptest.NewServer(NewServer(ring, h, testInfo, nil))
+	defer srv.Close()
 	cases := map[string][]string{
 		api.PathIntervals: {
 			"intervals", "intervals[].active_j", "intervals[].cpus", "intervals[].event", "intervals[].functions",
@@ -364,9 +372,15 @@ func TestJSONKeysPinned(t *testing.T) {
 			"endpoints[].pct", "endpoints[].pid", "endpoints[].rank", "note", "other_j",
 		}, windowKeys...),
 		api.PathHealth: {
-			"cpus", "event", "freq_hz", "held", "idle_source", "idle_watts", "interval_ms", "keep", "last_error",
+			"cpus", "event", "freq_hz", "held", "history", "history.last_error", "history.limit_bytes", "history.minutes",
+			"history.oldest", "history.used_bytes", "idle_source", "idle_watts", "interval_ms", "keep", "last_error",
 			"last_interval", "last_seq", "sampler", "sampler.cpu_samples", "sampler.dropped", "sampler.idle",
 			"sampler.missing_stacks", "sampler.stack_errors", "skipped", "source", "status", "version",
+		},
+		api.PathHistory + "?from=2026-12-04T10:00:00Z&to=2026-12-04T11:00:00Z": {
+			"from", "minutes", "minutes[].active_j", "minutes[].from", "minutes[].functions", "minutes[].functions[].comm",
+			"minutes[].functions[].energy_j", "minutes[].functions[].function", "minutes[].package_j", "minutes[].peak_watts",
+			"minutes[].seconds", "minutes[].to", "to", "unreadable",
 		},
 	}
 	for path, want := range cases {
@@ -387,7 +401,7 @@ func TestJSONKeysPinned(t *testing.T) {
 // pushes into a small ring that keeps wrapping. Run with -race.
 func TestConcurrentReads(t *testing.T) {
 	ring := NewRing[Interval](8)
-	h := NewServer(ring, testInfo, nil)
+	h := NewServer(ring, nil, testInfo, nil)
 	ivs := scriptedRun(200)
 	var wg sync.WaitGroup
 	wg.Add(1)

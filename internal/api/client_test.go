@@ -25,6 +25,10 @@ func server(t *testing.T) *httptest.Server {
 	})
 	comm := func(pid uint32) string { return map[uint32]string{1: "app", 2: "other"}[pid] }
 	ring := export.NewRing[export.Interval](10)
+	history, err := export.OpenHistory(t.TempDir(), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t0 := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
 	for seq := 1; seq <= 5; seq++ {
 		end := t0.Add(time.Duration(seq) * time.Second)
@@ -35,9 +39,12 @@ func server(t *testing.T) *httptest.Server {
 				{TGID: 2, User: []uint64{0x3010}, Weight: 1},
 			},
 		}, sym, comm, energy.Options{})
-		ring.Push(export.NewInterval(export.Meta{Seq: uint64(seq), End: end, Dt: time.Second, Event: "cycles", Source: "mock"}, res))
+		meta := export.Meta{Seq: uint64(seq), End: end, Dt: time.Second, Event: "cycles", Source: "mock"}
+		ring.Push(export.NewInterval(meta, res))
+		history.Add(meta, res)
 	}
-	srv := httptest.NewServer(export.NewServer(ring, export.Info{Event: "cycles", Source: "mock", Interval: time.Second}, nil))
+	history.Close()
+	srv := httptest.NewServer(export.NewServer(ring, history, export.Info{Event: "cycles", Source: "mock", Interval: time.Second}, nil))
 	t.Cleanup(srv.Close)
 	return srv
 }
@@ -62,6 +69,15 @@ func TestClient(t *testing.T) {
 	}
 	if fr, err = c.Functions(ctx, api.Query{}); err != nil || fr.Window.Seconds != api.DefaultWindow.Seconds() || fr.Count != 3 {
 		t.Errorf("Functions defaults = %+v, %v", fr.Window, err)
+	}
+
+	from := time.Date(2026, 12, 4, 0, 0, 1, 0, time.UTC)
+	if fr, err = c.Functions(ctx, api.Query{From: from, To: from.Add(2 * time.Second)}); err != nil || fr.Window.FirstSeq != 2 || fr.Window.LastSeq != 3 {
+		t.Errorf("Functions from and to = %+v, %v", fr.Window, err)
+	}
+	hr, err := c.History(ctx, api.Query{From: from, To: from.Add(time.Hour)})
+	if err != nil || len(hr.Minutes) != 1 || hr.Minutes[0].Seconds != 5 || hr.Minutes[0].Functions[0].Function != "main.hot" {
+		t.Errorf("History = %+v, %v", hr, err)
 	}
 
 	pr, err := c.Processes(ctx, api.Query{Comm: "other"})

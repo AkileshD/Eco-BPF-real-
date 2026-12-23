@@ -83,6 +83,14 @@ func installService(fl *flag.FlagSet, o *serveOptions, stdout, stderr io.Writer)
 	if err := o.validate(); err != nil {
 		return err
 	}
+	chosen := false
+	fl.Visit(func(f *flag.Flag) { chosen = chosen || f.Name == "history" })
+	switch {
+	case !chosen:
+		given["history"] = install.History
+	case o.history != "" && o.history != install.History:
+		return fmt.Errorf("-history: the service can only write to %s; use that, or \"\" to save nothing", install.History)
+	}
 
 	s, _, _, err := openEnergySampler(o.pipelineFlags, stderr)
 	if err != nil {
@@ -139,6 +147,9 @@ func installService(fl *flag.FlagSet, o *serveOptions, stdout, stderr io.Writer)
 	}
 	fmt.Fprintf(stdout, "idle:     %.2f W (%s)\n", h.IdleWatts, h.IdleSource)
 	fmt.Fprintf(stdout, "service:  running, and it starts again at every boot\n")
+	if h.History != nil {
+		fmt.Fprintf(stdout, "history:  every interval, in %s, at most %d MB\n", install.History, h.History.LimitBytes>>20)
+	}
 	fmt.Fprintf(stdout, "\ndashboard    http://%s/\n", localAddr(o.addr))
 	fmt.Fprintf(stdout, "settings     %s, then: sudo systemctl restart ecobpf\n", install.Config)
 	if o.sf.mockWatts == 0 {

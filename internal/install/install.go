@@ -24,6 +24,9 @@ const (
 	Calibration = "/etc/ecobpf/calibration.json"
 )
 
+// History is the folder systemd makes for the service, the only one it can write to.
+const History = "/var/lib/ecobpf"
+
 // Service is the unit's name for systemctl.
 const Service = "ecobpf.service"
 
@@ -80,8 +83,8 @@ func (h Host) Install(program string, settings map[string]string) error {
 	return nil
 }
 
-// Uninstall stops the service and removes the files Install and the calibration wrote.
-// It returns their names. Other files in the config folder are not touched.
+// Uninstall stops the service and removes the files that Install, the calibration and
+// the history wrote. It returns their names. Other files in the two folders are not touched.
 func (h Host) Uninstall() (removed []string, err error) {
 	if err := h.Systemctl("disable", "--quiet", "--now", Service); err != nil {
 		return nil, err
@@ -97,7 +100,17 @@ func (h Host) Uninstall() (removed []string, err error) {
 		}
 		removed = append(removed, f)
 	}
-	os.Remove(h.Path(filepath.Dir(Config))) // the folder goes only when it is empty
+	os.Remove(h.Path(filepath.Dir(Config)))    // a folder goes only when it is empty
+	os.Remove(h.Path(History + "/unfinished")) // left when the agent is killed while it writes
+	saved, _ := filepath.Glob(h.Path(History + "/*.json.gz"))
+	for _, f := range saved {
+		if err := os.Remove(f); err != nil {
+			return removed, err
+		}
+	}
+	if os.Remove(h.Path(History)) == nil {
+		removed = append(removed, fmt.Sprintf("%s (%d files)", History, len(saved)))
+	}
 	return removed, h.Systemctl("daemon-reload")
 }
 

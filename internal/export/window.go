@@ -79,25 +79,39 @@ func NewInterval(m Meta, res energy.Result) Interval {
 	return iv
 }
 
-// Select returns the intervals (oldest first, as Ring.Snapshot gives them) whose
-// midpoint lies within window of the end of the newest one. The midpoint rule makes
-// a 10 s window hold ten 1 s intervals even when interval lengths jitter.
-func Select(ivs []Interval, window time.Duration) []Interval {
+// Span is the time a request asks about: the last Window, or From..To if they are set.
+type Span struct {
+	Window   time.Duration
+	From, To time.Time
+}
+
+// Last is the span that ends with the newest interval.
+func Last(window time.Duration) Span { return Span{Window: window} }
+
+// Select returns the intervals of a span, out of ivs (oldest first, as Ring.Snapshot
+// gives them). An interval belongs to the span its midpoint lies in. That makes a 10 s
+// window hold ten 1 s intervals even when interval lengths jitter.
+func Select(ivs []Interval, span Span) []Interval {
 	if len(ivs) == 0 {
 		return nil
 	}
-	cut := ivs[len(ivs)-1].Time.Add(-window)
-	i := len(ivs)
-	for i > 0 {
-		iv := ivs[i-1]
-		mid := iv.Start.Add(iv.Time.Sub(iv.Start) / 2)
-		if !mid.After(cut) {
-			break
-		}
-		i--
+	from, to := span.From, span.To
+	if to.IsZero() {
+		to = ivs[len(ivs)-1].Time
+		from = to.Add(-span.Window)
 	}
-	return ivs[i:]
+	end := len(ivs)
+	for end > 0 && midpoint(ivs[end-1].Start, ivs[end-1].Time).After(to) {
+		end--
+	}
+	first := end
+	for first > 0 && midpoint(ivs[first-1].Start, ivs[first-1].Time).After(from) {
+		first--
+	}
+	return ivs[first:end]
 }
+
+func midpoint(start, end time.Time) time.Time { return start.Add(end.Sub(start) / 2) }
 
 // keep reports whether a process passes the filter.
 func keep(f api.Filter, pid uint32, comm string) bool {
@@ -106,8 +120,11 @@ func keep(f api.Filter, pid uint32, comm string) bool {
 
 // windowOf sums the window header over sel (already Select-ed). The invariant is
 // checked over all functions, whatever the filter.
-func windowOf(sel []Interval, window time.Duration, f api.Filter) api.Window {
-	w := api.Window{Seconds: window.Seconds(), Intervals: len(sel), Filter: f}
+func windowOf(sel []Interval, span Span, f api.Filter) api.Window {
+	w := api.Window{Seconds: span.Window.Seconds(), Intervals: len(sel), Filter: f}
+	if !span.To.IsZero() {
+		w.Seconds = span.To.Sub(span.From).Seconds()
+	}
 	if len(sel) == 0 {
 		w.InvariantOK = true
 		return w
@@ -150,9 +167,9 @@ func invariant(selfs []float64, unattributedJ, activeJ float64) (diffJ float64, 
 // Functions sums self and total joules per (pid, function) over the window and
 // returns them by self, then total, descending; n > 0 keeps the first n rows.
 // Percentages are of the window's shown energy. Comm and module are the newest seen.
-func Functions(ivs []Interval, window time.Duration, f api.Filter, n int) api.FunctionsResponse {
-	sel := Select(ivs, window)
-	resp := api.FunctionsResponse{Window: windowOf(sel, window, f), Functions: []api.Function{}}
+func Functions(ivs []Interval, span Span, f api.Filter, n int) api.FunctionsResponse {
+	sel := Select(ivs, span)
+	resp := api.FunctionsResponse{Window: windowOf(sel, span, f), Functions: []api.Function{}}
 	type key struct {
 		pid  uint32
 		name string
@@ -216,9 +233,9 @@ func addSat(a, b uint64) uint64 {
 
 // Processes sums joules per process over the window, by energy descending; n > 0
 // keeps the first n. Percentages are of the window's shown energy.
-func Processes(ivs []Interval, window time.Duration, f api.Filter, n int) api.ProcessesResponse {
-	sel := Select(ivs, window)
-	resp := api.ProcessesResponse{Window: windowOf(sel, window, f), Processes: []api.ProcessEnergy{}}
+func Processes(ivs []Interval, span Span, f api.Filter, n int) api.ProcessesResponse {
+	sel := Select(ivs, span)
+	resp := api.ProcessesResponse{Window: windowOf(sel, span, f), Processes: []api.ProcessEnergy{}}
 	idx := map[uint32]int{}
 	for _, iv := range sel {
 		for _, p := range iv.Processes {
@@ -256,9 +273,9 @@ func Processes(ivs []Interval, window time.Duration, f api.Filter, n int) api.Pr
 
 // Flame sums joules per folded stack (pid + frames root→leaf) over the window, by
 // energy descending. Over all processes Σ energy_j = Σ self = active − unattributed.
-func Flame(ivs []Interval, window time.Duration, f api.Filter) api.FlameResponse {
-	sel := Select(ivs, window)
-	resp := api.FlameResponse{Window: windowOf(sel, window, f), Stacks: []api.Stack{}}
+func Flame(ivs []Interval, span Span, f api.Filter) api.FlameResponse {
+	sel := Select(ivs, span)
+	resp := api.FlameResponse{Window: windowOf(sel, span, f), Stacks: []api.Stack{}}
 	type key struct {
 		pid  uint32
 		path string
@@ -297,9 +314,9 @@ func Flame(ivs []Interval, window time.Duration, f api.Filter) api.FlameResponse
 // Endpoints returns joules per request handler summed over a window: every stored
 // stack that passes the filter goes to the handler find picks in it, or to OtherJ
 // when it has none. Σ endpoints + OtherJ = the window's shown energy.
-func Endpoints(ivs []Interval, window time.Duration, f api.Filter, n int, find endpoint.Finder) api.EndpointsResponse {
-	sel := Select(ivs, window)
-	resp := api.EndpointsResponse{Window: windowOf(sel, window, f), Endpoints: []api.EndpointEnergy{}, Note: EndpointsNote}
+func Endpoints(ivs []Interval, span Span, f api.Filter, n int, find endpoint.Finder) api.EndpointsResponse {
+	sel := Select(ivs, span)
+	resp := api.EndpointsResponse{Window: windowOf(sel, span, f), Endpoints: []api.EndpointEnergy{}, Note: EndpointsNote}
 	type key struct {
 		pid    uint32
 		method string

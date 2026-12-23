@@ -1,0 +1,96 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/AkileshD/Eco-BPF-real-/internal/compare"
+)
+
+// The plan's check in small: after a restart, the function behind an earlier spike can
+// still be named, and its time can still be recorded.
+func TestHistoryAfterRestart(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "history")
+	energyEnv(t, &fakeSampler{batch: busyBatch()}, steps)
+	r := startServe(t, "-idle-watts", "0", "-history", dir)
+	r.waitSeq(t, 12)
+	from := time.Now().Add(-time.Second)
+	if out, _, code := runCLI("history", "-agent", r.base); code != 0 || !strings.Contains(out, "Nothing was saved in the last 24h") {
+		t.Errorf("history in the first minute: exit %d\n%s", code, out)
+	}
+	if code := r.finish(t); code != 0 || !strings.Contains(r.stdout.String(), "# history in "+dir+", at most 500 MB") {
+		t.Fatalf("serve: exit %d\n%s%s", code, r.stdout, r.stderr)
+	}
+
+	energyEnv(t, &fakeSampler{batch: busyBatch()}, steps)
+	r = startServe(t, "-idle-watts", "0", "-history", dir, "-history-mb", "3")
+	r.waitSeq(t, 1)
+	out, errOut, code := runCLI("history", "-agent", r.base+"/", "-window", "1h")
+	if code != 0 || !strings.Contains(out, "The last 1h0m0s: 0 minutes recorded, usually 20.0 W") || strings.Count(out, " W  ") < 2 {
+		t.Errorf("history: exit %d\n%s%s", code, out, errOut)
+	}
+	if out, _, code := runCLI("history", "-agent", r.base, "-json"); code != 0 || !strings.HasPrefix(out, `{"seconds":1.`) || !strings.Contains(out, `"cause":null`) {
+		t.Errorf("history -json: exit %d\n%s", code, out)
+	}
+	file := filepath.Join(t.TempDir(), "spike.json")
+	out, errOut, code = runCLI("record", "-agent", r.base, "-from", from.Format(time.RFC3339Nano), "-for", "1s", file)
+	if code != 0 || !strings.Contains(out, "Saved 1 s to "+file) || strings.Contains(out, "Keep the load running") {
+		t.Fatalf("record -from: exit %d\n%s%s", code, out, errOut)
+	}
+	if run, err := compare.Load(file); err != nil || run.Flame.Window.To.After(from.Add(1200*time.Millisecond)) || run.Flame.Count == 0 {
+		t.Errorf("the recorded past: %v, %+v", err, run.Flame.Window)
+	}
+	for want, args := range map[string][]string{
+		"has nothing of the 20s from":   {"record", "-agent", r.base, "-from", "2020-01-01 10:00", file},
+		"at most 30s at a time":         {"record", "-agent", r.base, "-from", "2020-01-01 10:00", "-for", "31s", file},
+		`want a time such as 07:34 or`:  {"record", "-from", "yesterday", file},
+		"-n and -window must be above ": {"history", "-n", "0"},
+	} {
+		if _, errOut, code := runCLI(args...); code == 0 || !strings.Contains(errOut, want) {
+			t.Errorf("%v: exit %d, want %q in\n%s", args, code, want, errOut)
+		}
+	}
+	if code := r.finish(t); code != 0 {
+		t.Errorf("serve exit %d\n%s", code, r.stderr)
+	}
+}
+
+func TestHistoryOff(t *testing.T) {
+	energyEnv(t, &fakeSampler{batch: busyBatch()}, steps)
+	r := startServe(t, "-idle-watts", "0")
+	if _, errOut, code := runCLI("history", "-agent", r.base); code != 1 || !strings.Contains(errOut, "start it with -history FOLDER") {
+		t.Errorf("history without one: exit %d\n%s", code, errOut)
+	}
+	r.finish(t)
+	file := filepath.Join(t.TempDir(), "file")
+	os.WriteFile(file, nil, 0o600)
+	if _, errOut, code := runCLI("serve", "-history", file); code != 1 || !strings.Contains(errOut, "history: ") {
+		t.Errorf("a file as the folder: exit %d\n%s", code, errOut)
+	}
+	if _, errOut, code := runCLI("serve", "-history-mb", "0"); code != 2 || !strings.Contains(errOut, "-history-mb must be >= 1") {
+		t.Errorf("no room at all: exit %d\n%s", code, errOut)
+	}
+}
+
+func TestParsePast(t *testing.T) {
+	zone := time.FixedZone("IST", 5*3600+1800)
+	now := time.Date(2027, 2, 13, 9, 30, 0, 0, zone)
+	for s, want := range map[string]time.Time{
+		"07:34":                time.Date(2027, 2, 13, 7, 34, 0, 0, zone),
+		"09:30:00":             now,
+		"09:31":                time.Date(2027, 2, 12, 9, 31, 0, 0, zone), // yesterday: it is not that late yet
+		"2027-02-10 23:59":     time.Date(2027, 2, 10, 23, 59, 0, 0, zone),
+		"2027-02-10 23:59:07":  time.Date(2027, 2, 10, 23, 59, 7, 0, zone),
+		"2027-02-13T04:00:00Z": now,
+	} {
+		if got, err := parsePast(s, now); err != nil || !got.Equal(want) {
+			t.Errorf("parsePast(%q) = %v, %v; want %v", s, got, err, want)
+		}
+	}
+	if _, err := parsePast("1h", now); err == nil {
+		t.Error("parsePast accepted 1h")
+	}
+}

@@ -26,16 +26,21 @@ func NewClient(baseURL string) *Client {
 // Query selects a window and filters. Zero values mean the server defaults
 // (DefaultWindow, all processes, DefaultN rows).
 type Query struct {
-	Window time.Duration
-	PID    uint32
-	Comm   string
-	N      int // /functions, /processes and /endpoints; ignored by /flame
+	Window   time.Duration
+	From, To time.Time // a time in the past, instead of Window
+	PID      uint32
+	Comm     string
+	N        int // /functions, /processes and /endpoints; ignored by /flame
 }
 
 func (q Query) values() url.Values {
 	v := url.Values{}
 	if q.Window > 0 {
 		v.Set("window", q.Window.String())
+	}
+	if !q.To.IsZero() {
+		v.Set("from", q.From.Format(time.RFC3339Nano))
+		v.Set("to", q.To.Format(time.RFC3339Nano))
 	}
 	if q.PID != 0 {
 		v.Set("pid", strconv.FormatUint(uint64(q.PID), 10))
@@ -82,6 +87,13 @@ func (c *Client) Flame(ctx context.Context, q Query) (FlameResponse, error) {
 func (c *Client) Endpoints(ctx context.Context, q Query) (EndpointsResponse, error) {
 	var r EndpointsResponse
 	return r, c.get(ctx, PathEndpoints, q.values(), &r)
+}
+
+// History returns the summaries of the minutes saved in a window (DefaultHistory if none
+// is given) or between two times.
+func (c *Client) History(ctx context.Context, q Query) (HistoryResponse, error) {
+	var r HistoryResponse
+	return r, c.get(ctx, PathHistory, q.values(), &r)
 }
 
 // Health returns the agent's configuration and the newest interval's health.

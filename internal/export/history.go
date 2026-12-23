@@ -1,0 +1,426 @@
+package export
+
+import (
+	"bytes"
+	"cmp"
+	"compress/gzip"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/AkileshD/Eco-BPF-real-/internal/api"
+	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
+	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
+	"github.com/AkileshD/Eco-BPF-real-/internal/owner"
+	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
+)
+
+// History keeps every interval on disk for as long as its size limit allows, so a past
+// spike can still be looked at after a restart (S28).
+//
+// It writes one file a minute. A minute of stacks is mostly the same names again and
+// again, so a table of names plus gzip makes it small. A file holds two JSON values
+// (zcat shows them): the minute's summary, which is all that /history reads, and what
+// went into the attribution of each interval. Reading an interval back runs the same
+// code as the live agent, so the joules are the same.
+//
+// A crash loses at most the minute that was not on disk yet.
+type History struct {
+	dir   string
+	limit int64
+
+	mu     sync.Mutex
+	files  []historyFile // oldest first
+	used   int64
+	minute *minute // being collected
+	err    error   // why the last minute could not be saved
+}
+
+// historyFile is one saved minute. Its name is the time it starts at, in UTC.
+type historyFile struct {
+	name  string
+	start time.Time
+	size  int64
+}
+
+const (
+	historyName  = "20060102T150405.000Z.json.gz"
+	historyDraft = "unfinished" // becomes a historyFile once it is written
+	historyTop   = 10           // functions in a summary
+)
+
+// OpenHistory uses dir for the history, and never more than limit bytes of it. It keeps
+// what an earlier run saved there.
+func OpenHistory(dir string, limit int64) (*History, error) {
+	h := &History{dir: dir, limit: limit, minute: newMinute()}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(dir) // sorted by name, so by time
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		start, notOurs := time.Parse(historyName, e.Name())
+		info, err := e.Info()
+		if notOurs != nil || err != nil {
+			continue
+		}
+		h.files = append(h.files, historyFile{e.Name(), start, onDisk(info.Size())})
+		h.used += onDisk(info.Size())
+	}
+	// Find out now, not in a minute, whether the folder can be written.
+	draft := filepath.Join(dir, historyDraft)
+	if err := os.WriteFile(draft, nil, 0o600); err != nil {
+		return nil, err
+	}
+	return h, errors.Join(os.Remove(draft), h.makeRoom(0))
+}
+
+// Add takes one interval. res must come from energy.Compute with zero Options. The file
+// is written once the minute is full.
+func (h *History) Add(m Meta, res energy.Result) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.minute.add(m, res)
+	if h.minute.summary.Seconds < 60 {
+		return nil
+	}
+	return h.save()
+}
+
+// Close writes the last minute, full or not.
+func (h *History) Close() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.save()
+}
+
+// save writes the collected minute and starts the next one. A minute that can't be
+// written is lost: keeping it would only fill the memory instead of the disk.
+func (h *History) save() error {
+	if len(h.minute.Intervals) == 0 {
+		return nil
+	}
+	var b bytes.Buffer
+	z := gzip.NewWriter(&b)
+	enc := json.NewEncoder(z)
+	h.err = errors.Join(enc.Encode(h.minute.finish()), enc.Encode(h.minute), z.Close())
+	if h.err == nil {
+		h.err = h.write(h.minute.summary.From, b.Bytes())
+	}
+	h.minute = newMinute()
+	return h.err
+}
+
+// write makes room first, so the folder stays under the limit all the time.
+func (h *History) write(start time.Time, data []byte) error {
+	f := historyFile{start.UTC().Format(historyName), start, onDisk(int64(len(data)))}
+	if f.size > h.limit {
+		return fmt.Errorf("a minute of history needs %d bytes, and the limit is %d", f.size, h.limit)
+	}
+	if err := h.makeRoom(f.size); err != nil {
+		return err
+	}
+	draft := filepath.Join(h.dir, historyDraft)
+	if err := writeSynced(draft, data); err != nil {
+		os.Remove(draft)
+		return err
+	}
+	if err := os.Rename(draft, filepath.Join(h.dir, f.name)); err != nil {
+		return err
+	}
+	h.files = append(h.files, f)
+	h.used += f.size
+	return nil
+}
+
+// makeRoom deletes the oldest minutes until size more bytes fit.
+func (h *History) makeRoom(size int64) error {
+	for len(h.files) > 0 && h.used+size > h.limit {
+		oldest := h.files[0]
+		if err := os.Remove(filepath.Join(h.dir, oldest.name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		h.files = h.files[1:]
+		h.used -= oldest.size
+	}
+	return nil
+}
+
+// Between returns the intervals of a time span, oldest first, by the same rule as Select.
+func (h *History) Between(from, to time.Time) ([]Interval, error) {
+	h.mu.Lock()
+	files, unsaved := h.overlapping(from, to), *h.minute // its slices only ever grow
+	h.mu.Unlock()
+	var out []Interval
+	for _, f := range files {
+		var m minute
+		err := h.read(f, &m.summary, &m)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // it made room for a new minute just now
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m.between(from, to)...)
+	}
+	return append(out, unsaved.between(from, to)...), nil
+}
+
+// Minutes returns the summaries of the saved minutes of a time span, oldest first, and
+// how many files could not be read.
+func (h *History) Minutes(from, to time.Time) (minutes []api.HistoryMinute, unreadable int) {
+	h.mu.Lock()
+	files := h.overlapping(from, to)
+	h.mu.Unlock()
+	minutes = []api.HistoryMinute{}
+	for _, f := range files {
+		var s api.HistoryMinute
+		err := h.read(f, &s, nil)
+		switch {
+		case errors.Is(err, fs.ErrNotExist): // it made room for a new minute just now
+		case err != nil:
+			unreadable++
+		case s.To.After(from):
+			minutes = append(minutes, s)
+		}
+	}
+	return minutes, unreadable
+}
+
+// overlapping returns the files that can hold intervals between from and to. A name only
+// says when a minute starts, so it ends no later than where the next one starts.
+func (h *History) overlapping(from, to time.Time) []historyFile {
+	var out []historyFile
+	for i, f := range h.files {
+		if f.start.Before(to) && (i+1 == len(h.files) || h.files[i+1].start.After(from)) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// read reads a file's summary and, unless m is nil, the minute itself.
+func (h *History) read(f historyFile, summary *api.HistoryMinute, m *minute) error {
+	file, err := os.Open(filepath.Join(h.dir, f.name))
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	z, err := gzip.NewReader(file)
+	if err == nil {
+		dec := json.NewDecoder(z)
+		err = dec.Decode(summary)
+		if err == nil && m != nil {
+			err = dec.Decode(m)
+			if err == nil {
+				_, err = io.Copy(io.Discard, z) // reaches gzip's checksum
+			}
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", file.Name(), err)
+	}
+	return nil
+}
+
+// Health describes the history for /health.
+func (h *History) Health() *api.HistoryHealth {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := &api.HistoryHealth{LimitBytes: h.limit, UsedBytes: h.used, Minutes: len(h.files)}
+	if len(h.files) > 0 {
+		oldest := h.files[0].start
+		out.Oldest = &oldest
+	}
+	if h.err != nil {
+		out.LastError = h.err.Error()
+	}
+	return out
+}
+
+// minute is what a history file holds behind its summary.
+type minute struct {
+	Names     [][2]string     `json:"names"`     // every function once, and the file it is in
+	Stacks    []savedStack    `json:"stacks"`    // every stack once
+	Intervals []savedInterval `json:"intervals"` // oldest first
+
+	summary api.HistoryMinute
+	names   map[[2]string]int // number in Names
+	stacks  map[string]int    // number in Stacks
+	joules  []float64         // of each stack, over the minute
+}
+
+type savedStack struct {
+	PID    uint32 `json:"pid"`
+	Comm   string `json:"comm"`
+	Frames []int  `json:"frames"` // numbers in Names, root first
+}
+
+// savedInterval is what energy.Compute needs to work the interval out again.
+type savedInterval struct {
+	Seq       uint64      `json:"seq"`
+	Start     time.Time   `json:"start"`
+	End       time.Time   `json:"end"`
+	PackageUJ uint64      `json:"package_uj"`
+	IdleWatts float64     `json:"idle_watts"`
+	Event     string      `json:"event"`
+	Source    string      `json:"source"`
+	CPUs      int         `json:"cpus"`
+	Health    api.Health  `json:"health"`
+	Stacks    [][2]uint64 `json:"stacks"` // number in minute.Stacks, sample weight
+}
+
+func newMinute() *minute {
+	return &minute{names: map[[2]string]int{}, stacks: map[string]int{}}
+}
+
+func (m *minute) add(meta Meta, res energy.Result) {
+	start := meta.End.Add(-meta.Dt)
+	s := &m.summary
+	if len(m.Intervals) == 0 {
+		s.From = start
+	}
+	s.To = meta.End
+	s.PackageJ += res.PackageJ
+	s.ActiveJ += res.ActiveJ
+	if secs := meta.Dt.Seconds(); secs > 0 {
+		s.Seconds += secs
+		s.PeakWatts = max(s.PeakWatts, res.PackageJ/secs)
+	}
+
+	type function struct {
+		pid  uint32
+		name string
+	}
+	module := make(map[function]string, len(res.Rows))
+	for _, r := range res.Rows {
+		module[function{r.PID, r.Function}] = r.Module
+	}
+	comm := make(map[uint32]string, len(res.Processes))
+	for _, p := range res.Processes {
+		comm[p.PID] = p.Comm
+	}
+	iv := savedInterval{
+		Seq: meta.Seq, Start: start, End: meta.End, PackageUJ: uint64(res.Report.PackageUJ), IdleWatts: meta.IdleWatts,
+		Event: meta.Event, Source: meta.Source, CPUs: meta.CPUs, Health: meta.Health,
+		Stacks: make([][2]uint64, 0, len(res.Report.Stacks)),
+	}
+	for _, st := range res.Report.Stacks {
+		key := strconv.Itoa(int(st.TGID)) + "\x00" + comm[st.TGID] + "\x00" + strings.Join(st.Frames, "\x00")
+		n, seen := m.stacks[key]
+		if !seen {
+			n = len(m.Stacks)
+			m.stacks[key] = n
+			frames := make([]int, len(st.Frames))
+			for i, f := range st.Frames {
+				frames[i] = m.name([2]string{f, module[function{st.TGID, f}]})
+			}
+			m.Stacks = append(m.Stacks, savedStack{st.TGID, comm[st.TGID], frames})
+			m.joules = append(m.joules, 0)
+		}
+		m.joules[n] += st.EnergyUJ / 1e6
+		iv.Stacks = append(iv.Stacks, [2]uint64{uint64(n), st.Weight})
+	}
+	m.Intervals = append(m.Intervals, iv)
+}
+
+// name returns the number of a function in Names.
+func (m *minute) name(function [2]string) int {
+	n, seen := m.names[function]
+	if !seen {
+		n = len(m.Names)
+		m.names[function] = n
+		m.Names = append(m.Names, function)
+	}
+	return n
+}
+
+// finish adds the functions that used the most to the summary. A stack counts for the
+// program's own function in it, like in `ecobpf compare`: "runtime.mallocgc" says little.
+func (m *minute) finish() api.HistoryMinute {
+	stacks := make([]api.Stack, len(m.Stacks))
+	for i, s := range m.Stacks {
+		stacks[i] = api.Stack{Comm: s.Comm, EnergyJ: m.joules[i]}
+		for _, f := range s.Frames {
+			stacks[i].Frames = append(stacks[i].Frames, m.Names[f][0])
+		}
+	}
+	programs := owner.LearnAll(stacks)
+	joules := map[[2]string]float64{}
+	for _, s := range stacks {
+		function, _, _ := programs[s.Comm].Of(s.Frames)
+		joules[[2]string{s.Comm, function}] += s.EnergyJ
+	}
+	m.summary.Functions = []api.HistoryFunction{}
+	for f, j := range joules {
+		m.summary.Functions = append(m.summary.Functions, api.HistoryFunction{Comm: f[0], Function: f[1], EnergyJ: j})
+	}
+	slices.SortFunc(m.summary.Functions, func(a, b api.HistoryFunction) int {
+		return cmp.Or(cmp.Compare(b.EnergyJ, a.EnergyJ), cmp.Compare(a.Comm, b.Comm), cmp.Compare(a.Function, b.Function))
+	})
+	m.summary.Functions = m.summary.Functions[:min(historyTop, len(m.summary.Functions))]
+	return m.summary
+}
+
+// between works the minute's intervals out again that lie in a time span.
+func (m *minute) between(from, to time.Time) []Interval {
+	// The symbolizer turns an address into a name. Here, name n has the 16 addresses
+	// from 16n on, and a stack uses the one in the middle.
+	symbols := make([]symbol.StaticSym, len(m.Names))
+	for n, f := range m.Names {
+		symbols[n] = symbol.StaticSym{Addr: 16 * uint64(n), Size: 16, Name: f[0], Module: f[1]}
+	}
+	names := symbol.NewStatic(symbols)
+	users := make([][]uint64, len(m.Stacks))
+	for i, s := range m.Stacks {
+		for _, n := range slices.Backward(s.Frames) { // a sample has the leaf first
+			users[i] = append(users[i], 16*uint64(n)+8)
+		}
+	}
+
+	var out []Interval
+	for _, iv := range m.Intervals {
+		if mid := midpoint(iv.Start, iv.End); !mid.After(from) || mid.After(to) {
+			continue
+		}
+		comm := map[uint32]string{}
+		samples := make([]attrib.Sample, len(iv.Stacks))
+		for i, s := range iv.Stacks {
+			stack := m.Stacks[s[0]]
+			comm[stack.PID] = stack.Comm
+			samples[i] = attrib.Sample{TGID: stack.PID, User: users[s[0]], Weight: s[1]}
+		}
+		res := energy.Compute(energy.Input{
+			Start: iv.Start, End: iv.End, PackageUJ: iv.PackageUJ, IdleWatts: iv.IdleWatts, Samples: samples,
+		}, names, func(pid uint32) string { return comm[pid] }, energy.Options{})
+		out = append(out, NewInterval(Meta{
+			Seq: iv.Seq, End: iv.End, Dt: iv.End.Sub(iv.Start), Event: iv.Event, Source: iv.Source, CPUs: iv.CPUs,
+			IdleWatts: iv.IdleWatts, Health: iv.Health,
+		}, res))
+	}
+	return out
+}
+
+// onDisk is the room a file takes: file systems hand it out in blocks of 4 KiB.
+func onDisk(size int64) int64 { return (size + 4095) &^ 4095 }
+
+// writeSynced writes a file and waits until it is on the disk.
+func writeSynced(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	return errors.Join(err, f.Sync(), f.Close())
+}

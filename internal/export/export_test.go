@@ -137,25 +137,32 @@ var t0 = time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 
 // scripted returns interval seq (1-based): 1 s long, package 10 + seq J, idle 2 W,
 // busyloop hot:warm = 7:3 and a web service with some kernel time.
-func scripted(seq int) Interval {
-	samples := []attrib.Sample{
+func scripted(seq int) Interval { return NewInterval(resultOf(scriptedInput(seq))) }
+
+func scriptedInput(seq int) (_ int, pkgUJ uint64, idleW float64, samples []attrib.Sample) {
+	samples = []attrib.Sample{
 		{TGID: 42, PID: 42, User: []uint64{aHot + 0x10, aRound + 0x21, aMain + 0x31}, Weight: 700},
 		{TGID: 42, PID: 42, User: []uint64{aWarm + 0x10, aRound + 0x41, aMain + 0x31}, Weight: 300},
 		{TGID: 43, PID: 43, User: []uint64{aHash + 0x80, aHandler + 0x15, aServe + 0x22}, Weight: uint64(100 * seq)},
 		{TGID: 43, PID: 44, User: []uint64{aHandler + 0x40, aServe + 0x22}, Kernel: []uint64{aKern}, Weight: 100},
 	}
-	return intervalOf(seq, uint64(10+seq)*1_000_000, 2, samples)
+	return seq, uint64(10+seq) * 1_000_000, 2, samples
 }
 
 func intervalOf(seq int, pkgUJ uint64, idleW float64, samples []attrib.Sample) Interval {
+	return NewInterval(resultOf(seq, pkgUJ, idleW, samples))
+}
+
+// resultOf is what the collector has after interval seq.
+func resultOf(seq int, pkgUJ uint64, idleW float64, samples []attrib.Sample) (Meta, energy.Result) {
 	end := t0.Add(time.Duration(seq) * time.Second)
 	res := energy.Compute(energy.Input{
 		Start: end.Add(-time.Second), End: end, PackageUJ: pkgUJ, IdleWatts: idleW, Samples: samples,
 	}, scriptSym, scriptComm, energy.Options{})
-	return NewInterval(Meta{
+	return Meta{
 		Seq: uint64(seq), End: end, Dt: time.Second, Event: "cycles", Source: "script", CPUs: 2,
 		IdleWatts: idleW, Health: api.Health{CPUSamples: 99, Idle: 1},
-	}, res)
+	}, res
 }
 
 func scriptedRun(n int) []Interval {
@@ -214,12 +221,12 @@ func TestSelect(t *testing.T) {
 		{499 * time.Millisecond, 20, 0},  // newest midpoint is 500 ms before the end
 		{time.Hour, 1, 20},
 	} {
-		sel := Select(ivs, tc.window)
+		sel := Select(ivs, Last(tc.window))
 		if len(sel) != tc.n || (tc.n > 0 && int(sel[0].Seq) != tc.first) {
 			t.Errorf("window %v: %d intervals from %v, want %d from %d", tc.window, len(sel), firstSeq(sel), tc.n, tc.first)
 		}
 	}
-	if Select(nil, time.Second) != nil {
+	if Select(nil, Last(time.Second)) != nil {
 		t.Error("Select(nil) != nil")
 	}
 
@@ -231,7 +238,7 @@ func TestSelect(t *testing.T) {
 		end = end.Add(dt)
 		jit = append(jit, Interval{Interval: api.Interval{Seq: uint64(i), Time: end}, Start: end.Add(-dt)})
 	}
-	if n := len(Select(jit, 10*time.Second)); n != 10 {
+	if n := len(Select(jit, Last(10*time.Second))); n != 10 {
 		t.Errorf("jittered: %d intervals in 10 s, want 10", n)
 	}
 }
@@ -247,7 +254,7 @@ func firstSeq(s []Interval) any {
 
 func TestFunctionsWindow(t *testing.T) {
 	ivs := scriptedRun(5)
-	r := Functions(ivs, 2*time.Second, api.Filter{}, 0) // seq 4 and 5
+	r := Functions(ivs, Last(2*time.Second), api.Filter{}, 0) // seq 4 and 5
 	w := r.Window
 	if w.Intervals != 2 || w.FirstSeq != 4 || w.LastSeq != 5 || !w.From.Equal(t0.Add(3*time.Second)) || !w.To.Equal(t0.Add(5*time.Second)) || w.Seconds != 2 {
 		t.Errorf("window: %+v", w)
@@ -292,7 +299,7 @@ func TestFunctionsWindow(t *testing.T) {
 	}
 
 	// n cut keeps Count; filters change rows and percentages, not the split.
-	r = Functions(ivs, 2*time.Second, api.Filter{Comm: "webapp"}, 2)
+	r = Functions(ivs, Last(2*time.Second), api.Filter{Comm: "webapp"}, 2)
 	if r.Count != 4 || len(r.Functions) != 2 || r.Functions[0].PID != 43 || r.Window.Filter.Comm != "webapp" {
 		t.Errorf("webapp: count %d rows %+v", r.Count, r.Functions)
 	}
@@ -300,41 +307,41 @@ func TestFunctionsWindow(t *testing.T) {
 		t.Errorf("webapp window: %+v", r.Window)
 	}
 	var pct float64
-	for _, f := range Functions(ivs, 2*time.Second, api.Filter{PID: 43}, 0).Functions {
+	for _, f := range Functions(ivs, Last(2*time.Second), api.Filter{PID: 43}, 0).Functions {
 		pct += f.SelfPct
 	}
 	if !near(pct, 100) {
 		t.Errorf("pid 43 self%% sums to %v", pct)
 	}
-	if r := Functions(ivs, time.Hour, api.Filter{PID: 7}, 0); r.Count != 0 || len(r.Functions) != 0 || r.Window.ShownJ != 0 || r.Window.Intervals != 5 {
+	if r := Functions(ivs, Last(time.Hour), api.Filter{PID: 7}, 0); r.Count != 0 || len(r.Functions) != 0 || r.Window.ShownJ != 0 || r.Window.Intervals != 5 {
 		t.Errorf("unknown pid: %+v", r)
 	}
 }
 
 func TestEmptyWindow(t *testing.T) {
 	for name, w := range map[string]api.Window{
-		"functions": Functions(nil, time.Second, api.Filter{}, 10).Window,
-		"processes": Processes(nil, time.Second, api.Filter{}, 10).Window,
-		"flame":     Flame(nil, time.Second, api.Filter{}).Window,
+		"functions": Functions(nil, Last(time.Second), api.Filter{}, 10).Window,
+		"processes": Processes(nil, Last(time.Second), api.Filter{}, 10).Window,
+		"flame":     Flame(nil, Last(time.Second), api.Filter{}).Window,
 	} {
 		if w.Intervals != 0 || !w.InvariantOK || w.ActiveJ != 0 {
 			t.Errorf("%s: %+v", name, w)
 		}
 	}
-	if r := Functions(nil, time.Second, api.Filter{}, 10); r.Functions == nil {
+	if r := Functions(nil, Last(time.Second), api.Filter{}, 10); r.Functions == nil {
 		t.Error("functions is nil (would be JSON null)")
 	}
-	if r := Processes(nil, time.Second, api.Filter{}, 10); r.Processes == nil {
+	if r := Processes(nil, Last(time.Second), api.Filter{}, 10); r.Processes == nil {
 		t.Error("processes is nil")
 	}
-	if r := Flame(nil, time.Second, api.Filter{}); r.Stacks == nil {
+	if r := Flame(nil, Last(time.Second), api.Filter{}); r.Stacks == nil {
 		t.Error("stacks is nil")
 	}
 }
 
 func TestProcessesWindow(t *testing.T) {
 	ivs := scriptedRun(3)
-	r := Processes(ivs, time.Hour, api.Filter{}, 0)
+	r := Processes(ivs, Last(time.Hour), api.Filter{}, 0)
 	// busyloop: 1000/Σw of each active (10, 11 + ... ): seq s has active 8+s, Σw 1100+100s.
 	var busy, web float64
 	for s := 1; s <= 3; s++ {
@@ -348,17 +355,17 @@ func TestProcessesWindow(t *testing.T) {
 	if !near(r.Processes[0].Pct+r.Processes[1].Pct, 100) {
 		t.Errorf("pct: %+v", r.Processes)
 	}
-	if r := Processes(ivs, time.Hour, api.Filter{}, 1); r.Count != 2 || len(r.Processes) != 1 {
+	if r := Processes(ivs, Last(time.Hour), api.Filter{}, 1); r.Count != 2 || len(r.Processes) != 1 {
 		t.Errorf("n=1: %+v", r)
 	}
-	if r := Processes(ivs, time.Hour, api.Filter{PID: 43}, 0); len(r.Processes) != 1 || !near(r.Processes[0].Pct, 100) {
+	if r := Processes(ivs, Last(time.Hour), api.Filter{PID: 43}, 0); len(r.Processes) != 1 || !near(r.Processes[0].Pct, 100) {
 		t.Errorf("pid 43: %+v", r)
 	}
 }
 
 func TestFlameWindow(t *testing.T) {
 	ivs := scriptedRun(4)
-	r := Flame(ivs, time.Hour, api.Filter{})
+	r := Flame(ivs, Last(time.Hour), api.Filter{})
 	if r.Count != 4 || len(r.Stacks) != 4 {
 		t.Fatalf("stacks: %+v", r.Stacks)
 	}
@@ -366,11 +373,11 @@ func TestFlameWindow(t *testing.T) {
 	if top.PID != 42 || top.Comm != "busyloop" || strings.Join(top.Frames, ";") != "main.main;main.round;main.hot" {
 		t.Errorf("top stack: %+v", top)
 	}
-	hot := Functions(ivs, time.Hour, api.Filter{}, 0).Functions[0]
+	hot := Functions(ivs, Last(time.Hour), api.Filter{}, 0).Functions[0]
 	if !near(top.EnergyJ, hot.SelfJ) {
 		t.Errorf("hot stack %v J, main.hot self %v J", top.EnergyJ, hot.SelfJ)
 	}
-	r = Flame(ivs, time.Hour, api.Filter{Comm: "webapp"})
+	r = Flame(ivs, Last(time.Hour), api.Filter{Comm: "webapp"})
 	if r.Count != 2 || r.Stacks[0].PID != 43 {
 		t.Errorf("webapp flame: %+v", r.Stacks)
 	}
@@ -401,25 +408,25 @@ func TestWindowInvariantRandom(t *testing.T) {
 		end := 1 + rng.Intn(len(ivs))
 		window := time.Duration(1+rng.Intn(150)) * time.Second
 		part := ivs[:end]
-		fr := Functions(part, window, api.Filter{}, 0)
+		fr := Functions(part, Last(window), api.Filter{}, 0)
 		w := fr.Window
 		if !w.InvariantOK {
 			t.Fatalf("window invariant flagged: %+v", w)
 		}
 		var active, self, procs, stacks float64
-		for _, iv := range Select(part, window) {
+		for _, iv := range Select(part, Last(window)) {
 			active += iv.ActiveJ
 		}
 		for _, f := range fr.Functions {
 			self += f.SelfJ
 		}
-		for _, p := range Processes(part, window, api.Filter{}, 0).Processes {
+		for _, p := range Processes(part, Last(window), api.Filter{}, 0).Processes {
 			procs += p.EnergyJ
 		}
-		for _, s := range Flame(part, window, api.Filter{}).Stacks {
+		for _, s := range Flame(part, Last(window), api.Filter{}).Stacks {
 			stacks += s.EnergyJ
 		}
-		ep := Endpoints(part, window, api.Filter{}, 0, endpoint.GoHTTP{})
+		ep := Endpoints(part, Last(window), api.Filter{}, 0, endpoint.GoHTTP{})
 		endpoints := ep.OtherJ
 		for _, e := range ep.Endpoints {
 			endpoints += e.EnergyJ
