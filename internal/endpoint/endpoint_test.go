@@ -35,6 +35,13 @@ func TestGoHTTP(t *testing.T) {
 			"net/http.HandlerFunc.ServeHTTP", "net/http.StripPrefix.func1", "net/http.(*fileHandler).ServeHTTP",
 			"net/http.serveFile", "net/http.serveContent",
 		), "net/http.(*fileHandler).ServeHTTP", true},
+		{"file server over HTTP/2, Go 1.27", []string{
+			"runtime.goexit", "net/http/internal/http2.(*serverConn).processHeaders.gowrap1", "net/http/internal/http2.(*serverConn).runHandler",
+			"net/http.serverHandler.ServeHTTP", "net/http.(*fileHandler).ServeHTTP", "net/http.serveContent", "net/http/internal/http2.(*responseWriter).Write",
+		}, "net/http.(*fileHandler).ServeHTTP", true},
+		{"the HTTP/2 connection itself", []string{
+			"runtime.goexit", "net/http/internal/http2.(*serverConn).serve", "net/http/internal/http2.(*serverConn).processFrame",
+		}, "", false},
 		{"kernel leaf right after dispatch", stack("net/http.HandlerFunc.ServeHTTP", "[kernel]"), "net/http.HandlerFunc.ServeHTTP", true},
 		{"handler above a kernel leaf", stack("net/http.HandlerFunc.ServeHTTP", "main.upload", "syscall.Syscall", "[kernel]"), "main.upload", true},
 		{"go-statement wrapper skipped", stack("net/http.HandlerFunc.ServeHTTP", "main.serve.gowrap1", "main.work"), "main.work", true},

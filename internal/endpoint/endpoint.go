@@ -46,6 +46,7 @@ var Default Finder = Finders{Caddy{}, GoHTTP{}}
 // into their method. If only closures follow, the first closure is the handler (an
 // inline func handler). If only net/http follows (http.FileServer), the dispatch
 // frame itself is. Pseudo-frames ("[kernel]", "[unknown] ...") end the search.
+// Since Go 1.27 the HTTP/2 part of net/http is in net/http/internal/http2.
 type GoHTTP struct{}
 
 // closure matches Go's names for closures and go-statement wrappers:
@@ -69,7 +70,7 @@ func (GoHTTP) Handler(frames []string) (string, bool) {
 			break
 		}
 		f = strings.TrimSuffix(f, "-fm")
-		if strings.HasPrefix(f, "net/http.") {
+		if strings.HasPrefix(f, "net/http.") || strings.HasPrefix(f, "net/http/internal/") {
 			continue
 		}
 		if closure.MatchString(f) {

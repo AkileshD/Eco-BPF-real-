@@ -82,7 +82,8 @@ func TestBackground(t *testing.T) {
 func TestKind(t *testing.T) {
 	for in, want := range map[string]string{
 		"runtime.gcBgMarkWorker": Collector, "runtime.bgsweep": Collector, "runtime.mcall": Runtime, "runtime.mstart": Runtime,
-		"net/http.(*conn).serve": HTTP, "golang.org/x/net/http2.(*serverConn).serve": HTTP, "database/sql.(*DB).connectionOpener": Library,
+		"net/http.(*conn).serve": HTTP, "golang.org/x/net/http2.(*serverConn).serve": HTTP, "net/http/internal/http2.(*serverConn).serve": HTTP,
+		"net/http/httputil.(*ReverseProxy).copyBuffer": Library, "database/sql.(*DB).connectionOpener": Library,
 		"[kernel]": Kernel, "[unknown] libc.so.6+0x1": Unnamed, "[unknown]": Unnamed,
 	} {
 		if got := Kind(in); got != want {

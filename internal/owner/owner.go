@@ -143,7 +143,7 @@ func Kind(function string) string {
 		return Collector
 	case strings.HasPrefix(function, "runtime."):
 		return Runtime
-	case strings.HasPrefix(function, "net/http."), strings.HasPrefix(function, "golang.org/x/net/http2."):
+	case httpServer.MatchString(function):
 		return HTTP
 	}
 	return Library
@@ -208,6 +208,7 @@ func repository(pkg string) string {
 var (
 	nameless     = regexp.MustCompile(`(\.(func|gowrap|deferwrap)\d+(\.\d+)*|-range\d+|-fm)$`) // how Go calls them
 	collector    = regexp.MustCompile(`^runtime\.(gc|bgsweep|bgscavenge|forcegc|runfin|runFin|runCleanups)`)
+	httpServer   = regexp.MustCompile(`^(net/http\.|net/http/internal/|golang\.org/x/net/http2\.)`) // HTTP/2 has moved around
 	codeHost     = regexp.MustCompile(`^(github|gitlab|bitbucket)\.`)
 	libraryCrate = regexp.MustCompile(`^<?(std|core|alloc)::|^__rust_`) // Rust's standard library
 )
