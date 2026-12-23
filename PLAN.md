@@ -4,7 +4,7 @@ Two tracks, two machines:
 - **U = userspace** (fully testable with mocks) · **K = kernel/hardware** (needs real RAPL/PMU to finish)
 - **Machine** says where a session runs: `Mac`, `Victus` or `Either`. Anything that needs real joules (Compare winner, RAPL checks, the fallback recording) is `Victus`. Both machines run their own Claude Code sessions in parallel under CLAUDE.md's "Two machines" rule.
 
-The Victus fixes the hardware bugs it finds itself (VICTUS.md §5); nothing is sent back to the Mac for fixing. Hardware checks for sessions done on the Mac are Victus tasks, one file each in `victus/tasks/` (V1–V14). Progress is not tracked in this table: each machine records its Done entries in its own `state/<machine>.md`, so this file changes only when the plan changes.
+The Victus fixes the hardware bugs it finds itself (VICTUS.md §5); nothing is sent back to the Mac for fixing. Hardware checks for sessions done on the Mac are Victus tasks, one file each in `victus/tasks/` (V1–V16). Progress is not tracked in this table: each machine records its Done entries in its own `state/<machine>.md`, so this file changes only when the plan changes.
 
 | S | Track | Machine | Milestone | Scope | Done when | Victus task |
 |---|---|---|---|---|---|---|
@@ -19,7 +19,7 @@ The Victus fixes the hardware bugs it finds itself (VICTUS.md §5); nothing is s
 | S8b | U | Mac (done) | M4 | **Staff Room** (hidden admin page in On Campus; crest clicked 5×; local demo only): variant registry (key functions ship as 2–3 compiled-in versions, picked at call time; search ranking Naive / Optimized / Cached, report builder Row-by-row / Batched; live swap, no restart); knobs (bcrypt cost 8–14, search result count, report size class/college); traffic control (start/stop built-in load, number of fake users, action mix); data size (reseed 500 / 5,000 / 50,000 students); Compare (two variants, ~20 s each under identical load, after a settling window, joules per request side by side + winner). Joules read-only from the EcoBPF API (behind a client interface; mock until S10). Load generator `demo/loadgen`: fake students log in, search, mark attendance; a teacher pulls reports; adjustable intensity; CLI + Staff Room. If time is short: cut data size first, then knobs | A variant swap and a Compare run work on the Mac with mock joules | V9 (Compare winner on real joules) |
 | S9 | K | Mac (done) | M3 | `ecobpf energy`: sampler + RAPL + attrib per interval; table + `--json` | Invariant checked at runtime (warn if violated) | V6 |
 | S10 | U | Mac (done) | M5 | `serve`: JSON API under `/api/v1` (`intervals`, `functions`, `processes`, `flame`, `endpoints`, `health`) + ring buffer of last N intervals; mock-driven mode for Mac; read-only Go client (`internal/api`) | API returns mock data on Mac | V8 |
-| V1–V15 | K | **Victus** | M1–M5 | The Victus tasks in `victus/tasks/` (fast path: `sudo scripts/victus.sh`): run each on the hardware, fix what fails (RAPL, sampler, symbolizer, Compare), verify | Every task passes on the Victus with no mock watts; results in `state/victus.md` → "Victus results" | (are the tasks) |
+| V1–V16 | K | **Victus** | M1–M5 | The Victus tasks in `victus/tasks/` (fast path: `sudo scripts/victus.sh`): run each on the hardware, fix what fails (RAPL, sampler, symbolizer, Compare), verify | Every task passes on the Victus with no mock watts; results in `state/victus.md` → "Victus results" | (are the tasks) |
 | S11 | U | Mac (done) | M5 | Dashboard, as in "S11 dashboard design" below (replaces all older layout notes) | All six tabs work against `ecobpf serve -mock-watts 15` (or the real agent); theme toggle; 1 s refresh; flamegraph zoom/hover/search; Functions bottom pane; embedded in the binary, no JS framework | V10 |
 | S12 | K | Mac (userspace done in M4) → **Victus** | M4 | Endpoint attribution: find the handler frame in sampled stacks (no thread tagging); fill `/api/v1/endpoints`. M4 did the userspace part on the Mac (`internal/endpoint`, `/api/v1/endpoints`, Endpoints table in Processes); what is left is the real-stack check | Unit tests with synthetic stacks (done) + per-endpoint joules from real On Campus stacks visible in the dashboard | V14 |
 | M1 | U | Mac (done) | M5 | Mac fix batch (from the post-S11 review; details under "M1: Mac fix batch" below): CI check for S11, `doctor` RAPL discovery, Staff Room stale page, per-function samples in the API, dashboard console noise + theme flash, `//go:noinline` guard test, On Campus `main` coverage, config file, dashboard stress test with a heavy fake workload | Every item below done or moved back to the Backlog with a reason; `make check` and CI green | — |
@@ -30,9 +30,63 @@ The Victus fixes the hardware bugs it finds itself (VICTUS.md §5); nothing is s
 | Advisor | U | **Either** | M5 | Advisor: plain-words explanation of a function's estimated joules, from `/api/v1` data only. **Decisions (keep):** local Ollama by default; optional cloud API key kept server-side (never sent to the browser); a preview of exactly what gets sent before sending; explain-only before the review (no code changes, no patches). Runs outside the root agent (CLAUDE.md). Ask before adding any dependency | "Ask Advisor" from a function row shows the preview, then an explanation from local Ollama; history in the Advisor tab; works with no API key set | — |
 | S13 | — | **Victus** | Review | README quickstart, demo script, fallback screen recording, slide numbers (real joules) | Demo runs twice in a row on the Victus; recording saved | done on the Victus |
 
-**Suggested order (two machines in parallel):** Mac: S11 (done) → M1 → Advisor (M1 and the Advisor are independent; either can go first). Victus: V1–V10 → S12 (after S11 lands) → S13. S12 and the Advisor both touch `web/`: claim files in STATE.md → "In progress" and don't overlap. If time runs short before the review: cut the Advisor before S12.
+**Order:** see "Road to 2027-02-19" below. It replaces December's order (Mac: S11, M1, Advisor; Victus: V1–V10, S12, S13).
+
+## Road to 2027-02-19
+The December review is done. The next review is on **Friday 2027-02-19**. Theme: **"Drop it on a server you didn't build, and it shows which function wastes energy."**
+
+Agreed order (2026-12-23): **1** Victus results · **2** Caddy support and easy install · **3** terminal view and before/after graphs · **4** ghost joules, then "what if" · **5** rehearsal only. The sessions below are proposed; "Milestone" is the step of that order. The Mac can start step 2 while the Victus does step 1. New features stop on 2027-02-11.
+
+"new" in the last column: the session also writes the Victus task file. "Cloud" is a rented x86-64 Ubuntu machine with **mock watts**, like the one in the first Caddy run; the Mac's own Linux VM can't name x86 functions (S7).
+
+| S | Track | Machine | Milestone | Scope | Done when | Victus task |
+|---|---|---|---|---|---|---|
+| S14 | K | **Victus** | Step 1 | Commit the raw results behind the paper: the logs of V1–V16, plus the raw data of V16's P1 and P2, which that task leaves in `/tmp` (copy it before the next reboot). List in `state/victus.md` which file each number in the paper comes from, and re-run what has no log. Then delete VICTUS.md §0, as it asks | Every number in the paper points to a committed file or is taken out; tasks that passed are ticked | V1–V16 |
+| S15 | K | **Victus** | Step 1 | Explain 10.79 W at full load (S15 notes below). `scripts/doctor.sh` also logs clock speeds and power limits from now on | The cause is named, with committed logs from before and after changing it. The paper states the limit, or V16 is re-run without it | V16 again, if needed |
+| S16 | U | Mac | Step 2 | Endpoints for Caddy: a new `endpoint.Finder` that names the Caddy module serving the request (`file_server`, `reverse_proxy`, …), tried before `GoHTTP`, which `internal/export/server.go` hardcodes today | Tests with Caddy's real frame names. In the cloud, Caddy gets one row per module instead of one row for everything. On Campus's rows do not change; endpoints + other = shown | new |
+| S17 | U | Mac | Step 2 | Easy install: one command sets up the agent as a systemd service (starts at boot, loopback only, config and calibration in `/etc/ecobpf`), and one command removes it. A public download (GitHub release) needs the owner's OK | On a clean cloud machine: one command to a working dashboard, still running after a reboot, nothing left after removal | new |
+| S18 | K | **Victus** | Step 2 | Caddy on real joules: install the agent with S17's command, then load Caddy with static files and a reverse proxy | Committed logs give the share of Caddy's energy on named functions (about 98% in the mock-watts run) and one row per module; interval sums equal RAPL's active energy | S16's, S17's |
+| S19 | U | Mac | Step 3 | `ecobpf tui`, first half: live watts and top functions, from `/api/v1`, without root. **Ask first:** a TUI library, or terminal control by hand with `golang.org/x/sys` (already in go.mod) | Works over SSH in an 80×24 terminal against `serve -mock-watts 15`, refreshes every second, always shows "estimate", says so when the agent stops, and leaves the terminal clean | — |
+| S20 | U | Mac | Step 3 | Before/after: save a run to a file and compare two. Output: an SVG flamegraph (red uses more, green uses less) and a short list in the terminal, per second or per request. No dashboard code | The comparison is a pure, tested function whose differences add up to the difference of the totals. On search Naive → Optimized (cloud), someone new to the tool can say what changed | new |
+| S21 | U | Mac | Step 3 | `ecobpf tui`, second half: the flamegraph in the terminal, and On Campus's race on a split screen (reads `status.json`) | Zoom and search work from the keyboard at 80×24; a race shows both versions side by side with joules per request and the winner | — |
+| S22 | U | Mac | Step 4 | Ghost joules, the candidates: split the energy outside requests (`other_j`) into Go's runtime, HTTP handling, kernel, and the app's own background functions | With On Campus's wasteful versions on (cloud), their background helpers are listed and Go's own work is not. Every row says "estimate" and "candidate, not proven" | new |
+| S23 | K | **Victus** | Step 4 | Ghost joules, the proof: race every redundant pair of On Campus and compare with S22's candidates | Committed table: candidate, race result, false alarms. It replaces the mock-watts hint (48% → 84%) | S22's |
+| S24 | U | Mac | Step 4 | "What if": predict the joules saved if a function got X% cheaper. A pure function over `/functions` with a small CLI | Tests pass; on the mock workload, 50% off `main.hot` predicts half of its joules; every output says "prediction" | new |
+| S25 | K | **Victus** | Step 4 | Check "what if" on On Campus's 8 race pairs. Take X (the change in cycles per request) from a short run of each version, commit the predictions, then race. Compare with RAPL's package energy at the same request rate, not with our own split, which would only agree with itself | Committed table: prediction, race result and error per pair, and why the worst one is off | S24's |
+| S26 | — | **Victus** | Step 5 | 2027-02-12 to 2027-02-19: demo script, fallback recording, slide numbers (S13's list). Bug fixes only, **no new features** | The demo runs twice in a row on the Victus; the recording is saved; every number on a slide has a committed log | — |
+
+**If time runs short** (proposal): cut S21 first, then S24 together with S25, because a prediction nobody checked is not worth showing.
+
+**Not in this order:** the dashboard revamp (idea 3) starts when the owner says so. The Advisor session in the table above is dashboard work too, so it waits for the same go.
+
+**S15 notes: why only 10.79 W?** From the paper's draft (its logs are not in this repo yet): an i5-12450H, which Intel rates at 45 W base power, on mains with the `powersave` governor. Idle is 3.71 W, half load 9.50 ± 0.08 W, full load 10.79 ± 0.13 W. turbostat shows the same watts. It reads the same RAPL counter, so our reading is right, but that says nothing about RAPL's own accuracy.
+- **Best guess, not proven: something holds the clock speed down.** One package power limit would hold both loads at the same watts, but they settle at two values, both far below 45 W. The slow times fit too: a login takes 158.62 ms, against about 50 ms on the Mac (a different CPU, so only a hint).
+- **Look at, under V16's full load:** turbostat's `Busy%`, `Bzy_MHz` and `PkgTmp` (P2 shows only `PkgWatt`); `scaling_driver`, `scaling_max_freq`, `energy_performance_preference`; `intel_pstate/` → `status`, `max_perf_pct`, `no_turbo`; `/sys/firmware/acpi/platform_profile`; the power limits (`constraint_*_power_limit_uw`) in both `intel-rapl:0` and `intel-rapl-mmio:0` (we skip the second as a duplicate counter, but its limit may be the one in force); throttle counters, `thermald`, the kernel log, the charger's wattage. Then change one thing at a time and run again.
+- `powersave` alone does not explain it if `intel_pstate` is in active mode: there it still raises the clock under load.
+- **What depends on it:** the paper's joules, times and overhead were probably all taken in this state. Its sentence that explains the overhead result with "turbo-boost and thermal variance" needs a second look too.
+
+## Dashboard direction
+The owner's decision (2026-12-23). It replaces the look in "S11 dashboard design" below (Hotspot-style tool UI, amber accent, dense bordered rows). This is idea 3.
+
+**Process: no mockups and no dashboard code now.** It has no slot on the road to February and starts when the owner says so. Then the owner and Claude make mockups first, and only the approved one is built.
+
+- **Overall:** drop the old tool-like interface. Build a modern, minimal, professional product: a serious GUI tool's depth with a smooth, calm UI in the spirit of Notion. Do not copy Notion.
+- **Structure:** no glassmorphism. No boxes: no card grids, no panels in borders, no centred boxes. Structure comes from alignment, spacing, type size and a few thin dividers.
+- **No "AI slop":** no gradients, glows, decorative icons or emoji, oversized rounded corners, or marketing copy.
+- **Type:** one clean, professional sans-serif in normal styles. No italics, no unusual or decorative fonts. Numbers line up in columns.
+- **Colour:** neutral base with one restrained accent. Other colours only when they carry meaning.
+- **Motion:** quick, smooth and quiet, and only to show a change. Respect reduced-motion.
+- **Content:** open with the biggest energy cost right now, in plain words. Full detail (flamegraph, functions, processes) is one click away. Before/after comparison. Presentation mode.
+- **Keep:** every existing capability, the light and dark themes, the visible "estimate" label, `/api/v1` as the only data source, and no JS framework unless the owner approves a change.
+
+Found in the code, to settle with the mockup:
+- **Two of these rules clash today.** The Variants and Advisor tabs, On Campus's friendly names and the version-switch markers come from On Campus's `/staff-room/status.json`, which the browser fetches directly. So "every existing capability" and "`/api/v1` only" can't both hold as the code stands. Options: allow that one read-only exception, let the agent pass the data on (S11 decided that the agent never talks to the app), or drop those parts.
+- **Before/after comparison** needs saved runs, which S20 adds. **Presentation mode** is new: today there are only a light theme for projectors and taller charts on large screens.
+- **What exists today, so nothing gets lost:** Live (power now with active/idle, what's using energy with a detail row, what changed, watts chart with switch markers); Flamegraph (zoom, hover, search); Functions (sorting, process and window filters, callers/callees, joules over time, Ask Advisor); Processes (per process and per endpoint); Variants (active versions, last race, switch history); Advisor; and everywhere the process filter kept in the URL, keys 1–6, the agent-down banner, the status line and the phone layout.
 
 ## S11 dashboard design
+**The look is superseded (2026-12-23) by "Dashboard direction" above.** This section stays as the description of today's dashboard.
+
 Replaces every older dashboard layout note. Model: a Hotspot-style tool UI.
 
 - **Top bar** (one row): tabs as clear text buttons **Live · Flamegraph · Functions · Processes · Variants · Advisor**. On the right: live watts, active/idle, and a theme toggle. Only one view at a time (no stacked panels).
@@ -43,36 +97,104 @@ Replaces every older dashboard layout note. Model: a Hotspot-style tool UI.
   - **Processes:** joules per process; clicking one filters the other tabs.
   - **Variants:** read-only view of the active On Campus variant and Compare results.
   - **Advisor:** history of explanations; also opens as a side panel from any function row. Until the Advisor session lands, the tab and panel say "not set up".
-- **Look:** dark by default with a light/projector toggle; amber accent; monospace numbers with sans labels; thin borders, dense rows; no cards, no rounded "AI dashboard" look. Charts and the flamegraph use the same palette. 1 s refresh. No JS framework; static files embedded in the binary (`web/`). Reads only `/api/v1`. Every number is labelled an estimate.
+- **Look (superseded 2026-12-23):** dark by default with a light/projector toggle; amber accent; monospace numbers with sans labels; thin borders, dense rows; no cards, no rounded "AI dashboard" look. Charts and the flamegraph use the same palette. 1 s refresh. No JS framework; static files embedded in the binary (`web/`). Reads only `/api/v1`. Every number is labelled an estimate.
 
-## After the first review (not now)
-Prometheus/OTel export · per-cgroup/service view · multi-counter model (SmartWatts-style) · overhead study (rate-independence) · controlled-workload validation vs perf/turbostat · lab mode + sandbox · AI suggest→verify loop · paper.
+## After the first review
+The December review is done, so this list has moved. What comes next: "Road to 2027-02-19" (the order), "Ideas & extension points" (everything else) and "Dashboard direction". Where the old items went:
+- Prometheus/OTel export, per-cgroup/service view: idea 2.
+- Overhead study (rate-independence), controlled-workload validation vs perf/turbostat: idea 5, S14 and S15.
+- AI suggest→verify loop: idea 4. Lab mode + sandbox and the multi-counter model (SmartWatts-style): "Other extension points".
+- Paper: S14, S15 and the open items in `STATE.md`.
 
 ## Ideas & extension points
 Every future idea must name the interface it plugs into. If it needs a new one, propose it first.
 
+Updated 2026-12-23. The numbers are the owner's and stay fixed (11 and 12 were dropped). Nothing here is built without a session in a table above.
+- **Size**, judged from the code: S = one session, M = two or three, L = more.
+- **Propose first** = needs a new interface or a data contract change: ask the owner before writing code.
+- **Novelty to be checked** for every idea here. The reading list is at the end of this section.
+
+What several ideas run into today:
+- **History:** the agent keeps the last 300 intervals (5 minutes) in memory only, and a window always ends at the newest one.
+- **Labels:** `/api/v1` has no `node` or `cgroup` key. `attrib` already sums energy per cgroup, but the API drops it. New keys are allowed in v1.
+- **Requests:** EcoBPF does not count requests, so "per request" needs the server's own count or a number typed in.
+- **`Exporter`** is named in CLAUDE.md, but no Go interface has that name yet: `internal/export` is the ring buffer and the HTTP server. The first real exporter has to define it.
+
+### Core
+| # | Idea | Plugs into | Blocked by | Size | Notes |
+|---|---|---|---|---|---|
+| 1 | **Pitch: "htop for energy, down to the function".** Joules per request, then yearly rupees and CO₂ across a fleet of servers, with request rate, server count and electricity price visible | API client (`/endpoints`) | A request rate: typed in, or read from the server | S | Merges "Carbon estimate (gCO₂)": joules × grid intensity. It covers active CPU package energy only (no idle share, memory or cooling), so say that next to the figure |
+| 2 | **Plug into any server:** one-command install as a systemd service, then container and Kubernetes; service/container names; Prometheus/Grafana; proof on Caddy first, then Redis and Postgres | Packaging (outside the agent code), `endpoint.Finder`, `Symbolizer`, `Exporter`, a name resolver | **Propose first:** `Exporter` and the name resolver are new interfaces | L | Starts with S16–S18. Parts and limits below |
+| 3 | **Dashboard revamp:** see "Dashboard direction" above | API client (`web/`) | The owner's go, then an approved mockup | L | No slot yet |
+| 4 | **Bigger:** pull request energy check, multi-server view, advisor that suggests a fix and re-runs the test | API client; the check reads `Report` through the CLI | The check: a machine with RAPL (GitHub's runners have none). Multi-server: a `node` label. The advisor: lab mode | L | Parts below |
+| 5 | **Keep it true:** accuracy and overhead against perf and turbostat, on more than one machine if possible | Nothing new (V5, V16, `scripts/victus.sh`) | The raw results (S14), the 10.79 W question (S15), a second Linux machine with RAPL | M | Merges the old "overhead study" and "controlled-workload validation". turbostat reads the same RAPL counter, so it checks our arithmetic, not RAPL. P- and E-core cycles count the same today (backlog, M4) |
+
+**Idea 2 in parts** (merges the rows on Prometheus, fleet rollout, service names, label cardinality, idle baseline and per-service joules):
+- **Install:** no installer yet. Add a systemd unit (S17), a `.deb`, a container image and a Kubernetes DaemonSet so the agent starts and restarts by itself on every node. A service may have no `HOME`, so the unit has to pass `-config` and `-calibration`.
+- **Caddy:** a first run put about 98% of the energy on named functions (cloud machine, **mock watts**), but the endpoint view lumps all requests together. Caddy's routes are data, not functions (checked in its source), so stacks can tell its modules apart but not two sites that use the same module.
+- **Redis and Postgres:** they need debug symbols: 24–32% landed on unnamed code in heavier tests (no log in this repo). `Symbolizer` reads only the binary itself today, not separate debug files.
+- **Names:** we store only `cgroup_id`. Map it to a container, pod or service name (cgroup path → runtime metadata) so fleet numbers are readable. Per-service joules then use the `cgroup` label, which is already in the sample key.
+- **Prometheus/OpenTelemetry, then Grafana:** needed for the fleet view. One series per node × process × function would overload Prometheus. Export per-process/cgroup totals (+ top-N functions) as metrics; fetch full flamegraphs from each node's `/api/v1/flame` on demand (Parca-style). An API that listens beyond loopback needs a token first (backlog, S10).
+- **Idle baseline on busy servers** (plugs into `calibrate` and the idle source in the config): `calibrate` needs 30 s of idle, and production is never idle. Options: spec-sheet `-idle-watts`, calibrate during a maintenance window, or a model estimate.
+- **Limits:** most cloud VMs have no RAPL (idea 20). Binaries without frame pointers give incomplete stacks; most of Ubuntu's own packages have had them since 24.04. The sampler runs on x86-64 only.
+
+**Idea 4 in parts** (merges "Energy CI gate", "Fleet view" and "AI suggest → verify loop"):
+- **Pull request check:** fail a build above a joule threshold. This repo is public, so a self-hosted runner could run a stranger's pull request on the Victus: allow our own branches only.
+- **Multi-server view (many nodes):** aggregate in Prometheus/Grafana (idea 2) or our dashboard (idea 3).
+- **Advisor:** patch → re-run → real joule delta, in lab mode and never as root. Today's Advisor tab only explains, from fixed rules (M5.8).
+
+### Most novel (novelty to be checked)
+| # | Idea | Plugs into | Blocked by | Size | Notes |
+|---|---|---|---|---|---|
+| 6 | **"What if" energy profiler:** predict the joules saved if a function got X% cheaper (like Coz, for energy). Check predictions against the real On Campus variants | API client (`/functions`) | Nothing for a first version; the check needs the Victus | M | S24, S25. Read Coz: it experiments on the running program. Ours is arithmetic on a profile (X% of the function's joules, everything else unchanged), so call it a prediction |
+| 7 | **Ghost joules:** detect work that uses energy but never reaches a user (speculative, repeated, after the response) | API client (`other_j` in `/endpoints`, stacks in `/flame`) | A goroutine's stack does not show which request started it, so useful background work and waste look alike | M | S22, S23. In a **mock-watts** test, On Campus search's wasteful version raised energy outside requests from 48% to 84%. That is a hint, not proof; a race must confirm it. Energy outside requests also holds garbage collection, HTTP parsing and kernel network work |
+| 8 | **Joules per local LLM answer, by function** (CPU inference) | `Symbolizer` (C++ names), API client | C++ names are not decoded today; an engine built with frame pointers; its token count; a model to download (ask) | M | Vector-heavy code may cost more energy per cycle than other code, and cycle share does not model that |
+| 17 | **Follow the joules:** charge database energy back to the app function that caused the query | `Sampler`, `Report` | **Propose first:** nothing in a sample links a database process to its caller (data contract) | L | Read DBJoules. In-process SQLite already works: the caller's total includes it |
+| 18 | **Sleep breakers:** functions that keep waking an idle CPU, with an estimated joule cost | `Sampler` (wake-up events), `AttributionModel` (cost per wake-up) | **Propose first:** the cycles event hardly sees an idle CPU, so this needs wake-up tracepoints and a new kind of sample | L | Read VTune's wake-up analysis: it already lists wake-ups by reason and function stack |
+| 19 | **Noisy neighbour cost:** extra energy caused by other programs competing for the CPU cache | `Sampler`, `AttributionModel` | **Propose first:** cache misses per sample (data contract) | L | Builds on the multi-counter model. Check: the same load alone, then next to a neighbour |
+| 20 | **Learn here, run anywhere:** a power model trained on the Victus for machines without RAPL, with its error shown | `EnergySource` (a model instead of RAPL) | Training data taken without a power cap (S14, S15). The model has to read its own counters, and many VMs hide them | L | Merges "Cloud VMs without RAPL (calibrated model)": Kepler-style; train on the Victus. One laptop's model may not fit a server CPU |
+
+### Most eye-catching (no games or gamification)
+| # | Idea | Plugs into | Blocked by | Size | Notes |
+|---|---|---|---|---|---|
+| 9 | **TUI, `ecobpf tui`:** live watts, top functions, terminal flamegraph, split-screen race; works over SSH | API client (no root) | A TUI library would be a new dependency (ask) | M | S19, S21. The flamegraph layout exists only in JavaScript today |
+| 10 | **Energy receipt:** the energy breakdown of a type of request | API client (`/endpoints`, `/flame`) | `/flame` can't filter by endpoint yet (new query parameter); a request count | M | An average for that type, not one request's bill. Read Spanergy and request-energy-ebpf |
+| 21 | **Before/after flamegraph:** red uses more energy, green uses less | Reads two saved `Report`s (`/flame` answers) | Saved runs | S | S20. Merges "Run comparison / before-after diff": ring buffer + saved runs. Compare per second or per request, or the busier run looks worse. In the dashboard only with idea 3 |
+| 22 | **Energy in the editor:** estimated joules beside functions in VS Code | API client (an extension) | **Propose first:** results have no file or line, because `Symbolizer` returns a name and a module. A TypeScript toolchain (ask) | M | Matching by function name inside the editor would avoid the interface change |
+| 23 | **Request X-ray:** energy timeline of a type of request, including work after the response | `Sampler`, `Report` | **Propose first:** a time stamp per sample, and each request's start and end (data contract) | L | At 99 samples a second, requests under 10 ms often get none, so it only works as an average over many |
+| 24 | **`ecobpf why <program>`:** one plain-words answer in the terminal | API client (CLI) | The plain-words rules live in the dashboard's `logic.js` and know only On Campus | S | |
+
+### Sideways branches
+| # | Idea | Plugs into | Blocked by | Size | Notes |
+|---|---|---|---|---|---|
+| 13 | **Energy fingerprints:** learn a server's normal pattern and flag odd changes, such as a hidden crypto miner | API client | Days of saved history | L | Every deploy changes the pattern too, so false alarms are the hard part |
+| 14 | **Energy budgets:** joule limit per function or endpoint, with an alert | `Exporter`, `Report` | **Propose first:** `Exporter`. The config file holds one value per flag, so limits per function don't fit it | M | Merges "Regression alerts": when energy per request rises after a deploy |
+| 15 | **Energy time machine:** replay a past spike and see which function caused it | API client, plus storage in `internal/export` | Saved history (backlog, S10) and a from/to window (new query parameters) | M | |
+| 16 | **Energy git blame:** which commit made a function use more energy | API client (a script), saved runs | Idea 21, a repeatable load, Victus time (several runs per commit) | L | Read EnergyTrackr: energy of the whole test suite per commit |
+| 25 | **Dependency energy bill:** joules per third-party library | API client (`/functions`, grouped by Go import path or library file) | Nothing | S | Add up self joules; totals would count energy twice |
+| 26 | **Upgrade check:** same load on two Go, compiler or library versions | API client, saved runs | Idea 21; both builds on the Victus | S | |
+| 27 | **Run it when it's greener:** suggest cleaner grid hours for heavy background jobs | API client | Grid data from an outside service (ask); someone has to say which jobs can wait | M | |
+| 28 | **Joules with error bars:** how sure we are of each estimate | `Report` | **Propose first:** a sample count per stack, because the eBPF map keeps only the summed weight (data contract) | M | The spread between intervals works without it. Read ALEA |
+
+### Other extension points
 | Idea | Plugs into | Notes |
 |---|---|---|
-| Cloud VMs without RAPL (calibrated model) | `EnergySource` | Kepler-style; train on the Victus |
 | GPU energy | `EnergySource` (+ labels) | NVML |
-| Multi-counter model (cycles, instructions, LLC misses) | `AttributionModel` | SmartWatts-style |
-| Prometheus / OpenTelemetry | `Exporter` | Needed for the fleet view |
-| Fleet view (many nodes) | `Exporter` + `node` label | Aggregate in Prometheus/Grafana or our dashboard |
-| Fleet rollout (install + run on many servers) | Packaging only, outside the agent code | No installer yet: add a systemd unit, a `.deb`, a container image and a Kubernetes DaemonSet so the agent starts and restarts by itself on every node |
-| Container/service names for cgroups | `Symbolizer`-style resolver for labels (new small interface; propose first) | We store only `cgroup_id`. Map it to a container, pod or service name (cgroup path → runtime metadata) so fleet numbers are readable |
-| Label cardinality in the fleet exporter | `Exporter` | One series per node × process × function would overload Prometheus. Export per-process/cgroup totals (+ top-N functions) as metrics; fetch full flamegraphs from each node's `/api/v1/flame` on demand (Parca-style) |
-| Idle baseline on busy production servers | `calibrate` / idle source (config) | `calibrate` needs 30 s of idle, and production is never idle. Options: spec-sheet `-idle-watts`, calibrate during a maintenance window, or a model estimate |
-| Per-service / container joules | labels (`cgroup`) | Already in the sample key |
-| Run comparison / before-after diff | reads `Report` | Ring buffer + saved runs |
-| Energy CI gate | reads `Report` via CLI | Fail a build above a joule threshold |
-| Carbon estimate (gCO₂) | reads `Report` | Joules × grid intensity |
-| Regression alerts | `Exporter` | When energy per request rises after a deploy |
+| Multi-counter model (cycles, instructions, LLC misses) | `AttributionModel` | SmartWatts-style. Idea 19 needs it; it would help 8 |
 | Python/Java support | `Symbolizer` | Interpreter unwinding; big |
-| Lab mode (sandboxed templates) | API client, unprivileged | nsjail/containers |
-| AI suggest → verify loop | API client + lab mode | Patch → re-measure → real joule delta |
+| Lab mode (sandboxed templates) | API client, unprivileged | nsjail/containers. Idea 4's advisor needs it |
 | Staff Room / variant switcher | API client (read-only) + On Campus variant registry | **Done (S8b).** Variants are compiled in and picked at call time; EcoBPF only observes |
 | More On Campus variants (e.g. bcrypt vs argon2 login, attendance batch insert) | `variant.Slot` in `web.Registry` | One file + one line in a `Variants()` list each; Compare and the Staff Room pick them up |
 | Admin-typed code snippets | — | **Rejected:** a security hole (code execution in the demo) and muddy readings (compile/JIT noise in the joules) |
+
+**Related work to read** (the ideas have not been checked against these yet):
+- **Coz** (6): Curtsinger and Berger, SOSP 2015, [arXiv 1608.03676](https://arxiv.org/abs/1608.03676).
+- **DBJoules** (17): Lella and Chimalakonda, 2023, [arXiv 2311.08961](https://arxiv.org/abs/2311.08961).
+- **VTune's wake-up analysis** (18): the [Core Wake-ups window](https://www.intel.com/content/www/us/en/docs/vtune-profiler/user-guide/2025-1/window-core-wake-ups-platform-power-analysis.html) in Intel's guide.
+- **ALEA** (28 and the paper): Mukhanov et al., PACT 2015, [arXiv 1504.00825](https://arxiv.org/abs/1504.00825); longer version in ACM TACO 14(1), 2017, [doi 10.1145/3050436](https://doi.org/10.1145/3050436).
+- **EnergyTrackr** (16): 2026, [arXiv 2604.19373](https://arxiv.org/abs/2604.19373).
+- **Spanergy** (10): Batista, Conan and Chabridon, IEEE CCGrid 2026, [arXiv 2607.24902](https://arxiv.org/abs/2607.24902).
+- **request-energy-ebpf** (10): Green Coding Solutions, [GitHub](https://github.com/green-coding-solutions/request-energy-ebpf).
 
 ## M2: Staff Room revamp
 **Done (2026-12-05, Mac).** See STATE.md → Done → M2. Built as below, except: scenarios never reseed (a 50,000-student reload takes minutes, too slow for one click), the base type is 17 px, and most redundant versions do their waste on spare cores after the answer (`demo/app/spare`) so they stay quick.
