@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: —
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S28 (2026-12-23): time machine. Save every interval on disk with a size limit, `from`/`to` in the API, and `ecobpf history`.
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: —
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/export/`, `internal/api/`, `internal/spike/` (new), `internal/install/`, `cmd/ecobpf/`, `README.md`, `scripts/victus.sh` and `scripts/victus_check*.py` (V18 only), `.github/workflows/ci.yml`
 
 **Next session (Mac):** S28 (time machine), then S29, one at a time (PLAN.md → "Road to 2027-02-19"). S34, S35 and S41–S43 wait for the owner's answers in `docs/sampler-proposal.md` (S27). No mockups and no dashboard code until the owner says so; the terminal view (S19) and the Ollama Advisor wait with them.
 
