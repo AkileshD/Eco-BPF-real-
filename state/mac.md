@@ -2,11 +2,11 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S22 (2026-12-23): ghost joules, the candidates: what runs outside requests, split into Go's runtime, HTTP handling, kernel and the app's own background functions (`ecobpf ghosts`). Then, one at a time: S24, S27, S28, S29.
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: —
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `cmd/ecobpf/`, `internal/ghost/` (new), `internal/owner/`, `internal/compare/`, `README.md`, `.github/workflows/ci.yml`, `scripts/victus.sh`, `scripts/victus_check*.py`, `victus/tasks/V20-ghosts.md` (new)
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: —
 
-**Next session (Mac):** S22 (ghost joules), then S24, S27, S28, S29, one at a time (PLAN.md → "Road to 2027-02-19"). No mockups and no dashboard code until the owner says so; the terminal view (S19) and the Ollama Advisor wait with them.
+**Next session (Mac):** S24 ("what if"), then S27, S28, S29, one at a time (PLAN.md → "Road to 2027-02-19"). No mockups and no dashboard code until the owner says so; the terminal view (S19) and the Ollama Advisor wait with them.
 
 **Notes for the Victus (2026-12-23):** your next sessions are S14 and S15 (PLAN.md → "Road to 2027-02-19"). 13 sessions there run on the Victus before 2027-02-13, about two a week.
 1. **Before the next reboot,** copy V16's raw data out of `/tmp`: `bl*.json`, `bl*.perf`, `p2.json`, `p2.turbo`, `p2.err`. V16 saves only the summaries of P1 and P2 in `victus/results/`.
@@ -15,6 +15,7 @@
 4. **V17 (new, from S16):** Caddy on real joules, about a minute: `sudo scripts/victus.sh V17` (needs `caddy`; the task file says how to get it). S18 uses it.
 5. **V18 (new, from S17):** the agent as a service: `sudo scripts/victus.sh V18` (about 1.5 minutes, leave the machine idle), then one real reboot. S18 uses it.
 6. **V19 (new, from S20):** before/after on real joules: `sudo scripts/victus.sh V19` (about 2 minutes). It checks `ecobpf compare` against a race of the same pair.
+7. **V20 (new, from S22):** ghost joules, the candidates, on real joules: `sudo scripts/victus.sh V20` (about a minute). S23 needs its result.
 
 The tasks themselves: `scripts/victus.sh` does V1–V9, V11, V12 and V14 in one go (VICTUS.md §0 and §4). V10, V13 and V15 need a browser. V16 (every number the paper needs, 5 repetitions each) runs after V3, V5, V6, V9, V12 and V14 pass. It changes no code; the paper is changed to match the numbers, never the reverse.
 
@@ -238,3 +239,12 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - **Mock watts are the same at any load,** so at a fixed request rate code that did not change can look dearer (page rendering did). `compare` says so. In the cloud, compare only runs that keep every CPU busy.
   - **CI:** V19's script runs after V18 in the `caddy` job (mock watts, informational).
   - No new dependency, no API change, no dashboard code.
+
+- **S22 (2026-12-23, Mac):** `ecobpf ghosts`: what a server uses outside its requests, and which of its own background functions use it. All numbers below are **mock watts** (cloud).
+  - `internal/ghost` (new, pure): `Find(stacks, finder)` splits each program's energy into requests, Go's garbage collector, the rest of its runtime, HTTP handling, the kernel, other libraries, code without names, and the program's own background work. The last part is listed function by function, and every row says "estimate; candidate, not proven". Tested with real frames and 200 random sets of stacks: the parts always add up to the program's energy.
+  - `internal/owner` got `Background` (which function a goroutine runs and which one handed it the work) and `Kind` (whose work it is when it is not the program's own). `compare` now says "(Go's garbage collector)" behind `runtime.gcBgMarkWorker`.
+  - `cmd/ecobpf/ghosts.go`: `ecobpf ghosts [-file RUN] [-comm NAME] [-window 10s] [-n 10] [-json]`. It reads the API or a recorded file and needs no root. No new API route.
+  - **V20 in the cloud: PASS.** Normal versions: 8% of On Campus's energy is outside requests, and none of it is its own background work. Wasteful versions: 77% outside, 68.6% its own. All five helpers are listed with the version that started them: `auth.checkOnCore` 27.7%, `report.rebuildCourse` 23.1%, `notices.compressAll` 11.7%, `attendance.recountClass` 5.9%, `search.prefetchGuess` 0.2%. Nothing of Go's own is a candidate.
+  - **Caddy (S16's cloud recordings, a server we did not write):** 16–19% outside requests, all garbage collection, HTTP handling and runtime. No candidates, which is right: serving files has no background work.
+  - **What it can't say:** whether a candidate is waste. Refreshing a cache looks the same. S23 (Victus) finds that out with races.
+  - CI: V20's script runs after V19 in the `caddy` job (mock watts, informational). No new dependency, no API change, no dashboard code.

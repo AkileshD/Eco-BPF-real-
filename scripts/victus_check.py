@@ -547,10 +547,49 @@ def cmd_compare(out, rate=40.0):
     return v
 
 
+# ---- V20: ghost joules, the candidates ----
+
+HELPERS = {  # the background helper of each wasteful version of On Campus, and the version
+    "auth.checkOnCore": "auth.checkEveryCore", "notices.compressAll": "notices.latestPrecompress",
+    "search.prefetchGuess": "search.rankPrefetch", "attendance.recountClass": "attendance.checkInRecount",
+    "report.rebuildCourse": "report.buildRebuildAll",
+}
+
+
+def cmd_ghosts(out):
+    v = Verdict()
+    for mode in ("normal", "wasteful"):
+        answer = load("%s/v20-%s.json" % (out, mode)) or {}
+        p = next((p for p in answer.get("programs", []) if p["comm"] == "oncampus"), None)
+        if not v.need(p, "no answer for On Campus with its %s versions" % mode):
+            return v
+        whole, outside = p["energy_j"], sum(o["energy_j"] for o in p["outside"])
+        share = lambda j: 100 * j / whole
+        v.need(near(p["requests_j"] + outside, whole, 1e-6), "%s: the parts add up to %.3f J, not %.3f" % (mode, p["requests_j"] + outside, whole))
+        e = load("%s/v20-%s-endpoints.json" % (out, mode)) or {}
+        shown = (e.get("window") or {}).get("shown_j") or 0
+        v.need(shown and abs(100 * e.get("other_j", 0) / shown - share(outside)) < 3,
+               "%s: %.0f%% outside requests, but /endpoints says something else" % (mode, share(outside)))
+        found = {c["function"].split("/")[-1]: (share(c["energy_j"]), c["started_by"].split("/")[-1]) for c in p["candidates"]}
+        gos = [f for f in found if f.startswith(("runtime.", "http."))]
+        v.need(not gos, "%s: Go's own work is listed: %s" % (mode, ", ".join(gos)))
+        v.need(all("candidate, not proven" in c["status"] and "estimate" in c["status"] for c in p["candidates"]), "%s: a row without its status" % mode)
+        own = sum(s for s, _ in found.values())
+        v.note("%s: %.0f%% outside requests, %.1f%% its own background work" % (mode, share(outside), own))
+        if mode == "normal":
+            v.need(own < 1, "the normal versions have %.1f%% background work: %s" % (own, ", ".join(sorted(found))))
+        else:
+            for helper, version in HELPERS.items():
+                v.need(found.get(helper, (0, ""))[1] == version, "%s, started by %s, is not listed" % (helper, version))
+            v.note(", ".join("%s %.1f%%" % (h, found[h][0]) for h in HELPERS if h in found))
+    return v
+
+
 COMMANDS = {
     "doctor": cmd_doctor, "power": cmd_power, "calibrate": cmd_calibrate, "sampler": cmd_sampler, "top": cmd_top,
     "energy": cmd_energy, "frames": cmd_frames, "serve": cmd_serve, "race": cmd_race, "loadgen": cmd_loadgen,
     "config": cmd_config, "endpoints": cmd_endpoints, "caddy": cmd_caddy, "install": cmd_install, "compare": cmd_compare,
+    "ghosts": cmd_ghosts,
 }
 
 

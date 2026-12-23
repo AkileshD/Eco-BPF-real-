@@ -95,6 +95,60 @@ func (p Program) Of(frames []string) (function, caller string, own bool) {
 	return "[unknown]", "", false
 }
 
+// Background returns the program's own function that a goroutine runs, and the one that
+// handed it the work ("" if the names don't show it). A stack does not say who started a
+// goroutine, but Go does name code by where it is written: "auth.checkEveryCore.func1",
+// running while auth.checkEveryCore is not, was handed over by auth.checkEveryCore.
+func (p Program) Background(frames []string) (function, startedBy string, own bool) {
+	seen := map[string]bool{}
+	for _, f := range frames {
+		if !p.Own(f) {
+			continue
+		}
+		in := writtenIn(f)
+		switch {
+		case seen[in]: // the same function again, or a nameless part of it
+		case in != f: // a pool of workers hands work over too, so the last one counts
+			function, startedBy = "", in
+		case function == "":
+			function = f
+		}
+		seen[in] = true
+	}
+	if function == "" { // the nameless function does the work itself
+		function, startedBy = startedBy, ""
+	}
+	return function, startedBy, function != ""
+}
+
+// Kinds of work that is not the program's own.
+const (
+	Collector = "Go's garbage collector"
+	Runtime   = "Go's scheduler and the rest of its runtime"
+	HTTP      = "HTTP handling"
+	Kernel    = "the kernel"
+	Library   = "other libraries"
+	Unnamed   = "code without names"
+)
+
+// Kind says what work that is not the program's own is for, by the function it started
+// with (the one Of returns).
+func Kind(function string) string {
+	switch {
+	case function == "[kernel]":
+		return Kernel
+	case strings.HasPrefix(function, "["):
+		return Unnamed
+	case collector.MatchString(function):
+		return Collector
+	case strings.HasPrefix(function, "runtime."):
+		return Runtime
+	case strings.HasPrefix(function, "net/http."), strings.HasPrefix(function, "golang.org/x/net/http2."):
+		return HTTP
+	}
+	return Library
+}
+
 // writtenIn is the function that a Go function without a name is written in:
 // "search.Tokenize.func1" is part of search.Tokenize. One that belongs to a variable of
 // the package ("web.init.func2") keeps its name.
@@ -153,6 +207,7 @@ func repository(pkg string) string {
 
 var (
 	nameless     = regexp.MustCompile(`(\.(func|gowrap|deferwrap)\d+(\.\d+)*|-range\d+|-fm)$`) // how Go calls them
+	collector    = regexp.MustCompile(`^runtime\.(gc|bgsweep|bgscavenge|forcegc|runfin|runFin|runCleanups)`)
 	codeHost     = regexp.MustCompile(`^(github|gitlab|bitbucket)\.`)
 	libraryCrate = regexp.MustCompile(`^<?(std|core|alloc)::|^__rust_`) // Rust's standard library
 )

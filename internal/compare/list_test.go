@@ -19,7 +19,7 @@ func TestWriteList(t *testing.T) {
 
    CHANGE  BEFORE  AFTER  mJ per request, ESTIMATED
   -180.00  180.00      -  search.rankNaive, called by web.(*Server).search
-    -6.00   10.00   4.00  runtime.gcBgMarkWorker
+    -6.00   10.00   4.00  runtime.gcBgMarkWorker (Go's garbage collector)
     +5.00       -   5.00  search.rankOptimized, called by web.(*Server).search
     +1.00   10.00  11.00  web.(*Server).render
   -180.00  200.00  20.00  total

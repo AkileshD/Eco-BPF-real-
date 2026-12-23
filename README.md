@@ -63,7 +63,7 @@ oncampus: 49.33 mJ per request before, 3.85 mJ per request after. That is 92% le
   CHANGE  BEFORE  AFTER  mJ per request, ESTIMATED
   -19.26   19.26      -  search.Tokenize, called by search.rankNaive
   -18.35   18.35      -  search.rankNaive, called by web.(*Server).search
-   -5.87    6.31   0.45  runtime.gcBgMarkWorker
+   -5.87    6.31   0.45  runtime.gcBgMarkWorker (Go's garbage collector)
    +0.20       -   0.20  search.rankOptimized, called by web.(*Server).search
    ...
   -45.48   49.33   3.85  total
@@ -73,6 +73,30 @@ oncampus: 49.33 mJ per request before, 3.85 mJ per request after. That is 92% le
 - If the two runs did not serve the same load, add `-rps BEFORE,AFTER`, the requests per second your load generator printed. EcoBPF does not count requests.
 - `diff.svg` holds both runs as flamegraphs with the same scale: green uses less, red uses more, grey is about the same.
 - Two recordings of the same program differ too: by up to 10% for one function in our cloud test. Record twice before you trust a small change.
+
+## Ghost joules
+
+Energy a server uses, but no user ever gets something for it. `ecobpf ghosts` shows what a server spends outside its requests, and lists the part that is its own background work. It needs no root.
+
+```sh
+ecobpf ghosts                              # the last 10 s of a running agent
+ecobpf ghosts -file before.json            # or a recorded run
+```
+
+On Campus with a wasteful version of every feature (cloud, mock watts):
+
+```
+oncampus: 297.1 J in 15 s, ESTIMATED. 31% in requests, 69% outside:
+  62.1%  184.40 J  its own background work
+   5.2%   15.30 J  Go's garbage collector
+   ...
+Ghost joules? Its own background work:
+  40.6%  120.53 J  auth.checkOnCore, started by auth.checkEveryCore (estimate; candidate, not proven)
+   7.8%   23.14 J  report.rebuildCourse, started by report.buildRebuildAll (estimate; candidate, not proven)
+   ...
+```
+
+A candidate is a question, not a verdict: a stack can't show whether somebody needs the result. To find out, record the program with and without it and compare. It works for Go `net/http` servers and Caddy.
 
 ## Build
 
@@ -104,7 +128,7 @@ Under `sudo`, `~` is usually root's home.
 
 | Path | Purpose |
 |---|---|
-| `cmd/ecobpf/` | CLI: `power`, `calibrate`, `top`, `energy`, `serve`, `record`, `compare`, `doctor`, `install`, `uninstall` |
+| `cmd/ecobpf/` | CLI: `power`, `calibrate`, `top`, `energy`, `serve`, `record`, `compare`, `ghosts`, `doctor`, `install`, `uninstall` |
 | `internal/rapl/` | Energy sources (sysfs RAPL, mock) and wraparound |
 | `internal/bpf/` | eBPF sampler program and generated bindings |
 | `internal/sampler/` | Linux loader plus a stub for other OSes |
@@ -115,6 +139,7 @@ Under `sudo`, `~` is usually root's home.
 | `internal/endpoint/` | Joules per endpoint: the request handler frame in each sampled stack (Go net/http; Caddy by module) |
 | `internal/owner/` | Which of the program's own functions a stack belongs to, by its function names |
 | `internal/compare/` | What changed between two recorded runs: the pure comparison, the list, the SVG |
+| `internal/ghost/` | Energy outside requests: Go's own work, and the program's background work (candidates for waste) |
 | `internal/top/`, `internal/calibrate/` | `top`'s aggregation; the idle baseline |
 | `internal/export/` | Ring buffer of intervals, window sums, `/api/v1` HTTP handler (`ecobpf serve`) |
 | `internal/install/` | The agent as a systemd service: the unit file, installing and removing |

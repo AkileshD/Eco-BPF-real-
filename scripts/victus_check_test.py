@@ -296,6 +296,35 @@ class CheckTest(unittest.TestCase):
         ):
             self.assertResult(vc.cmd_compare(self.recorded(**change)), want, why)
 
+    def ghosts(self, normal=(), wasteful=None, **change):
+        """V20's folder. Each program: 100 J, 10 J of Go's own, and candidates (function, started by, J)."""
+        if wasteful is None:
+            wasteful = [(h, by, 8) for h, by in vc.HELPERS.items()]
+        for mode, rows in (("normal", normal), ("wasteful", wasteful)):
+            own = sum(r[2] for r in rows)
+            outside = [{"kind": "its own background work", "energy_j": own}, {"kind": "Go's garbage collector", "energy_j": 10}]
+            program = {"comm": "oncampus", "energy_j": 100, "requests_j": 90 - own, "outside": outside, "candidates": [
+                {"function": "x/" + f, "started_by": "x/" + by, "energy_j": j, "status": "estimate; candidate, not proven"} for f, by, j in rows]}
+            program.update(change)
+            self.f.put("v20-%s.json" % mode, json.dumps({"programs": [program]}))
+            self.f.put("v20-%s-endpoints.json" % mode, json.dumps({"window": {"shown_j": 200}, "other_j": 2 * (10 + own)}))
+        return self.f.dir
+
+    def test_ghosts(self):
+        self.assertResult(vc.cmd_ghosts(self.ghosts()), "PASS", "wasteful: 50% outside requests, 40.0% its own background work")
+        helpers = [(h, by, 8) for h, by in vc.HELPERS.items()]
+        for change, why in (
+            (dict(wasteful=helpers[1:]), "auth.checkOnCore, started by auth.checkEveryCore, is not listed"),
+            (dict(wasteful=helpers + [("runtime.gcBgMarkWorker", "", 5)]), "Go's own work is listed: runtime.gcBgMarkWorker"),
+            (dict(normal=[("web.refresh", "", 3)]), "the normal versions have 3.0% background work: web.refresh"),
+            (dict(requests_j=10), "the parts add up to"),
+            (dict(comm="other"), "no answer for On Campus"),
+        ):
+            self.assertResult(vc.cmd_ghosts(self.ghosts(**change)), "FAIL", why)
+        self.ghosts()
+        self.f.put("v20-normal-endpoints.json", json.dumps({"window": {"shown_j": 100}, "other_j": 50}))
+        self.assertResult(vc.cmd_ghosts(self.f.dir), "FAIL", "/endpoints says something else")
+
     def test_main_never_raises(self):
         # A checker bug becomes a CHECK line, so the other tasks' results survive.
         out = io.StringIO()

@@ -45,9 +45,13 @@ func WriteList(w io.Writer, d Diff, n int) {
 	fmt.Fprintln(w, "\nA function's energy includes the library code it calls, not your other functions.")
 }
 
-// describe names the row for a reader: "search.rankNaive, called by web.(*Server).search".
+// describe names the row for a reader: "search.rankNaive, called by web.(*Server).search",
+// "runtime.gcBgMarkWorker (Go's garbage collector)".
 func (r Row) describe(compared string) string {
 	s := owner.Short(r.Function)
+	if r.Kind != "" && !strings.HasPrefix(s, "[") { // "[kernel]" says it already
+		s += " (" + r.Kind + ")"
+	}
 	if r.Caller != "" {
 		s += ", called by " + owner.Short(r.Caller)
 	}

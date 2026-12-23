@@ -52,6 +52,45 @@ func TestOfGo(t *testing.T) {
 	}
 }
 
+func TestBackground(t *testing.T) {
+	p := Learn(campus)
+	for _, tc := range []struct {
+		name                string
+		frames              []string
+		function, startedBy string
+	}{
+		{"a pool of workers", []string{"runtime.goexit", app + "spare.start.func1", app + "auth.checkEveryCore.func1", app + "auth.checkOnCore", "golang.org/x/crypto/bcrypt.x"},
+			app + "auth.checkOnCore", app + "auth.checkEveryCore"},
+		{"go func() { work() }", []string{"runtime.goexit", app + "search.rankAllCores.func1", app + "search.tokenizePart", app + "search.Tokenize"},
+			app + "search.tokenizePart", app + "search.rankAllCores"},
+		{"go s.loop()", []string{"runtime.goexit", app + "web.New.gowrap1", app + "web.(*Server).loop", app + "web.(*Server).refresh"},
+			app + "web.(*Server).loop", app + "web.New"},
+		{"go s.loop(), without Go's wrapper", []string{"runtime.goexit", app + "web.(*Server).loop", app + "web.(*Server).refresh"},
+			app + "web.(*Server).loop", ""},
+		{"go func() with the work in it", []string{"runtime.goexit", app + "web.New.func1", "time.Sleep"}, app + "web.New", ""},
+		{"a sort's own function is not started by anyone", []string{"runtime.goexit", app + "web.New.func1", app + "search.rank", "sort.Slice", app + "search.rank.func2"},
+			app + "search.rank", app + "web.New"},
+		{"nothing of its own", []string{"runtime.goexit", "runtime.gcBgMarkWorker"}, "", ""},
+	} {
+		f, by, own := p.Background(tc.frames)
+		if f != tc.function || by != tc.startedBy || own != (tc.function != "") {
+			t.Errorf("%s: %q started by %q, own %v; want %q, %q", tc.name, f, by, own, tc.function, tc.startedBy)
+		}
+	}
+}
+
+func TestKind(t *testing.T) {
+	for in, want := range map[string]string{
+		"runtime.gcBgMarkWorker": Collector, "runtime.bgsweep": Collector, "runtime.mcall": Runtime, "runtime.mstart": Runtime,
+		"net/http.(*conn).serve": HTTP, "golang.org/x/net/http2.(*serverConn).serve": HTTP, "database/sql.(*DB).connectionOpener": Library,
+		"[kernel]": Kernel, "[unknown] libc.so.6+0x1": Unnamed, "[unknown]": Unnamed,
+	} {
+		if got := Kind(in); got != want {
+			t.Errorf("%s: %s, want %s", in, got, want)
+		}
+	}
+}
+
 // Outside Go, a stack belongs to the function that ran, as names don't show libraries.
 func TestOfNative(t *testing.T) {
 	c := Learn([]api.Stack{stack(1, "main", "aeMain", "processCommand", "dictFind.isra.0")})

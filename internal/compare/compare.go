@@ -46,6 +46,7 @@ type Diff struct {
 type Row struct {
 	Program, Function string
 	Caller            string // the program's own function that called it, or ""
+	Kind              string // for work that is not the program's own: whose it is (owner.Kind)
 	Energy
 }
 
@@ -76,15 +77,16 @@ func Compare(before, after Run, opt Options) Diff {
 			return
 		}
 		frames := mergeUnnamed(s.Frames)
-		var key Row
-		key.Program = s.Comm
-		key.Function, key.Caller, _ = programs[s.Comm].Of(frames)
-		row := rows[key]
-		if row == nil {
-			row = &Row{Program: key.Program, Function: key.Function, Caller: key.Caller}
-			rows[key] = row
+		function, caller, own := programs[s.Comm].Of(frames)
+		key := Row{Program: s.Comm, Function: function, Caller: caller}
+		if !own {
+			key.Kind = owner.Kind(function)
 		}
-		row.add(e)
+		if rows[key] == nil {
+			row := key
+			rows[key] = &row
+		}
+		rows[key].add(e)
 		if opt.Comm == "" { // several programs: each is a branch of the tree
 			frames = append([]string{s.Comm}, frames...)
 		}

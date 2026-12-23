@@ -7,6 +7,7 @@
 #   sudo scripts/victus.sh V17         # Caddy, a server we did not write (~1 min; needs caddy)
 #   sudo scripts/victus.sh V18         # install as a service, crash it, remove it (~1.5 min)
 #   sudo scripts/victus.sh V19         # record search Naive and Optimized, compare them (~2 min)
+#   sudo scripts/victus.sh V20         # ghost joules: the wasteful versions' background work (~1 min)
 #   sudo scripts/victus.sh V2 V4       # any subset, in the order given
 #
 # Every command's output goes to victus/results/<UTC time>-<commit>/, plus summary.md:
@@ -472,9 +473,31 @@ V19() { # before/after: record search Naive, then Optimized, and compare; then r
 	rm -f "$JAR"
 	record V19 "$($CHECK compare "$OUT")"
 }
+V20() { # ghost joules, the candidates: On Campus with its normal versions, then with the wasteful ones
+	local v mode
+	serve_up v20-serve.txt
+	oncampus_up v20-oncampus.txt
+	staffroom_login
+	start_bg v20-loadgen.txt bin/loadgen -duration 45s -rate 40 -users 16 -mix notices=2,login=1,search=4,attendance=3,report=1
+	for mode in normal wasteful; do
+		if [ $mode = wasteful ]; then
+			for v in notices:precompress login:everycore search:prefetch attendance:recount report:rebuildall; do
+				post variant "{\"slot\":\"${v%:*}\",\"variant\":\"${v#*:}\"}" >>"$OUT/v20-api.txt" 2>&1
+			done
+		fi
+		sleep 4
+		bin/ecobpf record -for 15s "$OUT/v20-$mode-run.json" >>"$OUT/v20-record.txt" 2>&1
+		curl -s "$API/endpoints?window=15s&comm=oncampus&n=0" >"$OUT/v20-$mode-endpoints.json"
+		bin/ecobpf ghosts -json -file "$OUT/v20-$mode-run.json" >"$OUT/v20-$mode.json" 2>&1
+		bin/ecobpf ghosts -file "$OUT/v20-$mode-run.json" >"$OUT/v20-$mode.txt" 2>&1
+	done
+	stop "$LAST" "$OC" "$SV"
+	rm -f "$JAR"
+	record V20 "$($CHECK ghosts "$OUT")"
+}
 # ---- run ----
 for t in $TASKS; do
-	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 V18 V19)"
+	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 V18 V19 V20)"
 done
 {
 	echo "# Victus run $(date -u +%Y-%m-%dT%H:%M:%SZ), commit $COMMIT"

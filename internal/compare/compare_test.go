@@ -53,16 +53,16 @@ func TestComparePerRequest(t *testing.T) {
 		t.Fatalf("total %+v, per request %v", d.Energy, d.PerRequest)
 	}
 	want := []Row{
-		{"oncampus", app + "search.rankNaive", app + "web.(*Server).search", Energy{0.18, 0}},
-		{"oncampus", "runtime.gcBgMarkWorker", "", Energy{0.01, 0.004}},
-		{"oncampus", app + "search.rankOptimized", app + "web.(*Server).search", Energy{0, 0.005}},
-		{"oncampus", app + "web.(*Server).render", "", Energy{0.01, 0.011}},
+		{"oncampus", app + "search.rankNaive", app + "web.(*Server).search", "", Energy{0.18, 0}},
+		{"oncampus", "runtime.gcBgMarkWorker", "", "Go's garbage collector", Energy{0.01, 0.004}},
+		{"oncampus", app + "search.rankOptimized", app + "web.(*Server).search", "", Energy{0, 0.005}},
+		{"oncampus", app + "web.(*Server).render", "", "", Energy{0.01, 0.011}},
 	}
 	if len(d.Rows) != len(want) {
 		t.Fatalf("%d rows: %+v", len(d.Rows), d.Rows)
 	}
 	for i, w := range want {
-		if r := d.Rows[i]; r.Function != w.Function || r.Caller != w.Caller || r.Program != w.Program || !near(r.Before, w.Before) || !near(r.After, w.After) {
+		if r := d.Rows[i]; r.Function != w.Function || r.Caller != w.Caller || r.Program != w.Program || r.Kind != w.Kind || !near(r.Before, w.Before) || !near(r.After, w.After) {
 			t.Errorf("row %d: %+v, want %+v", i, r, w)
 		}
 	}
