@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -12,6 +13,9 @@ import (
 	"time"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
+	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
+	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
+	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
 )
 
 var testInfo = Info{
@@ -181,6 +185,65 @@ func TestEndpointsEndpoint(t *testing.T) {
 	}
 	get(t, srv, api.PathEndpoints+"?window=nope", 400, nil)
 	get(t, srv, api.PathEndpoints+"?n=-1", 400, nil)
+}
+
+// A Caddy server gets one row per module, not one for all requests, and the rows plus
+// other_j are still all of its energy (S16).
+func TestEndpointsCaddy(t *testing.T) {
+	const caddyhttp = "github.com/caddyserver/caddy/v2/modules/caddyhttp"
+	names := []string{
+		"runtime.gcBgMarkWorker", "net/http.serverHandler.ServeHTTP", caddyhttp + ".(*Server).ServeHTTP",
+		caddyhttp + ".HandlerFunc.ServeHTTP", caddyhttp + "/encode.(*Encode).ServeHTTP",
+		caddyhttp + "/fileserver.(*FileServer).ServeHTTP", caddyhttp + "/reverseproxy.(*Handler).ServeHTTP",
+		caddyhttp + ".(*StaticResponse).ServeHTTP", caddyhttp + ".StaticResponse.ServeHTTP", // wrapper, method
+	}
+	const gc, conn, caddy, router, encode, files, proxy, wrapper, respond = 1, 2, 3, 4, 5, 6, 7, 8, 9
+	var table []symbol.StaticSym
+	for i, n := range names {
+		table = append(table, symbol.StaticSym{Addr: uint64(i+1) << 12, Size: 1 << 12, Name: n, Module: "/usr/bin/caddy"})
+	}
+	var samples []attrib.Sample
+	for _, s := range []struct {
+		weight uint64
+		frames []uint64 // root first
+	}{
+		{40, []uint64{conn, caddy, router, encode, router, files}},
+		{1, []uint64{conn, caddy, router, wrapper}}, // the sample ended in the wrapper
+		{9, []uint64{conn, caddy, router, wrapper, respond}},
+		{25, []uint64{conn, caddy, router, encode, router, proxy}},
+		{10, []uint64{conn, caddy, router, encode}},
+		{5, []uint64{conn, caddy}},
+		{10, []uint64{gc}},
+	} {
+		sample := attrib.Sample{TGID: 9, PID: 9, Weight: s.weight}
+		for _, f := range slices.Backward(s.frames) { // samples are leaf first
+			sample.User = append(sample.User, f<<12+8)
+		}
+		samples = append(samples, sample)
+	}
+	res := energy.Compute(energy.Input{Start: t0, End: t0.Add(time.Second), PackageUJ: 12_000_000, IdleWatts: 2, Samples: samples},
+		symbol.NewStatic(table), func(uint32) string { return "caddy" }, energy.Options{})
+	ring := NewRing[Interval](1)
+	ring.Push(NewInterval(Meta{Seq: 1, End: t0.Add(time.Second), Dt: time.Second}, res))
+	srv := httptest.NewServer(NewServer(ring, testInfo, func() Status { return Status{} }))
+	defer srv.Close()
+
+	var r api.EndpointsResponse
+	get(t, srv, api.PathEndpoints+"?window=all&comm=caddy", 200, &r)
+	want := map[string]float64{"file_server": 4, "reverse_proxy": 2.5, "static_response": 1, "encode": 1, "caddy (routing, access log)": 0.5}
+	sum := r.OtherJ
+	for _, e := range r.Endpoints {
+		if !near(e.EnergyJ, want[e.Endpoint]) {
+			t.Errorf("%s = %v J, want %v", e.Endpoint, e.EnergyJ, want[e.Endpoint])
+		}
+		if strings.Contains(e.Handler, "(*StaticResponse)") {
+			t.Errorf("the row is named after the wrapper: %s", e.Handler)
+		}
+		sum += e.EnergyJ
+	}
+	if len(r.Endpoints) != len(want) || !near(r.OtherJ, 1) || !near(sum, r.Window.ShownJ) || !near(sum, 10) {
+		t.Errorf("%d rows, other %v J, rows + other %v J, shown %v J", len(r.Endpoints), r.OtherJ, sum, r.Window.ShownJ)
+	}
 }
 
 func TestHealthEndpoint(t *testing.T) {

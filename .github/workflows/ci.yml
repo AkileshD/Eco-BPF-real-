@@ -88,3 +88,27 @@ jobs:
         with:
           name: bpf-object
           path: internal/bpf/sampler_x86_bpfel.*
+
+  # S16: a server we did not write, next to the agent: Ubuntu's own Caddy package under
+  # load. Real x86 stacks but mock watts, so it checks function names, endpoint rows and
+  # sums, not joules (V17 does that on the Victus). Informational, like the steps above.
+  caddy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: install Caddy from Ubuntu
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq caddy >/dev/null
+          sudo systemctl disable --now caddy
+      - run: make build busyloop demo loadgen
+      - name: Caddy under load (mock watts)
+        continue-on-error: true
+        run: sudo VICTUS_SELFTEST_MOCK_WATTS=20 scripts/victus.sh V17
+      - uses: actions/upload-artifact@v6
+        with:
+          name: caddy-run-mock-watts
+          path: victus/results

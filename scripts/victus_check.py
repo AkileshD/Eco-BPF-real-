@@ -430,10 +430,48 @@ def cmd_endpoints(endpoints_json, root_doctor, user_doctor):
     return v
 
 
+# ---- V17: Caddy ----
+
+# The outermost frame of a Go stack is one of these. If the names of a binary are shifted
+# to a neighbour (its Go code does not start where we think), it is something else.
+GO_ROOTS = {"runtime.goexit", "runtime.mcall", "runtime.mstart", "runtime.morestack"}
+
+
+def cmd_caddy(out):
+    v = Verdict()
+    eps, funcs, flame, app = (load("%s/v17-%s.json" % (out, n)) or {} for n in ("endpoints", "functions", "flame", "endpoints-oncampus"))
+    rows = {}
+    for e in eps.get("endpoints", []):
+        rows[e.get("endpoint", "")] = rows.get(e.get("endpoint", ""), 0) + e.get("pct", 0)
+    shown = eps.get("window", {}).get("shown_j", 0)
+    if not v.need(rows and shown > 0, "no energy for Caddy (is it running? see v17-caddy.txt)"):
+        return v
+    v.note(read(out + "/v17-caddy-version.txt").split(" ")[0].strip() or "version unknown")
+    for want in ("file_server", "templates", "static_response", "reverse_proxy"):
+        v.need(rows.get(want, 0) > 0, "no row for %s" % want)
+    tot = sum(e.get("energy_j", 0) for e in eps["endpoints"]) + eps.get("other_j", 0)
+    v.need(near(tot, shown), "Σ endpoints + other %.4f J != shown %.4f J" % (tot, shown))
+    v.note("rows: " + ", ".join("%s %.1f%%" % (n, p) for n, p in sorted(rows.items(), key=lambda r: -r[1])[:7]))
+    v.note("outside requests %.1f%%" % (100 * eps.get("other_j", 0) / shown))
+
+    fs = funcs.get("functions", [])
+    if v.need(fs, "no functions for Caddy"):
+        named = 100 * (1 - sum(f.get("self_j", 0) for f in fs if f.get("function", "").startswith("[unknown]")) / shown)
+        v.note("%.1f%% of the energy on named functions" % named)
+        v.need(named >= 90, "only %.1f%% of the energy is on named functions" % named)
+    roots = sum(s.get("energy_j", 0) for s in flame.get("stacks", []) if s.get("frames") and s["frames"][0] in GO_ROOTS)
+    v.need(roots >= 0.9 * shown, "only %.1f%% of the energy sits under a Go root frame: the names are shifted or stacks are cut" % (100 * roots / shown))
+    names = [e.get("endpoint", "") for e in app.get("endpoints", [])]
+    v.need("web.(*Server).search" in names, "On Campus behind the proxy has no web.(*Server).search row")
+    bad = [i.get("seq") for i in (load(out + "/v17-intervals.json") or {}).get("intervals", []) if not i.get("invariant_ok")]
+    v.need(not bad, "interval sums differ from the active energy: %s" % bad)
+    return v
+
+
 COMMANDS = {
     "doctor": cmd_doctor, "power": cmd_power, "calibrate": cmd_calibrate, "sampler": cmd_sampler, "top": cmd_top,
     "energy": cmd_energy, "frames": cmd_frames, "serve": cmd_serve, "race": cmd_race, "loadgen": cmd_loadgen,
-    "config": cmd_config, "endpoints": cmd_endpoints,
+    "config": cmd_config, "endpoints": cmd_endpoints, "caddy": cmd_caddy,
 }
 
 

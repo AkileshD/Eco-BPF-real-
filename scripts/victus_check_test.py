@@ -195,6 +195,35 @@ class CheckTest(unittest.TestCase):
         nocyc = self.f.put("nc.txt", GOOD_DOCTOR.replace("OK       cycles", "WARN     cycles"))
         self.assertResult(vc.cmd_endpoints(good, nocyc, u), "FAIL", "doctor cycles")
 
+    def caddy(self, **change):
+        """A results folder for V17 as a good run leaves it, with some files changed."""
+        eps = [{"endpoint": n, "energy_j": j, "pct": 10 * j} for n, j in
+               (("file_server", 4.0), ("templates", 2.0), ("reverse_proxy", 1.5), ("static_response", 0.5), ("static_response", 0.5))]
+        files = {
+            "endpoints": {"window": {"shown_j": 10.0}, "endpoints": eps, "other_j": 1.5},
+            "functions": {"functions": [{"function": "runtime.memmove", "self_j": 9.8}, {"function": "[unknown] libc.so.6+0x1", "self_j": 0.2}]},
+            "flame": {"stacks": [{"frames": ["runtime.goexit", "main.x"], "energy_j": 9.5}, {"frames": ["[unknown]"], "energy_j": 0.5}]},
+            "endpoints-oncampus": {"endpoints": [{"endpoint": "web.(*Server).search"}]},
+            "intervals": {"intervals": [{"seq": 1, "invariant_ok": True}]},
+        }
+        files.update(change)
+        for name, data in files.items():
+            self.f.put("v17-%s.json" % name, json.dumps(data))
+        self.f.put("v17-caddy-version.txt", "v2.11.9 h1:abc=\n")
+        return self.f.dir
+
+    def test_caddy(self):
+        self.assertResult(vc.cmd_caddy(self.caddy()), "PASS", "v2.11.9; rows: file_server 40.0%")
+        self.assertResult(vc.cmd_caddy(self.caddy()), "PASS", "98.0% of the energy on named functions")
+        one_row = {"window": {"shown_j": 10.0}, "endpoints": [{"endpoint": "caddyhttp.(*Server).ServeHTTP", "energy_j": 8.5}], "other_j": 1.5}
+        self.assertResult(vc.cmd_caddy(self.caddy(endpoints=one_row)), "FAIL", "no row for file_server")
+        self.assertResult(vc.cmd_caddy(self.caddy(endpoints={"endpoints": []})), "FAIL", "no energy for Caddy")
+        shifted = {"stacks": [{"frames": ["runtime.gcWriteBarrier7", "main.x"], "energy_j": 10.0}]}
+        self.assertResult(vc.cmd_caddy(self.caddy(flame=shifted)), "FAIL", "names are shifted")
+        unnamed = {"functions": [{"function": "[unknown] caddy+0x1", "self_j": 3.0}]}
+        self.assertResult(vc.cmd_caddy(self.caddy(functions=unnamed)), "FAIL", "only 70.0%")
+        self.assertResult(vc.cmd_caddy(self.caddy(intervals={"intervals": [{"seq": 7, "invariant_ok": False}]})), "FAIL", "[7]")
+
     def test_main_never_raises(self):
         # A checker bug becomes a CHECK line, so the other tasks' results survive.
         out = io.StringIO()

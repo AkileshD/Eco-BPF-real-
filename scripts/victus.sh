@@ -4,6 +4,7 @@
 #   make build busyloop demo loadgen   # first, as your user (root often has no Go)
 #   sudo scripts/victus.sh             # V1-V9, V11, V14 (~12 min)
 #   sudo scripts/victus.sh V12         # the six energy-redundant races (~6 min)
+#   sudo scripts/victus.sh V17         # Caddy, a server we did not write (~1 min; needs caddy)
 #   sudo scripts/victus.sh V2 V4       # any subset, in the order given
 #
 # Every command's output goes to victus/results/<UTC time>-<commit>/, plus summary.md:
@@ -337,6 +338,65 @@ V14() {
 	record V14 "$($CHECK endpoints "$OUT/v14-endpoints.json" "$OUT/v14-doctor-root.txt" "$OUT/v14-doctor-user.txt")"
 }
 
+V17() { # Caddy: files, a template page, a fixed answer, and On Campus behind a reverse proxy
+	local caddy=${CADDY:-$(command -v caddy)} www cy lg u=http://127.0.0.1:8081 path
+	if [ -z "$caddy" ]; then
+		record V17 $'FAIL	no caddy on the PATH (or in $CADDY): victus/tasks/V17-caddy.md says how to get it'
+		return
+	fi
+	"$caddy" version >"$OUT/v17-caddy-version.txt" 2>&1
+	www=$(mktemp -d) || { record V17 $'FAIL	mktemp failed'; return; }
+	head -c 200000 internal/bpf/include/vmlinux.h >"$www/data.txt"
+	echo '{{range $i := splitList "," "1,2,3,4,5,6,7,8"}}<p>{{$i}} {{now | date "15:04:05"}}</p>{{end}}' >"$www/page.html"
+	cat >"$www/Caddyfile" <<-EOF
+		{
+			admin off
+			auto_https off
+		}
+		$u {
+			root * $www
+			encode gzip
+			log {
+				output file $www/access.log
+			}
+			handle /data.txt {
+				file_server
+			}
+			handle /page.html {
+				templates
+				file_server
+			}
+			handle /hello {
+				respond "hello"
+			}
+			handle {
+				reverse_proxy 127.0.0.1:8080
+			}
+		}
+	EOF
+	cp "$www/Caddyfile" "$OUT/v17-Caddyfile.txt"
+	serve_up v17-serve.txt
+	oncampus_up v17-oncampus.txt
+	start_bg v17-caddy.txt "$caddy" run --config "$www/Caddyfile" --adapter caddyfile
+	cy=$LAST
+	wait_http "$u/hello" || echo "caddy did not come up (see $OUT/v17-caddy.txt)" >&2
+	start_bg v17-loadgen.txt bin/loadgen -url "$u" -duration 20s -rate 60
+	lg=$LAST
+	for path in data.txt page.html hello; do
+		start_bg v17-curl.txt timeout 20 curl -s -Z --parallel-max 2 -H 'Accept-Encoding: gzip' -o /dev/null "$u/$path?[1-9000000]"
+	done
+	sleep 16
+	curl -s "$API/endpoints?window=10s&pid=$cy&n=0" >"$OUT/v17-endpoints.json"
+	curl -s "$API/functions?window=10s&pid=$cy&n=0" >"$OUT/v17-functions.json"
+	curl -s "$API/flame?window=10s&pid=$cy" >"$OUT/v17-flame.json"
+	curl -s "$API/endpoints?window=10s&comm=oncampus&n=0" >"$OUT/v17-endpoints-oncampus.json"
+	curl -s "$API/intervals?since=0" >"$OUT/v17-intervals.json"
+	wait "$lg" 2>/dev/null
+	stop "$cy" "$OC" "$SV"
+	rm -rf "$www"
+	record V17 "$($CHECK caddy "$OUT")"
+}
+
 V10() { record V10 $'CHECK	needs a browser: victus/tasks/V10-dashboard.md'; }
 V13() { record V13 $'CHECK	needs a browser: victus/tasks/V13-overview-staffroom.md'; }
 V15() { record V15 $'CHECK	needs a browser: victus/tasks/V15-usability.md'; }
@@ -356,7 +416,7 @@ worst() { # worst LINE...: FAIL > CHECK > PASS; notes joined
 
 # ---- run ----
 for t in $TASKS; do
-	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12)"
+	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17)"
 done
 {
 	echo "# Victus run $(date -u +%Y-%m-%dT%H:%M:%SZ), commit $COMMIT"

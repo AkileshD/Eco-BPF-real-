@@ -301,8 +301,8 @@ func Endpoints(ivs []Interval, window time.Duration, f api.Filter, n int, find e
 	sel := Select(ivs, window)
 	resp := api.EndpointsResponse{Window: windowOf(sel, window, f), Endpoints: []api.EndpointEnergy{}, Note: EndpointsNote}
 	type key struct {
-		pid     uint32
-		handler string
+		pid    uint32
+		method string
 	}
 	idx := map[key]int{}
 	for _, iv := range sel {
@@ -315,15 +315,19 @@ func Endpoints(ivs []Interval, window time.Duration, f api.Filter, n int, find e
 				resp.OtherJ += s.EnergyJ
 				continue
 			}
-			k := key{s.PID, h}
+			k := key{s.PID, endpoint.Method(h)}
 			i, seen := idx[k]
 			if !seen {
 				i = len(resp.Endpoints)
 				idx[k] = i
 				resp.Endpoints = append(resp.Endpoints, api.EndpointEnergy{Endpoint: endpoint.Label(h), Handler: h, PID: s.PID})
 			}
-			resp.Endpoints[i].EnergyJ += s.EnergyJ
-			resp.Endpoints[i].Comm = s.Comm
+			row := &resp.Endpoints[i]
+			row.EnergyJ += s.EnergyJ
+			row.Comm = s.Comm
+			if len(h) < len(row.Handler) { // the method itself, not its (*T) wrapper
+				row.Endpoint, row.Handler = endpoint.Label(h), h
+			}
 		}
 	}
 	sort.Slice(resp.Endpoints, func(i, j int) bool {

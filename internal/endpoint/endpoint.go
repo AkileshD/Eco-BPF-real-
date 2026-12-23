@@ -3,8 +3,9 @@
 // (S12). It works on folded stacks (frame names, root first), the form attrib and
 // the API keep, so it never needs the sampler.
 //
-// A Finder is the extension point: GoHTTP knows Go's net/http servers. Another
-// framework (gRPC, a C server) is another Finder, not a change here.
+// A Finder is the extension point: GoHTTP knows Go's net/http servers, Caddy knows
+// Caddy's modules. Another framework (gRPC, a C server) is another Finder, added to
+// Default.
 package endpoint
 
 import (
@@ -18,6 +19,23 @@ import (
 type Finder interface {
 	Handler(frames []string) (handler string, ok bool)
 }
+
+// Finders asks each Finder in turn; the first one that knows the stack answers.
+type Finders []Finder
+
+// Handler implements Finder.
+func (fs Finders) Handler(frames []string) (string, bool) {
+	for _, f := range fs {
+		if h, ok := f.Handler(frames); ok {
+			return h, true
+		}
+	}
+	return "", false
+}
+
+// Default is what the agent uses. Caddy comes before GoHTTP because Caddy is itself a
+// Go net/http server: GoHTTP would answer for it too, with one row for all requests.
+var Default Finder = Finders{Caddy{}, GoHTTP{}}
 
 // GoHTTP finds handlers of Go net/http servers.
 //
@@ -68,9 +86,21 @@ func (GoHTTP) Handler(frames []string) (string, bool) {
 	return frames[anchor], true
 }
 
+// Method is the key two names of one method share. Go makes a wrapper p.(*T).M for every
+// method p.T.M, and a sample can end in the wrapper, so both names turn up.
+func Method(handler string) string {
+	return pointerReceiver.Replace(handler)
+}
+
+var pointerReceiver = strings.NewReplacer("(*", "", ")", "")
+
 // Label is the short endpoint name shown in tables: the handler function without its
-// package path ("web.(*Server).search" for ".../demo/app/web.(*Server).search").
+// package path ("web.(*Server).search" for ".../demo/app/web.(*Server).search"), or
+// Caddy's own name for one of its modules ("file_server").
 func Label(handler string) string {
+	if name := caddyName(handler); name != "" {
+		return name
+	}
 	if i := strings.LastIndexByte(handler, '/'); i >= 0 {
 		return handler[i+1:]
 	}

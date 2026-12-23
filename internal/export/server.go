@@ -32,7 +32,7 @@ type Status struct {
 }
 
 // EndpointsNote explains /endpoints to a reader of the raw JSON.
-const EndpointsNote = "estimated: each stack's energy goes to the request handler frame in it (Go net/http); stacks outside a handler count in other_j"
+const EndpointsNote = "estimated: each stack's energy goes to the request handler frame in it (Go net/http; for Caddy, the module at work); stacks outside a handler count in other_j"
 
 // Server serves /api/v1 from a ring of intervals. It is read-only and safe for
 // concurrent use (the ring does the locking; intervals are never changed after Push).
@@ -114,7 +114,7 @@ func (s *Server) endpoints(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, Endpoints(s.ring.Snapshot(), q.window, q.filter, q.n, endpoint.GoHTTP{}))
+	writeJSON(w, Endpoints(s.ring.Snapshot(), q.window, q.filter, q.n, endpoint.Default))
 }
 
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {

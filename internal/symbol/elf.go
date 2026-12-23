@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 )
 
@@ -76,18 +77,23 @@ var errNoPclntab = errors.New("no Go pclntab")
 //  2. by the runtime.pclntab / runtime.epclntab symbols (needs .symtab);
 //  3. by scanning read-only data sections for the pclntab header (stripped binaries
 //     whose section names are gone too).
-var pclntabFinders = []func(*elf.File) [][]byte{pclntabBySection, pclntabBySymbols, pclntabByScan}
+var pclntabFinders = []func(*elf.File) []pclntab{pclntabBySection, pclntabBySymbols, pclntabByScan}
 
-// goTable builds the Go symbol table. The pclntab stores function addresses relative to
-// the start of .text, which is passed in as the base.
+// pclntab is Go's function table as it lies in the file, and its ELF address.
+type pclntab struct {
+	addr uint64
+	data []byte
+}
+
+// goTable builds the Go symbol table.
 func goTable(f *elf.File) (*gosym.Table, error) {
 	text := f.Section(".text")
 	if text == nil {
 		return nil, errNoPclntab
 	}
 	for _, find := range pclntabFinders {
-		for _, data := range find(f) {
-			if tab, err := newGoTable(data, text); err == nil {
+		for _, p := range find(f) {
+			if tab, err := newGoTable(p.data, goCodeStart(f, p.addr, text), text); err == nil {
 				return tab, nil
 			}
 		}
@@ -95,17 +101,79 @@ func goTable(f *elf.File) (*gosym.Table, error) {
 	return nil, errNoPclntab
 }
 
-// newGoTable parses pclntab bytes and checks that the result is plausible: at least one
-// function, and every function entry inside .text. gosym can panic on bytes that only
-// look like a pclntab, so a panic is turned into an error.
-func newGoTable(data []byte, text *elf.Section) (tab *gosym.Table, err error) {
+// moduleText is where runtime.moduledata holds the start of the Go code: word 22 (Go
+// 1.16 to 1.27; words are 8 bytes, EcoBPF runs on 64-bit CPUs only).
+const moduleText = 22 * 8
+
+// goCodeStart returns the address the pclntab counts function addresses from: the start
+// of the Go code. Go's own linker puts it at the start of .text. An external linker (cgo
+// programs, most distribution packages) puts C start-up code first, and counting from
+// .text would then give every function the name of a neighbour. The runtime needs the
+// true value too: runtime.moduledata, which starts with a pointer to the pclntab, holds
+// it. If that struct can't be found, .text is the best guess.
+func goCodeStart(f *elf.File, pclntab uint64, text *elf.Section) uint64 {
+	var modules []uint64
+	eachPointer(f, func(at, to uint64) {
+		if to == pclntab {
+			modules = append(modules, at)
+		}
+	})
+	start := text.Addr
+	eachPointer(f, func(at, to uint64) {
+		if slices.Contains(modules, at-moduleText) && to > text.Addr && to < text.Addr+text.Size {
+			start = to
+		}
+	})
+	return start
+}
+
+// eachPointer calls fn for every pointer stored in the file's data (at address at,
+// pointing to to): the words of the writable sections, then the relative relocations. In
+// a position-independent file an external linker may leave the words zero and list their
+// values as relocations, which the loader fills in at start.
+func eachPointer(f *elf.File, fn func(at, to uint64)) {
+	for _, s := range f.Sections {
+		if s.Type != elf.SHT_PROGBITS || s.Flags&elf.SHF_WRITE == 0 {
+			continue
+		}
+		data, err := s.Data()
+		if err != nil {
+			continue
+		}
+		for i := 0; i+8 <= len(data); i += 8 {
+			if to := f.ByteOrder.Uint64(data[i:]); to != 0 {
+				fn(s.Addr+uint64(i), to)
+			}
+		}
+	}
+	for _, s := range f.Sections {
+		if s.Type != elf.SHT_RELA || f.Machine != elf.EM_X86_64 {
+			continue
+		}
+		data, err := s.Data()
+		if err != nil {
+			continue
+		}
+		for ; len(data) >= 24; data = data[24:] { // Elf64_Rela: offset, info, addend
+			if elf.R_X86_64(elf.R_TYPE64(f.ByteOrder.Uint64(data[8:]))) == elf.R_X86_64_RELATIVE {
+				fn(f.ByteOrder.Uint64(data), f.ByteOrder.Uint64(data[16:]))
+			}
+		}
+	}
+}
+
+// newGoTable parses pclntab bytes whose function addresses count from start, and checks
+// that the result is plausible: at least one function, and every function entry inside
+// .text. gosym can panic on bytes that only look like a pclntab, so a panic is turned
+// into an error.
+func newGoTable(data []byte, start uint64, text *elf.Section) (tab *gosym.Table, err error) {
 	defer func() {
 		if recover() != nil {
 			tab, err = nil, errNoPclntab
 		}
 	}()
 	// Since Go 1.3 the Go symbol table lives inside pclntab, so the symtab argument is nil.
-	tab, err = gosym.NewTable(nil, gosym.NewLineTable(data, text.Addr))
+	tab, err = gosym.NewTable(nil, gosym.NewLineTable(data, start))
 	if err != nil {
 		return nil, err
 	}
@@ -121,19 +189,19 @@ func newGoTable(data []byte, text *elf.Section) (tab *gosym.Table, err error) {
 	return tab, nil
 }
 
-func pclntabBySection(f *elf.File) [][]byte {
-	var out [][]byte
+func pclntabBySection(f *elf.File) []pclntab {
+	var out []pclntab
 	for _, name := range []string{".gopclntab", ".data.rel.ro.gopclntab"} {
 		if s := f.Section(name); s != nil {
 			if data, err := s.Data(); err == nil {
-				out = append(out, data)
+				out = append(out, pclntab{s.Addr, data})
 			}
 		}
 	}
 	return out
 }
 
-func pclntabBySymbols(f *elf.File) [][]byte {
+func pclntabBySymbols(f *elf.File) []pclntab {
 	syms, err := f.Symbols()
 	if err != nil {
 		return nil
@@ -159,19 +227,21 @@ func pclntabBySymbols(f *elf.File) [][]byte {
 			return nil
 		}
 		lo, hi := start-s.Addr, min(end-s.Addr, uint64(len(data)))
-		return [][]byte{data[lo:hi]}
+		return []pclntab{{start, data[lo:hi]}}
 	}
 	return nil
 }
 
-func pclntabByScan(f *elf.File) [][]byte {
-	var out [][]byte
+func pclntabByScan(f *elf.File) []pclntab {
+	var out []pclntab
 	for _, s := range f.Sections {
 		if s.Type != elf.SHT_PROGBITS || s.Flags&elf.SHF_ALLOC == 0 || s.Flags&elf.SHF_EXECINSTR != 0 {
 			continue
 		}
 		if data, err := s.Data(); err == nil {
-			out = append(out, pclntabCandidates(data, f.ByteOrder)...)
+			for _, c := range pclntabCandidates(data, f.ByteOrder) {
+				out = append(out, pclntab{s.Addr + uint64(len(data)-len(c)), c})
+			}
 		}
 	}
 	return out

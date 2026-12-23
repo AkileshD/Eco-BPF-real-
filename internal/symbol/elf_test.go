@@ -7,6 +7,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"os"
+	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -44,6 +46,103 @@ func TestBinaryKnownFuncs(t *testing.T) {
 				// only the byte before the entry is sure to belong to another function.
 				if got, _ := b.Func(addr - 1); got == name {
 					t.Errorf("Func(entry-1 %#x) still %q", addr-1, name)
+				}
+			}
+		})
+	}
+}
+
+// likeExternalLinker returns a copy of a binary changed the way an external linker
+// writes it: .text starts before the Go code (C start-up code sits there), and in a PIE
+// the words that relocations fill in at start are zero in the file.
+func likeExternalLinker(t *testing.T, binPath string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(binPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := elf.NewFile(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	le := binary.LittleEndian
+	for _, r := range f.Sections {
+		if r.Type != elf.SHT_RELA {
+			continue
+		}
+		rela, _ := r.Data()
+		for ; len(rela) >= 24; rela = rela[24:] {
+			at := le.Uint64(rela)
+			for _, s := range f.Sections {
+				if s.Type == elf.SHT_PROGBITS && at >= s.Addr && at < s.Addr+s.Size {
+					clear(data[s.Offset+at-s.Addr:][:8])
+				}
+			}
+		}
+	}
+	const before = 0x400 // C code ahead of the Go code
+	text := f.Section(".text")
+	shoff, shentsize, shnum := le.Uint64(data[0x28:]), uint64(le.Uint16(data[0x3a:])), uint64(le.Uint16(data[0x3c:]))
+	for i := range shnum { // Elf64_Shdr: sh_addr at 16, sh_offset at 24, sh_size at 32
+		sh := data[shoff+i*shentsize:]
+		if le.Uint64(sh[16:]) == text.Addr && le.Uint64(sh[24:]) == text.Offset {
+			le.PutUint64(sh[16:], text.Addr-before)
+			le.PutUint64(sh[24:], text.Offset-before)
+			le.PutUint64(sh[32:], text.Size+before)
+			return data
+		}
+	}
+	t.Fatal("no .text section header")
+	return nil
+}
+
+// When C code comes before the Go code, every function still gets its own name and not
+// its neighbour's (found on Ubuntu's Caddy package, S16).
+func TestCodeBeforeGo(t *testing.T) {
+	for _, v := range variants {
+		t.Run(v.name, func(t *testing.T) {
+			b, err := LoadBinary(bytes.NewReader(likeExternalLinker(t, buildVariant(t, v.name))))
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.syms = nil // names must come from the pclntab
+			for name, as := range expectedFuncs(t, v) {
+				for _, a := range []uint64{as[0], as[0] + as[1] - 1} {
+					if got, ok := b.Func(a); !ok || got != name {
+						t.Errorf("Func(%#x) = %q, %v; want %q", a, got, ok, name)
+					}
+				}
+			}
+		})
+	}
+}
+
+// The same with files the system's linker really made. The Mac has no C toolchain for
+// Linux, so this runs in CI and on the Victus.
+func TestExternalLinker(t *testing.T) {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		t.Skip("needs a C toolchain for linux/amd64")
+	}
+	if _, err := exec.LookPath("gcc"); err != nil {
+		t.Skip("needs gcc")
+	}
+	for _, v := range externalVariants {
+		t.Run(v.name, func(t *testing.T) {
+			f, err := elf.Open(buildVariant(t, v.name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			first, _ := funcSym(t, buildVariant(t, v.symbolsFrom), "runtime.text")
+			if text := f.Section(".text"); first <= text.Addr {
+				t.Errorf("the Go code starts at %#x, not after .text %#x: this test proves nothing", first, text.Addr)
+			}
+			b := loadFile(t, buildVariant(t, v.name))
+			b.syms = nil
+			for name, as := range expectedFuncs(t, v) {
+				if got, ok := b.Func(as[0]); !ok || got != name {
+					t.Errorf("Func(%#x) = %q, %v; want %q", as[0], got, ok, name)
 				}
 			}
 		})
@@ -199,7 +298,7 @@ func TestVaddr(t *testing.T) {
 // fallbacks are tested even on Go versions where the section name is enough.
 // (Go ≤ 1.25 PIE builds name the section .data.rel.ro.gopclntab, newer ones .gopclntab.)
 func TestPclntabFinders(t *testing.T) {
-	finders := map[string]func(*elf.File) [][]byte{
+	finders := map[string]func(*elf.File) []pclntab{
 		"section": pclntabBySection,
 		"symbols": pclntabBySymbols,
 		"scan":    pclntabByScan,
@@ -222,7 +321,7 @@ func TestPclntabFinders(t *testing.T) {
 			}
 			var tab *gosym.Table
 			for _, c := range cands {
-				if tab, err = newGoTable(c, text); err == nil {
+				if tab, err = newGoTable(c.data, goCodeStart(f, c.addr, text), text); err == nil {
 					break
 				}
 			}
@@ -248,7 +347,7 @@ func TestPclntabCandidates(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	real := pclntabBySection(f)[0]
+	real := pclntabBySection(f)[0].data
 	text := f.Section(".text")
 
 	le := []byte{0xf1, 0xff, 0xff, 0xff}
@@ -283,10 +382,10 @@ func TestPclntabCandidates(t *testing.T) {
 	if len(cands[0]) != len(buf)-decoyAt || len(cands[1]) != len(buf)-realAt {
 		t.Fatalf("candidates at wrong offsets")
 	}
-	if _, err := newGoTable(cands[0], text); err == nil {
+	if _, err := newGoTable(cands[0], text.Addr, text); err == nil {
 		t.Error("decoy parsed as a pclntab")
 	}
-	if _, err := newGoTable(cands[1], text); err != nil {
+	if _, err := newGoTable(cands[1], text.Addr, text); err != nil {
 		t.Errorf("real pclntab rejected: %v", err)
 	}
 
@@ -294,7 +393,7 @@ func TestPclntabCandidates(t *testing.T) {
 	// are relative to the .text start passed in, so only the size can disagree.)
 	wrong := *text
 	wrong.Size = 1
-	if _, err := newGoTable(real, &wrong); err == nil {
+	if _, err := newGoTable(real, wrong.Addr, &wrong); err == nil {
 		t.Error("pclntab accepted with a .text it does not match")
 	}
 	if pclntabCandidates([]byte{0xf1, 0xff, 0xff, 0xff, 0, 0}, f.ByteOrder) != nil {

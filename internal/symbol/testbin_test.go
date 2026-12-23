@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 )
@@ -45,6 +46,7 @@ type variant struct {
 	// symbolsFrom names the unstripped variant whose .symtab gives the expected
 	// addresses (stripping does not move code; TestStrippedKeepsLayout checks that).
 	symbolsFrom string
+	cgo         bool // needs a C compiler for linux/amd64
 }
 
 var variants = []variant{
@@ -52,6 +54,15 @@ var variants = []variant{
 	{name: "stripped", flags: []string{"-ldflags=-s -w"}, symbolsFrom: "exe"},
 	{name: "pie", flags: []string{"-buildmode=pie"}, symbolsFrom: "pie"},
 	{name: "pie-stripped", flags: []string{"-buildmode=pie", "-ldflags=-s -w"}, symbolsFrom: "pie"},
+}
+
+// externalVariants are linked by the system's C toolchain, like most distribution
+// packages: C start-up code comes before the Go code. Linux only (TestExternalLinker).
+var externalVariants = []variant{
+	{name: "ext", flags: []string{"-ldflags=-linkmode=external"}, symbolsFrom: "ext", cgo: true},
+	{name: "ext-stripped", flags: []string{"-ldflags=-linkmode=external -s -w"}, symbolsFrom: "ext", cgo: true},
+	{name: "ext-pie", flags: []string{"-buildmode=pie", "-ldflags=-linkmode=external"}, symbolsFrom: "ext-pie", cgo: true},
+	{name: "ext-pie-stripped", flags: []string{"-buildmode=pie", "-ldflags=-linkmode=external -s -w"}, symbolsFrom: "ext-pie", cgo: true},
 }
 
 var (
@@ -80,14 +91,14 @@ func buildVariant(t *testing.T, name string) string {
 	if p, ok := buildDone[name]; ok {
 		return p
 	}
-	var v *variant
-	for i := range variants {
-		if variants[i].name == name {
-			v = &variants[i]
-		}
-	}
-	if v == nil {
+	all := append(append([]variant(nil), variants...), externalVariants...)
+	i := slices.IndexFunc(all, func(v variant) bool { return v.name == name })
+	if i < 0 {
 		t.Fatalf("no variant %q", name)
+	}
+	v, cgo := all[i], "CGO_ENABLED=0"
+	if v.cgo {
+		cgo = "CGO_ENABLED=1"
 	}
 	goTool, err := exec.LookPath("go")
 	if err != nil {
@@ -101,7 +112,7 @@ func buildVariant(t *testing.T, name string) string {
 	args := append([]string{"build", "-o", out}, v.flags...)
 	cmd := exec.Command(goTool, append(args, "main.go")...)
 	cmd.Dir = buildDir
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64",
+	cmd.Env = append(os.Environ(), cgo, "GOOS=linux", "GOARCH=amd64",
 		"GOFLAGS=", "GOWORK=off", "GOTOOLCHAIN=local")
 	if b, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build %s: %v\n%s", name, err, b)

@@ -69,7 +69,7 @@ Under `sudo`, `~` is usually root's home.
 | `internal/doctor/` | Hardware and permission checks behind `ecobpf doctor` |
 | `internal/attrib/` | Pure attribution engine |
 | `internal/energy/` | One interval: RAPL delta + samples → joules per function (shared by `energy` and `serve`) |
-| `internal/endpoint/` | Joules per endpoint: the request handler frame in each sampled stack |
+| `internal/endpoint/` | Joules per endpoint: the request handler frame in each sampled stack (Go net/http; Caddy by module) |
 | `internal/top/`, `internal/calibrate/` | `top`'s aggregation; the idle baseline |
 | `internal/export/` | Ring buffer of intervals, window sums, `/api/v1` HTTP handler (`ecobpf serve`) |
 | `internal/config/` | Config file: one JSON section per command, keys are flag names |

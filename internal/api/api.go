@@ -159,8 +159,8 @@ type FlameResponse struct {
 
 // EndpointsResponse is GET /endpoints?window=&pid=&comm=&n=: joules per request
 // handler over a window (S12). Each stack's energy goes to the handler frame found in
-// it (Go net/http servers; see internal/endpoint). Σ endpoints energy_j + other_j =
-// window.shown_j.
+// it (Go net/http servers, and Caddy by module; see internal/endpoint). Σ endpoints
+// energy_j + other_j = window.shown_j.
 type EndpointsResponse struct {
 	Window    Window           `json:"window"`
 	Count     int              `json:"count"`     // endpoints before the n cut
@@ -173,7 +173,7 @@ type EndpointsResponse struct {
 // like every per-function number.
 type EndpointEnergy struct {
 	Rank     int     `json:"rank"`
-	Endpoint string  `json:"endpoint"` // the handler without its package path, e.g. web.(*Server).search
+	Endpoint string  `json:"endpoint"` // the handler without its package path, e.g. web.(*Server).search; for Caddy, the module, e.g. file_server
 	Handler  string  `json:"handler"`  // the full handler function name
 	PID      uint32  `json:"pid"`
 	Comm     string  `json:"comm"`

@@ -48,11 +48,22 @@ func TestGoHTTP(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := GoHTTP{}.Handler(tc.frames)
-			if got != tc.want || ok != tc.ok {
-				t.Errorf("Handler = %q, %v; want %q, %v", got, ok, tc.want, tc.ok)
+			// Default must give the same answer: adding Caddy changes no other Go server's rows.
+			for name, find := range map[string]Finder{"GoHTTP": GoHTTP{}, "Default": Default} {
+				if got, ok := find.Handler(tc.frames); got != tc.want || ok != tc.ok {
+					t.Errorf("%s = %q, %v; want %q, %v", name, got, ok, tc.want, tc.ok)
+				}
 			}
 		})
+	}
+}
+
+func TestMethod(t *testing.T) {
+	if a, b := Method("a/b.(*T).M"), Method("a/b.T.M"); a != b || a != "a/b.T.M" {
+		t.Errorf("a method and its wrapper differ: %q, %q", a, b)
+	}
+	if a, b := Method("a/b.(*T).M"), Method("a/b.(*U).M"); a == b {
+		t.Errorf("two types share %q", a)
 	}
 }
 
