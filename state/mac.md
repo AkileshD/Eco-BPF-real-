@@ -2,17 +2,18 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S17 (2026-12-23): easy install as a systemd service. Then, one at a time: S20, S22, S24, S27, S28, S29 (each claimed here when it starts).
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: —
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `cmd/ecobpf/`, `internal/install/` (new), `README.md`, `Makefile`, `.github/workflows/ci.yml`, `scripts/victus.sh`, `scripts/victus_check*.py`, `victus/tasks/V18-install.md` (new)
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: —
 
-**Next session (Mac):** S17 (easy install), then S20, S22, S24, S27, S28, S29, one at a time (PLAN.md → "Road to 2027-02-19"). No mockups and no dashboard code until the owner says so; the terminal view (S19) and the Ollama Advisor wait with them.
+**Next session (Mac):** S20 (before/after), then S22, S24, S27, S28, S29, one at a time (PLAN.md → "Road to 2027-02-19"). No mockups and no dashboard code until the owner says so; the terminal view (S19) and the Ollama Advisor wait with them.
 
 **Notes for the Victus (2026-12-23):** your next sessions are S14 and S15 (PLAN.md → "Road to 2027-02-19"). 13 sessions there run on the Victus before 2027-02-13, about two a week.
 1. **Before the next reboot,** copy V16's raw data out of `/tmp`: `bl*.json`, `bl*.perf`, `p2.json`, `p2.turbo`, `p2.err`. V16 saves only the summaries of P1 and P2 in `victus/results/`.
 2. **S14:** push everything in `victus/results/`, and list in `state/victus.md` which file each number in the paper comes from. Nothing from the Victus is in this repo yet, so none of the paper's numbers counts as evidence here.
 3. **S15:** find out why full load draws only 10.79 W. Clues and what to look at: PLAN.md → "S15 notes".
 4. **V17 (new, from S16):** Caddy on real joules, about a minute: `sudo scripts/victus.sh V17` (needs `caddy`; the task file says how to get it). S18 uses it.
+5. **V18 (new, from S17):** the agent as a service: `sudo scripts/victus.sh V18` (about 1.5 minutes, leave the machine idle), then one real reboot. S18 uses it.
 
 The tasks themselves: `scripts/victus.sh` does V1–V9, V11, V12 and V14 in one go (VICTUS.md §0 and §4). V10, V13 and V15 need a browser. V16 (every number the paper needs, 5 repetitions each) runs after V3, V5, V6, V9, V12 and V14 pass. It changes no code; the paper is changed to match the numbers, never the reverse.
 
@@ -218,3 +219,12 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - **CI:** new job `caddy`: Ubuntu's package under load with V17's own script (mock watts, informational).
   - **Limits:** two sites or routes with the same module share a row (S30). The reverse proxy's own goroutines (`readLoop`, `writeLoop`, `delayedFlush`) count as outside requests.
   - No new dependency. API: no key changed; `endpoint` holds a module name for Caddy.
+- **S17 (2026-12-23, Mac):** easy install. `sudo ./ecobpf install` sets the agent up as a systemd service, `sudo ecobpf uninstall` removes it. Done to "make check + clean Ubuntu 22.04 and 24.04 virtual machines in the cloud, with a real reboot", with **mock watts**; real RAPL and the 30 s baseline need V18.
+  - **How:** `internal/install` (the unit file, copying, removing) and `cmd/ecobpf/install.go` (checks, idle baseline, waiting for the first interval). Four files: `/usr/local/bin/ecobpf`, `/etc/systemd/system/ecobpf.service`, `/etc/ecobpf/config.json`, `/etc/ecobpf/calibration.json`. It takes `serve`'s flags and saves them in the config (`config.Merge`). Running it again updates the program and keeps the settings.
+  - **It tries first, then writes:** root, systemd, the sampler, the energy source and the port. A machine that can't run the agent is left as it was. If the service does not answer afterwards, it prints the service's own last messages.
+  - **Idle baseline:** measured for 30 s at the first install. `-idle-watts N` or `-calibration FILE` skips that.
+  - **The service** listens on loopback, restarts after a crash, and sees the system read-only (`ProtectSystem=strict` and three more lines). It still names functions of programs in other users' home folders (`main.hot` 69–70% of `busyloop` after the reboot).
+  - **Found by the virtual machines:** without a calibration file, `uninstall` left the empty folder `/etc/ecobpf` behind. Fixed, with a test. One of them (kernel 5.15) even had the hardware cycles event, so the sampler has now run on the oldest kernel we support.
+  - **CI:** V18's script runs after V17 in the `caddy` job (mock watts, informational). The reboot test ran once from a temporary branch; it is not in CI.
+  - **Also fixed:** `go test ./scripts` repeated an old pass when only the Python or shell files had changed, so `make check` could miss a broken checker.
+  - No new dependency. No public download: that needs the owner's OK. To use it on another machine, copy `bin/ecobpf-linux-amd64` (`make cross`) there; it is one file.

@@ -468,10 +468,41 @@ def cmd_caddy(out):
     return v
 
 
+# ---- V18: install as a service ----
+
+
+def cmd_install(out):
+    v = Verdict()
+    text = lambda name: read("%s/v18-%s.txt" % (out, name)).strip()
+    if not v.need(text("install").endswith("exit 0"), "install failed: %s" % " / ".join(text("install").splitlines()[:2])):
+        return v
+    h = load(out + "/v18-health.json") or {}
+    v.need(h.get("status") == "ok", "health is %s, want ok" % h.get("status"))
+    mock = h.get("source") == "mock"
+    v.need(mock or h.get("idle_source") == "/etc/ecobpf/calibration.json", "idle baseline from %s" % h.get("idle_source"))
+    v.note("%s, idle %.2f W, event %s" % (h.get("source"), h.get("idle_watts", 0), h.get("event")))
+    v.need(text("state").split() == ["enabled", "active"], "state is %s, want enabled and active" % text("state").split())
+    v.need(text("dashboard") == "200", "the dashboard answers %s" % text("dashboard"))
+    listens = [ln.split()[3] for ln in text("listen").splitlines()]
+    v.need(listens and all(a.startswith("127.0.0.1:") for a in listens), "listens on %s, want loopback only" % listens)
+    # The locked-down service must still read other people's programs to name functions.
+    fs = (load(out + "/v18-functions.json") or {}).get("functions", [])
+    if v.need(fs and fs[0].get("function") == "main.hot", "top function of busyloop is %s, want main.hot" % (fs[0].get("function") if fs else "missing")):
+        v.note("main.hot %.0f%% of busyloop" % fs[0].get("self_pct", 0))
+    crash = text("crash").split()
+    v.need(len(crash) == 3 and crash[0] != crash[1] and crash[2] == "active", "after kill -9: %s, want a new pid and active" % crash)
+    v.need(text("uninstall").endswith("exit 0"), "uninstall failed")
+    left = sorted(set(text("after").splitlines()) - set(text("before").splitlines()))
+    v.need(not left, "left behind: %s" % left)
+    gone = text("gone").split()
+    v.need(gone[:1] == ["000"] and "active" not in gone, "still there after uninstall: %s" % gone)
+    return v
+
+
 COMMANDS = {
     "doctor": cmd_doctor, "power": cmd_power, "calibrate": cmd_calibrate, "sampler": cmd_sampler, "top": cmd_top,
     "energy": cmd_energy, "frames": cmd_frames, "serve": cmd_serve, "race": cmd_race, "loadgen": cmd_loadgen,
-    "config": cmd_config, "endpoints": cmd_endpoints, "caddy": cmd_caddy,
+    "config": cmd_config, "endpoints": cmd_endpoints, "caddy": cmd_caddy, "install": cmd_install,
 }
 
 

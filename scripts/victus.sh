@@ -5,6 +5,7 @@
 #   sudo scripts/victus.sh             # V1-V9, V11, V14 (~12 min)
 #   sudo scripts/victus.sh V12         # the six energy-redundant races (~6 min)
 #   sudo scripts/victus.sh V17         # Caddy, a server we did not write (~1 min; needs caddy)
+#   sudo scripts/victus.sh V18         # install as a service, crash it, remove it (~1.5 min)
 #   sudo scripts/victus.sh V2 V4       # any subset, in the order given
 #
 # Every command's output goes to victus/results/<UTC time>-<commit>/, plus summary.md:
@@ -397,6 +398,43 @@ V17() { # Caddy: files, a template page, a fixed answer, and On Campus behind a 
 	record V17 "$($CHECK caddy "$OUT")"
 }
 
+traces() { # every file or folder with our name in the places a service can write to
+	find /etc /usr/local /var/lib /opt /root /run/systemd -maxdepth 4 -name '*ecobpf*' 2>/dev/null | sort
+}
+
+V18() { # the agent as a service: one command in, killed once, one command out, nothing left
+	local bl pid n=0
+	if [ -e /etc/systemd/system/ecobpf.service ]; then
+		record V18 $'FAIL	already installed, and V18 would remove it: run `sudo ecobpf uninstall` first if that is fine'
+		return
+	fi
+	traces >"$OUT/v18-before.txt"
+	ecobpf install >"$OUT/v18-install.txt" 2>&1
+	echo "exit $?" >>"$OUT/v18-install.txt"
+	start_bg v18-busyloop.txt bin/busyloop
+	bl=$LAST
+	sleep 12
+	curl -s "$API/health" >"$OUT/v18-health.json"
+	curl -s "$API/functions?window=10s&comm=busyloop" >"$OUT/v18-functions.json"
+	curl -s -o /dev/null -w '%{http_code}\n' "${API%/api/v1}/" >"$OUT/v18-dashboard.txt"
+	stop "$bl"
+	ss -ltnpH | grep '"ecobpf"' >"$OUT/v18-listen.txt"
+	{ systemctl is-enabled ecobpf; systemctl is-active ecobpf; } >"$OUT/v18-state.txt" 2>&1
+
+	pid=$(systemctl show -p MainPID --value ecobpf)
+	[ "${pid:-0}" -gt 1 ] && kill -KILL "$pid" # a crash: systemd must bring it back
+	until curl -s "$API/health" | grep -q '"status": *"ok"' || [ $n -ge 60 ]; do sleep 0.5; n=$((n + 1)); done
+	echo "$pid $(systemctl show -p MainPID --value ecobpf) $(systemctl is-active ecobpf)" >"$OUT/v18-crash.txt"
+	journalctl -u ecobpf --no-pager -o cat >"$OUT/v18-journal.txt" 2>&1
+
+	bin/ecobpf uninstall >"$OUT/v18-uninstall.txt" 2>&1
+	echo "exit $?" >>"$OUT/v18-uninstall.txt"
+	traces >"$OUT/v18-after.txt"
+	curl -s -o /dev/null -w '%{http_code}\n' "$API/health" >"$OUT/v18-gone.txt"
+	systemctl is-active ecobpf >>"$OUT/v18-gone.txt" 2>&1
+	record V18 "$($CHECK install "$OUT")"
+}
+
 V10() { record V10 $'CHECK	needs a browser: victus/tasks/V10-dashboard.md'; }
 V13() { record V13 $'CHECK	needs a browser: victus/tasks/V13-overview-staffroom.md'; }
 V15() { record V15 $'CHECK	needs a browser: victus/tasks/V15-usability.md'; }
@@ -416,7 +454,7 @@ worst() { # worst LINE...: FAIL > CHECK > PASS; notes joined
 
 # ---- run ----
 for t in $TASKS; do
-	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17)"
+	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 V18)"
 done
 {
 	echo "# Victus run $(date -u +%Y-%m-%dT%H:%M:%SZ), commit $COMMIT"

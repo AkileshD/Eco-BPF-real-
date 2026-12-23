@@ -45,24 +45,30 @@ type serveOptions struct {
 	keep int
 }
 
+func (o *serveOptions) register(fl *flag.FlagSet) {
+	o.pipelineFlags.register(fl) // -interval, -max-watts, -mock-watts, -freq, -event, -idle-watts
+	fl.StringVar(&o.addr, "addr", defaultServeAddr, "listen address for the JSON API")
+	fl.IntVar(&o.keep, "keep", defaultKeep, "intervals kept in memory (ring buffer)")
+}
+
+func (o *serveOptions) validate() error {
+	if err := o.pipelineFlags.validate(); err != nil {
+		return err
+	}
+	if o.keep < 1 {
+		return errors.New("-keep must be >= 1")
+	}
+	return nil
+}
+
 // runServe is `ecobpf serve`: one collector loop runs the `energy` pipeline every
 // interval and keeps the last -keep intervals in a ring buffer; the JSON API under
 // /api/v1 (see internal/api) reads from that ring. The API is read-only.
 func runServe(args []string, stdout, stderr io.Writer) int {
 	fl := flag.NewFlagSet("serve", flag.ContinueOnError)
 	var o serveOptions
-	o.pipelineFlags.register(fl) // -interval, -max-watts, -mock-watts, -freq, -event, -idle-watts
-	fl.StringVar(&o.addr, "addr", defaultServeAddr, "listen address for the JSON API")
-	fl.IntVar(&o.keep, "keep", defaultKeep, "intervals kept in memory (ring buffer)")
-	if !parseFlags(fl, args, stderr, func() error {
-		if err := o.pipelineFlags.validate(); err != nil {
-			return err
-		}
-		if o.keep < 1 {
-			return errors.New("-keep must be >= 1")
-		}
-		return nil
-	}) {
+	o.register(fl)
+	if !parseFlags(fl, args, stderr, o.validate) {
 		return 2
 	}
 

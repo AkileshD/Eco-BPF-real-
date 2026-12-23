@@ -93,6 +93,37 @@ func TestErrors(t *testing.T) {
 	}
 }
 
+// Merge changes only the named settings, and what it writes is what Apply reads.
+func TestMerge(t *testing.T) {
+	out, err := Merge([]byte(`{"energy": {"n": 5}, "serve": {"keep": 600, "addr": "127.0.0.1:1"}}`), "serve",
+		map[string]string{"addr": "127.0.0.1:7071", "max-watts": "20.5", "interval": "500ms", "json": "true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"n": 5`, `"max-watts": 20.5`, `"interval": "500ms"`} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("no %s in\n%s", want, out)
+		}
+	}
+	f, err := Parse("c.json", out, commands)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fl, iv, mw, keep, addr, js := serveFlags()
+	if err := f.Apply(fl); err != nil {
+		t.Fatal(err)
+	}
+	if *iv != 500*time.Millisecond || *mw != 20.5 || *keep != 600 || *addr != "127.0.0.1:7071" || !*js {
+		t.Errorf("read back: %v %v %v %v %v", *iv, *mw, *keep, *addr, *js)
+	}
+	if out, err := Merge(nil, "serve", map[string]string{"keep": "1"}); err != nil || string(out) != "{\n  \"serve\": {\n    \"keep\": 1\n  }\n}\n" {
+		t.Errorf("new file: %q, %v", out, err)
+	}
+	if _, err := Merge([]byte("{"), "serve", nil); err == nil {
+		t.Error("broken file accepted")
+	}
+}
+
 func TestLoad(t *testing.T) {
 	dir := t.TempDir()
 	if _, err := Load(filepath.Join(dir, "none.json"), commands); !errors.Is(err, fs.ErrNotExist) {

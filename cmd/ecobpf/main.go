@@ -30,6 +30,8 @@ var commands = map[string]command{
 	"energy":    {session: "S9", run: runEnergy},
 	"serve":     {session: "S10", run: runServe},
 	"doctor":    {session: "S2", run: runDoctor},
+	"install":   {session: "S17", run: runInstall},
+	"uninstall": {session: "S17", run: runUninstall},
 	"version":   {session: "M5", run: runVersion},
 }
 
@@ -42,11 +44,13 @@ var summaries = map[string]string{
 	"energy":    "estimated joules per function and process, one table per interval",
 	"serve":     "JSON API (/api/v1) and the dashboard, by default on http://127.0.0.1:7070/",
 	"doctor":    "check this machine: kernel, BTF, PMU, RAPL, permissions",
+	"install":   "set the agent up as a systemd service: starts now and at every boot",
+	"uninstall": "stop the service and remove everything install put on the machine",
 	"version":   "print the build: git commit, commit time, Go version",
 }
 
 // order fixes the order subcommands appear in the usage text.
-var order = []string{"power", "calibrate", "top", "energy", "serve", "doctor", "version"}
+var order = []string{"power", "calibrate", "top", "energy", "serve", "doctor", "install", "uninstall", "version"}
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "usage: ecobpf <command> [flags]")

@@ -89,9 +89,10 @@ jobs:
           name: bpf-object
           path: internal/bpf/sampler_x86_bpfel.*
 
-  # S16: a server we did not write, next to the agent: Ubuntu's own Caddy package under
-  # load. Real x86 stacks but mock watts, so it checks function names, endpoint rows and
-  # sums, not joules (V17 does that on the Victus). Informational, like the steps above.
+  # S16, S17: a clean machine with a server we did not write (Ubuntu's own Caddy package,
+  # under load), then the agent installed as a service, killed and removed. Real x86 stacks
+  # but mock watts, so it checks names, rows, sums and systemd, not joules (V17 and V18 do
+  # that on the Victus). Informational, like the steps above.
   caddy:
     runs-on: ubuntu-24.04
     steps:
@@ -108,6 +109,9 @@ jobs:
       - name: Caddy under load (mock watts)
         continue-on-error: true
         run: sudo VICTUS_SELFTEST_MOCK_WATTS=20 scripts/victus.sh V17
+      - name: install as a service, crash it, remove it (mock watts)
+        continue-on-error: true
+        run: sudo VICTUS_SELFTEST_MOCK_WATTS=20 scripts/victus.sh V18
       - uses: actions/upload-artifact@v6
         with:
           name: caddy-run-mock-watts

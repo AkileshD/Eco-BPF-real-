@@ -224,6 +224,34 @@ class CheckTest(unittest.TestCase):
         self.assertResult(vc.cmd_caddy(self.caddy(functions=unnamed)), "FAIL", "only 70.0%")
         self.assertResult(vc.cmd_caddy(self.caddy(intervals={"intervals": [{"seq": 7, "invariant_ok": False}]})), "FAIL", "[7]")
 
+    def installed(self, **change):
+        """A results folder for V18 as a good run leaves it, with some files changed."""
+        files = {
+            "install.txt": "service:  running\nexit 0\n", "uninstall.txt": "removed /usr/local/bin/ecobpf\nexit 0\n",
+            "health.json": json.dumps({"status": "ok", "source": "package-0", "idle_watts": 3.7, "idle_source": "/etc/ecobpf/calibration.json", "event": "cycles"}),
+            "functions.json": json.dumps({"functions": [{"function": "main.hot", "self_pct": 69.6}]}),
+            "state.txt": "enabled\nactive\n", "dashboard.txt": "200\n", "crash.txt": "812 990 active\n",
+            "listen.txt": 'LISTEN 0 4096 127.0.0.1:7070 0.0.0.0:* users:(("ecobpf",pid=812,fd=9))\n',
+            "before.txt": "/root/x-ecobpf\n", "after.txt": "/root/x-ecobpf\n", "gone.txt": "000\ninactive\n",
+        }
+        files.update({k.replace("_", "."): x for k, x in change.items()})
+        for name, data in files.items():
+            self.f.put("v18-" + name, data)
+        return self.f.dir
+
+    def test_install(self):
+        self.assertResult(vc.cmd_install(self.installed()), "PASS", "main.hot 70% of busyloop")
+        for change, why in (
+            ({"install_txt": "ecobpf install: no RAPL\nexit 1\n"}, "install failed: ecobpf install: no RAPL"),
+            ({"state_txt": "disabled\nactive\n"}, "want enabled and active"),
+            ({"listen_txt": "LISTEN 0 4096 *:7070 *:*\n"}, "loopback only"),
+            ({"functions_json": json.dumps({"functions": [{"function": "[unknown] busyloop+0x1"}]})}, "want main.hot"),
+            ({"crash_txt": "812 0 failed\n"}, "want a new pid"),
+            ({"after_txt": "/etc/ecobpf\n/root/x-ecobpf\n"}, "left behind: ['/etc/ecobpf']"),
+            ({"gone_txt": "200\nactive\n"}, "still there"),
+        ):
+            self.assertResult(vc.cmd_install(self.installed(**change)), "FAIL", why)
+
     def test_main_never_raises(self):
         # A checker bug becomes a CHECK line, so the other tasks' results survive.
         out = io.StringIO()

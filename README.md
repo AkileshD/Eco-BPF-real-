@@ -31,6 +31,19 @@ cd "$TMPDIR/ecobpf-dev"
 ./oncampus & ./loadgen -duration 5m &
 ```
 
+## Install as a service
+
+On a server with systemd, one command installs the agent, starts it and starts it again at every boot. It is one file with nothing else to install, so it can be copied there from another machine (`make cross` writes `bin/ecobpf-linux-amd64`).
+
+```sh
+sudo ./ecobpf install                      # measures the idle baseline for 30 s first: keep the server quiet
+sudo ./ecobpf install -idle-watts 4.2      # or give the baseline yourself, on a server that is never quiet
+sudo ./ecobpf install -mock-watts 20       # no RAPL (most VMs): real functions, made-up watts
+sudo ecobpf uninstall                      # stops it and removes all four files
+```
+
+It takes the same flags as `ecobpf serve` and saves them in `/etc/ecobpf/config.json`. The dashboard listens on `127.0.0.1:7070` only; to open it from your own machine, use `ssh -L 7070:127.0.0.1:7070 <server>`. Running `install` again updates the program and keeps the settings.
+
 ## Build
 
 Needs Go (see `go.mod` for the version).
@@ -61,7 +74,7 @@ Under `sudo`, `~` is usually root's home.
 
 | Path | Purpose |
 |---|---|
-| `cmd/ecobpf/` | CLI: `power`, `calibrate`, `top`, `energy`, `serve`, `doctor` |
+| `cmd/ecobpf/` | CLI: `power`, `calibrate`, `top`, `energy`, `serve`, `doctor`, `install`, `uninstall` |
 | `internal/rapl/` | Energy sources (sysfs RAPL, mock) and wraparound |
 | `internal/bpf/` | eBPF sampler program and generated bindings |
 | `internal/sampler/` | Linux loader plus a stub for other OSes |
@@ -72,6 +85,7 @@ Under `sudo`, `~` is usually root's home.
 | `internal/endpoint/` | Joules per endpoint: the request handler frame in each sampled stack (Go net/http; Caddy by module) |
 | `internal/top/`, `internal/calibrate/` | `top`'s aggregation; the idle baseline |
 | `internal/export/` | Ring buffer of intervals, window sums, `/api/v1` HTTP handler (`ecobpf serve`) |
+| `internal/install/` | The agent as a systemd service: the unit file, installing and removing |
 | `internal/config/` | Config file: one JSON section per command, keys are flag names |
 | `internal/api/` | `/api/v1` wire types and a read-only Go client (standard library only) |
 | `demo/` | On Campus demo app (with the Staff Room), load generator, busyloop (a known 70/30 split) |

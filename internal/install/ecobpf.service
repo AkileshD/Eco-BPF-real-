@@ -1,0 +1,18 @@
+# Written by `ecobpf install`, removed by `ecobpf uninstall`.
+# Settings are in /etc/ecobpf/config.json; `systemctl restart ecobpf` applies them.
+[Unit]
+Description=EcoBPF: estimated joules per native function
+Documentation=https://github.com/AkileshD/Eco-BPF-real-
+
+[Service]
+ExecStart=/usr/local/bin/ecobpf serve -config /etc/ecobpf/config.json
+Restart=on-failure
+RestartSec=5
+# The agent runs as root (eBPF, RAPL, other users' programs), but it only reads.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

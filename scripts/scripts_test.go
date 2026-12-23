@@ -7,10 +7,24 @@ package scripts
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 )
 
+// readScripts opens every script. `go test` repeats a passed test only when a file that
+// the test itself opened has changed; it can't see what python3 or bash read.
+func readScripts(t *testing.T) {
+	t.Helper()
+	files, _ := filepath.Glob("*.*")
+	for _, f := range files {
+		if _, err := os.ReadFile(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestVictusCheckPy(t *testing.T) {
+	readScripts(t)
 	py, err := exec.LookPath("python3")
 	if err != nil {
 		if os.Getenv("ECOBPF_REQUIRE_PYTHON") != "" {
@@ -26,6 +40,7 @@ func TestVictusCheckPy(t *testing.T) {
 }
 
 func TestShellSyntax(t *testing.T) {
+	readScripts(t)
 	for _, s := range []struct{ shell, file string }{{"bash", "victus.sh"}, {"sh", "doctor.sh"}} {
 		sh, err := exec.LookPath(s.shell)
 		if err != nil {

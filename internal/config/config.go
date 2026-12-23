@@ -25,6 +25,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -111,6 +112,34 @@ func (f *File) Apply(fl *flag.FlagSet) error {
 		}
 	}
 	return nil
+}
+
+// Merge returns data, a config file's text, with values (flag name to flag value) set in
+// command's section. Everything else in it stays. Empty data is an empty file.
+func Merge(data []byte, command string, values map[string]string) ([]byte, error) {
+	sections := map[string]map[string]json.RawMessage{}
+	if len(data) > 0 {
+		if err := json.Unmarshal(data, &sections); err != nil {
+			return nil, err
+		}
+	}
+	if sections[command] == nil {
+		sections[command] = map[string]json.RawMessage{}
+	}
+	for name, v := range values {
+		sections[command][name] = literal(v)
+	}
+	out, err := json.MarshalIndent(sections, "", "  ")
+	return append(out, '\n'), err
+}
+
+// literal is a flag value as JSON: a number if it reads as one, else a string.
+func literal(v string) json.RawMessage {
+	if _, err := strconv.ParseFloat(v, 64); err == nil && json.Valid([]byte(v)) {
+		return json.RawMessage(v)
+	}
+	b, _ := json.Marshal(v) // a string always marshals
+	return b
 }
 
 // scalar turns a JSON string, number or boolean into the text a flag parses.
