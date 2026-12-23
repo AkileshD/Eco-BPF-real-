@@ -25,6 +25,10 @@ type Symbolizer interface {
 // upper half of the address space, so kernel addresses have the top bit set.
 func IsKernel(addr uint64) bool { return addr>>63 == 1 }
 
+// vdso is the code the kernel maps into every program so that it can read the clock
+// without a system call. It has no file, and it is named as a whole.
+const vdso = "[vdso]"
+
 // DefaultMaxBinaries bounds the binary cache when Config.MaxBinaries is 0.
 const DefaultMaxBinaries = 256
 
@@ -119,6 +123,9 @@ func (r *Resolver) Resolve(pid uint32, addr uint64) (string, string, bool) {
 		return fmt.Sprintf("[unknown] 0x%x", addr), "", false
 	}
 	module := moduleOf(m)
+	if module == vdso {
+		return vdso, vdso, true
+	}
 	if !m.FileBacked() {
 		return unknownLabel(m, addr), module, false
 	}

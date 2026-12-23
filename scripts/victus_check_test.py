@@ -254,6 +254,21 @@ class CheckTest(unittest.TestCase):
         ):
             self.assertResult(vc.cmd_install(self.installed(**change)), "FAIL", why)
 
+    def test_names(self):
+        def answers(redis, postgres):
+            for comm, rows in (("redis-server", redis), ("postgres", postgres)):
+                fs = [{"function": f, "module": m, "self_j": j} for f, m, j in rows]
+                self.f.put("v23-%s.json" % comm, json.dumps({"functions": fs, "window": {"shown_j": sum(r[2] for r in rows)}}))
+            self.f.put("v23-versions.txt", "Redis server v=7.0.15 sha=00000000:0\npostgres (PostgreSQL) 16.11 (Ubuntu 16.11-0ubuntu0.24.04.1)\n")
+            self.f.put("v23-intervals.json", json.dumps({"intervals": [{"seq": 1, "invariant_ok": True}]}))
+            return vc.cmd_names(self.f.dir)
+        redis = [("[kernel]", "[kernel]", 50), ("dictFind", "/usr/bin/redis-check-rdb", 48), ("[unknown] [vdso]+0x9", "[vdso]", 2)]
+        postgres = [("heap_getnext", "/usr/lib/postgresql/16/bin/postgres", 97), ("[unknown] libc.so.6+0x1", "/usr/lib/libc.so.6", 3)]
+        self.assertResult(answers(redis, postgres), "PASS", "redis-server: 2.0% on unnamed code ([vdso] 2.0%), most on dictFind 48.0%")
+        self.assertResult(answers(redis, postgres), "PASS", "Redis 7.0.15, Postgres 16.11")
+        self.assertResult(answers(redis, [("[unknown] postgres+0x1", "/usr/lib/postgresql/16/bin/postgres", 6), ("x", "", 94)]), "CHECK", "sudo scripts/debugfiles.sh /usr/lib/postgresql/16/bin/postgres")
+        self.assertResult(answers([], postgres), "FAIL", "no energy for redis-server")
+
     def recorded(self, **change):
         """V19's folder: Naive used 80 J in 20 s at 40 requests/s = 100 mJ each, Optimized 8 J = 10 mJ."""
         def run(rank, rank_j, render_j):

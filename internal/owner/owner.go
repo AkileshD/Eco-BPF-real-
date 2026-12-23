@@ -135,7 +135,7 @@ const (
 // with (the one Of returns).
 func Kind(function string) string {
 	switch {
-	case function == "[kernel]":
+	case function == "[kernel]", function == "[vdso]": // the kernel's clock code in every program
 		return Kernel
 	case strings.HasPrefix(function, "["):
 		return Unnamed

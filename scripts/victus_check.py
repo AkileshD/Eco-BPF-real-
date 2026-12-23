@@ -478,6 +478,34 @@ def cmd_caddy(out):
     return v
 
 
+# ---- V23: Redis and Postgres ----
+
+def cmd_names(out):
+    v = Verdict()
+    v.note(", ".join(re.findall(r"v=[\d.]+|PostgreSQL\) [\d.]+", read(out + "/v23-versions.txt"))).replace("v=", "Redis ").replace("PostgreSQL) ", "Postgres "))
+    for comm in ("redis-server", "postgres"):
+        r = load("%s/v23-%s.json" % (out, comm)) or {}
+        fs, shown = r.get("functions", []), r.get("window", {}).get("shown_j", 0)
+        if not v.need(fs and shown > 0, "no energy for %s (did it run? see the v23 files)" % comm):
+            continue
+        files, names = {}, {}  # unnamed code by the file it is in, named functions; in percent
+        for f in fs:
+            name, p = f.get("function", ""), 100 * f.get("self_j", 0) / shown
+            if name.startswith("[unknown]"):
+                files[f.get("module") or "no file"] = files.get(f.get("module") or "no file", 0) + p
+            elif name != "[kernel]":
+                names[name] = names.get(name, 0) + p
+        top = lambda rows, n: ", ".join("%s %.1f%%" % r for r in sorted(rows.items(), key=lambda r: -r[1])[:n])
+        unnamed = sum(files.values())
+        v.note("%s: %.1f%% on unnamed code%s, most on %s" % (comm, unnamed, " (%s)" % top(files, 3) if files else "", top(names, 4)))
+        if unnamed >= 5:
+            need = [m for m, p in sorted(files.items(), key=lambda r: -r[1]) if m.startswith("/") and p >= 0.2]
+            v.check("%s has %.1f%% on unnamed code, want < 5%%. Get the names, then run V23 again: sudo scripts/debugfiles.sh %s" % (comm, unnamed, " ".join(need)))
+    bad = [i.get("seq") for i in (load(out + "/v23-intervals.json") or {}).get("intervals", []) if not i.get("invariant_ok")]
+    v.need(not bad, "interval sums differ from the active energy: %s" % bad)
+    return v
+
+
 # ---- V18: install as a service ----
 
 
@@ -752,7 +780,7 @@ COMMANDS = {
     "energy": cmd_energy, "frames": cmd_frames, "serve": cmd_serve, "race": cmd_race, "loadgen": cmd_loadgen,
     "config": cmd_config, "endpoints": cmd_endpoints, "caddy": cmd_caddy, "install": cmd_install, "compare": cmd_compare,
     "ghosts": cmd_ghosts, "served": cmd_served, "cheaper": cmd_cheaper, "predictions": cmd_predictions,
-    "predicted": cmd_predicted, "whatif-table": cmd_whatif_table, "whatif": cmd_whatif,
+    "predicted": cmd_predicted, "whatif-table": cmd_whatif_table, "whatif": cmd_whatif, "names": cmd_names,
 }
 
 

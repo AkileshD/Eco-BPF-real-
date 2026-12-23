@@ -10,6 +10,7 @@
 #   sudo scripts/victus.sh V20         # ghost joules: the wasteful versions' background work (~1 min)
 #   sudo scripts/victus.sh V21         # "what if": predict the saving for eight pairs of versions (~6 min)
 #   sudo scripts/victus.sh V22         # race those pairs against RAPL and compare with V21 (~12 min)
+#   sudo scripts/victus.sh V23         # Redis and Postgres: names from debug files (~1 min; needs both)
 #   sudo scripts/victus.sh V2 V4       # any subset, in the order given
 #
 # Every command's output goes to victus/results/<UTC time>-<commit>/, plus summary.md:
@@ -439,6 +440,43 @@ V18() { # the agent as a service: one command in, killed once, one command out, 
 	record V18 "$($CHECK install "$OUT")"
 }
 
+V23() { # Redis and Postgres, as the distribution ships them: names from its debug files
+	local bin=${PGBIN:-$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1)} tmp rd pg c
+	if ! command -v redis-server >/dev/null || ! [ -x "$bin/postgres" ]; then
+		record V23 $'FAIL	needs Redis and Postgres: victus/tasks/V23-redis-postgres.md says how to get them'
+		return
+	fi
+	tmp=$(mktemp -d) || { record V23 $'FAIL	mktemp failed'; return; }
+	chown postgres "$tmp"
+	{ redis-server --version; "$bin/postgres" --version; } >"$OUT/v23-versions.txt" 2>&1
+	# Both get a port and a folder of their own, so running servers are left alone.
+	local as_pg=(setpriv --reuid=postgres --regid=postgres --init-groups env PGHOST="$tmp" PGPORT=5499 PGDATABASE=postgres)
+	"${as_pg[@]}" "$bin/initdb" -D "$tmp/db" >"$OUT/v23-initdb.txt" 2>&1
+	start_bg v23-postgres.txt "${as_pg[@]}" "$bin/postgres" -D "$tmp/db" -k "$tmp" -c listen_addresses=
+	pg=$LAST
+	start_bg v23-redis.txt redis-server --port 6399 --save '' --appendonly no --dir "$tmp"
+	rd=$LAST
+	for c in $(seq 60); do "${as_pg[@]}" "$bin/pg_isready" -q && break || sleep 0.5; done
+	"${as_pg[@]}" "$bin/pgbench" -i -q -s 20 >>"$OUT/v23-initdb.txt" 2>&1
+	cat >"$tmp/report.sql" <<-'EOF'
+		select bid, count(*), sum(abalance), avg(length(filler)) from pgbench_accounts group by bid order by 2 desc;
+		select a.bid, max(b.tbalance) from pgbench_accounts a join pgbench_tellers b on a.bid = b.bid where a.aid % 7 = 3 group by a.bid;
+	EOF
+	serve_up v23-serve.txt
+	start_bg v23-benchmark.txt timeout 24 redis-benchmark -p 6399 -t set,get,incr,lpush,lrange_100,zadd,mset -n 200000 -l -q
+	start_bg v23-pgbench.txt "${as_pg[@]}" "$bin/pgbench" -c 3 -T 22
+	start_bg v23-report.txt "${as_pg[@]}" "$bin/pgbench" -n -c 1 -T 22 -f "$tmp/report.sql"
+	sleep 20
+	for c in redis-server postgres; do
+		curl -s "$API/functions?window=15s&comm=$c&n=0" >"$OUT/v23-$c.json"
+		curl -s "$API/flame?window=15s&comm=$c" >"$OUT/v23-$c-flame.json"
+	done
+	curl -s "$API/intervals?since=0" >"$OUT/v23-intervals.json"
+	stop "$SV" "$rd" "$pg"
+	rm -rf "$tmp"
+	record V23 "$($CHECK names "$OUT")"
+}
+
 V10() { record V10 $'CHECK	needs a browser: victus/tasks/V10-dashboard.md'; }
 V13() { record V13 $'CHECK	needs a browser: victus/tasks/V13-overview-staffroom.md'; }
 V15() { record V15 $'CHECK	needs a browser: victus/tasks/V15-usability.md'; }
@@ -572,7 +610,7 @@ V22() { # the check: the same pairs at the same request rate, and what RAPL show
 }
 # ---- run ----
 for t in $TASKS; do
-	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 V18 V19 V20 V21 V22)"
+	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 V18 V19 V20 V21 V22 V23)"
 done
 {
 	echo "# Victus run $(date -u +%Y-%m-%dT%H:%M:%SZ), commit $COMMIT"

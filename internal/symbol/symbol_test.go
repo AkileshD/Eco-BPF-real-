@@ -221,7 +221,6 @@ func TestResolverUnknown(t *testing.T) {
 		{"anonymous (JIT)", 42, 0x7f1000000010, "[unknown] [anon]+0x10", "[anon]"},
 		{"offset outside PT_LOAD", 42, 0x7f2000000010, "[unknown] server+0x900010", testPath},
 		{"file missing", 42, 0x7f3000000010, "[unknown] gone.so+0x10", "/usr/lib/gone.so"},
-		{"vdso", 42, 0x7ffd5b5f0100, "[unknown] [vdso]+0x100", "[vdso]"},
 	}
 	r := New(mfs, Config{})
 	for _, c := range cases {
@@ -232,6 +231,15 @@ func TestResolverUnknown(t *testing.T) {
 	}
 	if s := r.Stats(); s.LoadErrors != 2 { // libfoo.so (not ELF) and gone.so (missing)
 		t.Errorf("LoadErrors = %d, want 2", s.LoadErrors)
+	}
+}
+
+// The kernel's clock code in every program has no file, but it is no mystery either.
+func TestResolverVDSO(t *testing.T) {
+	maps := "7ffd5b5f0000-7ffd5b5f2000 r-xp 00000000 00:00 0 [vdso]\n"
+	r := New(fstest.MapFS{"proc/42/maps": {Data: []byte(maps)}}, Config{})
+	if fn, module, ok := r.Resolve(42, 0x7ffd5b5f0100); !ok || fn != "[vdso]" || module != "[vdso]" {
+		t.Errorf("Resolve = %q, %q, %v", fn, module, ok)
 	}
 }
 

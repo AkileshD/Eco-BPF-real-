@@ -129,6 +129,17 @@ ecobpf record -from 07:34 -for 1m spike.json     # any time in the past, for com
 
 The folder never grows above `-history-mb` (500 MB): the oldest minutes go first. A crash loses at most the last minute. In the API, `/functions`, `/processes`, `/flame`, `/endpoints` and `/intervals` take `from` and `to` (such as `2027-02-13T09:30:00Z`) in place of `window`.
 
+## Names for Redis, Postgres and other packages
+
+Go programs bring their function names along. Distributions strip them from most others, and then you see `[unknown] postgres+0x3582ed`. The names are in separate debug files. This gets them from the distribution's own server and puts them where the agent looks (`/usr/lib/debug`):
+
+```sh
+sudo scripts/debugfiles.sh /usr/bin/redis-server /usr/lib/postgresql/16/bin/postgres
+sudo systemctl restart ecobpf
+```
+
+Debug packages (`-dbgsym` on Debian and Ubuntu, `-debuginfo` on Fedora) work too, if they are of exactly the installed version. Callers need frame pointers, which Ubuntu's packages have since 24.04.
+
 ## Build
 
 Needs Go (see `go.mod` for the version).

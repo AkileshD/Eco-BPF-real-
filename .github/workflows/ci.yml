@@ -125,3 +125,31 @@ jobs:
         with:
           name: caddy-run-mock-watts
           path: victus/results
+
+  # S29: Redis and Postgres as Ubuntu ships them, without names. V23 says which debug files
+  # it needs; with them it must name the functions. Mock watts, informational.
+  redis-postgres:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: install Redis and Postgres from Ubuntu (the runner's own Postgres is another build)
+        run: |
+          sudo apt-get purge -y -qq 'postgresql*' >/dev/null
+          grep -rl apt.postgresql.org /etc/apt/sources.list.d | xargs -r sudo rm
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq redis-server postgresql postgresql-contrib >/dev/null
+          sudo systemctl disable --now redis-server postgresql
+      - run: make build busyloop demo loadgen
+      - name: names from debug files (mock watts)
+        continue-on-error: true
+        run: |
+          sudo VICTUS_SELFTEST_MOCK_WATTS=20 scripts/victus.sh V23
+          grep -ho 'scripts/debugfiles.sh [^;|]*' victus/results/*/summary.md | sort -u | sudo bash -x
+          sudo VICTUS_SELFTEST_MOCK_WATTS=20 scripts/victus.sh V23
+      - uses: actions/upload-artifact@v6
+        with:
+          name: redis-postgres-run-mock-watts
+          path: victus/results

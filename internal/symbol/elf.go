@@ -66,7 +66,7 @@ func LoadBinary(r io.ReaderAt, debugFile func(buildID string) (openFile, error))
 		all = separateSymbols(f, debugFile)
 	}
 	if s, err := f.DynamicSymbols(); err == nil {
-		all = append(all, s...)
+		all = append(s, all...) // first, so that write is called write, not __GI___write
 	}
 	b.syms = functionSymbols(all)
 
@@ -382,8 +382,7 @@ func plausibleHeader(d []byte, magic uint32, order binary.ByteOrder) bool {
 const sttGNUIFunc = 10
 
 // functionSymbols keeps defined function symbols, sorted by address. When two symbols
-// share an address the first one wins, so .symtab names beat .dynsym names, except that
-// a symbol with a known size beats one without.
+// share an address the first one wins, except that one with a known size beats one without.
 func functionSymbols(in []elf.Symbol) []elfSymbol {
 	var out []elfSymbol
 	for _, s := range in {
