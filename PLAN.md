@@ -62,7 +62,7 @@ Added on 2026-12-23: the owner wants these built before February 13 too. Each is
 
 | S | Track | Machine | Milestone | Scope | Done when | Victus task |
 |---|---|---|---|---|---|---|
-| S27 | K | Mac | Ideas 17, 18, 19, 23 | One written proposal for everything that changes what the sampler records: request tags, wake-ups, cache misses (and a sample count for idea 28). One data contract change instead of several | The owner has answered it part by part. No code before that | — |
+| S27 | K | Mac (written) | Ideas 17, 18, 19, 23 | One written proposal for everything that changes what the sampler records: request tags, wake-ups, cache misses (and a sample count for idea 28). One data contract change instead of several: `docs/sampler-proposal.md` | The owner has answered it part by part. No code before that | — |
 | S28 | U | Mac | Idea 15 | Time machine: save every interval to disk with a size limit, and add `from`/`to` to the API, so a past spike can be replayed | After a restart, the function behind an hour-old spike can still be named; disk use stays under the limit; no API key is renamed or dropped | — |
 | S29 | U | Mac | Idea 2 | Redis and Postgres: read function names from separate debug files in `/usr/lib/debug` (symbol tables only, no DWARF) | In the cloud, the unnamed share (24–32% before) falls below 5%, or what is left is explained | new |
 | S30 | U | Mac | Idea 2 | Names: show each cgroup as its container, pod or systemd service, and add `node`, `cgroup` and `service` keys to `/api/v1`. **Ask first** (new interface) | In the cloud, a systemd service and a container show up by name, and energy per service adds up to the total | new |
