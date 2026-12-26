@@ -237,6 +237,21 @@ COMMIT    mJ/REQUEST, ESTIMATED    CHANGE                  SUBJECT
 
 A commit is blamed if functions clearly use more with it: more in each of its runs than in any run of the version before, and together at least 5% of what a request costs. Code that only moved to another function is not blamed. Go puts small functions into the ones that call them, so a new small function shows up as its caller, like here. The script works for On Campus only, and it can't see a change in something that your requests (`-mix`) hardly use.
 
+### On every pull request
+
+GitHub runs `scripts/prcheck.py` on each pull request of this repository. It builds On Campus before and after the change, gives both the same requests five times, and fails if functions clearly need more **processor time**. GitHub's machines have no energy counter, so it can't compare joules. The page of the check names the functions:
+
+> On Campus needs **more** processor time with this change: 13.49 ms per request, before 10.07 ms (+34%).
+>
+> | ms per request | function |
+> |---:|---|
+> | +3.36 | `auth.(*Sessions).Get`, called by `web.(*Server).user` |
+> | +0.13 | `auth.(*Sessions).Start`, called by `web.(*Server).login` |
+
+_From a test: this change hashes the session token on every page view._
+
+A change that only touches text gives the same program, so it passes at once. A pull request from a fork never runs, because the check starts the code it is given.
+
 ## Ghost joules
 
 Energy a server uses, but no user ever gets something for it. `ecobpf ghosts` shows what a server spends outside its requests, and lists the part that is its own background work. It needs no root.

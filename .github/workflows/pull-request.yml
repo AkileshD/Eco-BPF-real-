@@ -1,0 +1,40 @@
+# S38: does a pull request make On Campus need more processor time?
+#
+# GitHub's machines have no energy counter, so this compares processor time and not joules.
+# scripts/prcheck.py builds On Campus before and after the change, gives both the same
+# requests, and fails if functions clearly need more. The page of the check names them.
+name: pull request
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency: # a new push to the same pull request stops the old check
+  group: pull-request-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  processor-time:
+    # Never for a fork: this builds and runs the code of the pull request, with root for the agent.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      BASE: ${{ github.event.pull_request.base.sha }}
+      HEAD: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0 # the commit that the change started from can be an old one
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: make build loadgen
+      - name: compare On Campus before and after the change
+        run: |
+          sudo bin/ecobpf serve -event cpu-clock -mock-watts 1 -idle-watts 0 >agent.log 2>&1 &
+          timeout 30 sh -c 'until curl -fs http://127.0.0.1:7070/api/v1/health >/dev/null; do sleep 0.5; done' || { cat agent.log; exit 1; }
+          scripts/prcheck.py "$(git merge-base "$BASE" "$HEAD")" "$HEAD"
