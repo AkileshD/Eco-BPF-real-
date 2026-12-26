@@ -27,7 +27,7 @@
           events.length ? h("table", null, h("tbody", null, events.map(function (e) {
             return h("tr", { key: e.key, class: e === chosen ? "sel" : "", onclick: function () { m.chosen = e.key; v.redraw(); } },
               h("td", null, W.clock(e.from)), h("td", null, h("button", { "aria-pressed": e === chosen ? "true" : "false" }, W.program(e, v.oc))), h("td", { class: "what" }, (e.name ? W.fn(e.name) : "no name") + ", " + W.span(e.minutes * 60000)),
-              h("td", { class: "num" }, watt(e.watts)), h("td", { class: "say" }, e.isNew ? "New here" : watt(e.more) + " more than usual"));
+              h("td", { class: "num" }, watt(e.watts)), h("td", { class: "say" }, e.isNew ? "New here" : watt(e.more) + (v.phone ? " more" : " more than usual")));
           }))) : h("p", { class: "note" }, "No minute stood out."), chosen ? details(d, v, chosen, now) : null)];
       } };
     },
@@ -75,7 +75,7 @@
 
     // The hours, or the days if it is longer than two.
     const long = t1 - t0 > 48 * HOUR, step = long ? 24 * HOUR : t1 - t0 > 4 * HOUR ? (v.phone ? 6 : 3) * HOUR : HOUR / 2, first = new Date(t0);
-    first.setMinutes(step < HOUR ? 0 : 0, 0, 0);
+    first.setMinutes(0, 0, 0);
     if (step >= HOUR) first.setHours(long ? 0 : Math.floor(first.getHours() / (step / HOUR)) * (step / HOUR));
     for (let t = first.getTime(); t < t1; t += step) {
       if (x(t) <= 0 || x(t) > w - 44) continue;
@@ -158,11 +158,18 @@
     const x = function (i) { return (i / (n - 1 || 1) * lane).toFixed(1); }, y = function (q) { return (high - Math.max(q > 0 ? 0.8 : 0, q * K)).toFixed(1); };
     const path = n > 1 ? "M0 " + high + "L" + line.map(function (q, i) { return x(i) + " " + y(q); }).join("L") + "L" + lane + " " + high + "z" : "";
     return h("div", { key: r.key, class: "program" },
-      h("div", { class: "row", style: "min-height:" + high + "px" },
+      h("div", { class: "row", style: lane ? "min-height:" + high + "px" : "" },
         h("button", { "aria-expanded": open ? "true" : "false", onclick: function () { m.open = open ? "" : r.key; v.refresh(); v.redraw(); } }, h("b", null, h("span", { class: r.odd ? "hl" : "" }, r.name)), h("small", null, about)),
         h("i", null, W.hours(p.energy_j)), h("i", null, r.now > 0 ? W.watts(r.now) : "0"),
-        lane ? h("div", null, h("svg", { width: lane, height: high, "aria-hidden": "true" }, h("path", { class: r.odd ? "f-mark" : "f-p3", d: path })), r.odd && times.length ? h("span", { style: "left:" + clamp((Date.parse(r.odd.last) - times[0]) / (times[times.length - 1] - times[0]) * lane + 8, 0, lane - 190) + "px;bottom:4px" }, W.clock(Date.parse(r.odd.first)) + " to " + W.clock(Date.parse(r.odd.last)) + ", never before") : null) : null),
+        lane ? h("div", null, h("svg", { width: lane, height: high, "aria-hidden": "true" }, h("path", { class: r.odd ? "f-mark" : "f-p3", d: path })), r.odd && times.length ? ran(r.odd, times, lane) : null) : null),
       open ? inside(r, d, v) : null);
+  }
+
+  // ran says when a new program ran: right of its piece in the lane, or left of it, where there is room.
+  function ran(odd, times, lane) {
+    const from = Date.parse(odd.first), to = Date.parse(odd.last), x = function (t) { return (t - times[0]) / (times[times.length - 1] - times[0]) * lane; }, wide = 180;
+    const left = x(to) + 8 + wide <= lane ? x(to) + 8 : x(from) - 8 - wide;
+    return left < 0 ? null : h("span", { style: "left:" + left.toFixed(0) + "px;bottom:4px" }, W.clock(from) + " to " + W.clock(to) + ", never before");
   }
 
   // inside is what a program shows when it is opened: its requests and its processes.

@@ -140,7 +140,7 @@ test("names", () => {
   assert.equal(W.fn("[kernel]"), "the kernel");
   assert.equal(W.fn("[unknown] kworkerd+0x41a0"), "code without a name");
   assert.equal(W.fn("slices.SortFunc[go.shape.[]a/b.T,go.shape.int]"), "slices.SortFunc[…]");
-  const handlers = { "web.(*Server).collegeReport": "College report", "web.(*Server).search": "Search", "web.(*Server).checkIn-fm": "Check in", "web.New.func3": "New", "x/fileserver.(*FileServer).ServeHTTP": "File server", "x/reverseproxy.(*Handler).ServeHTTP": "reverseproxy", "web.(*API).getHTTPStatus": "Get HTTP status" };
+  const handlers = { "web.(*Server).collegeReport": "College report", "web.(*Server).search": "Search", "web.(*Server).checkIn-fm": "Check in", "web.New.func3": "New", "x/fileserver.(*FileServer).ServeHTTP": "File server", "x/reverseproxy.(*Handler).ServeHTTP": "reverseproxy", "web.(*API).getHTTPStatus": "Get HTTP status", "github.com/prometheus/client_golang/prometheus/promhttp.HandlerFor.func1": "promhttp" };
   for (const name in handlers) assert.equal(W.request(name), handlers[name]);
   const oc = campus(naive);
   assert.deepEqual([{ comm: "oncampus" }, { comm: "[kernel]" }, { comm: "ecobpf" }, { comm: "" }].map((p) => W.program(p, oc)), ["On Campus", "Kernel threads", "EcoBPF itself", "no name"]);
@@ -194,6 +194,10 @@ test("the subject of a page", () => {
   const near2 = F.read(answer(24)).programs; // search 2.4 W, outside 2.5 W
   assert.equal(F.subject(near2, null, s).step.name, PKG + "web.(*Server).search");
   assert.equal(F.subject(near2, null, null).step.kind, "outside");
+  // The biggest function counts, not the biggest kind of request.
+  const fn = (name, j) => step("function", name, j, [], [[name, j]]), two = F.read({ window: win(), programs: [{ comm: "shop", service: "", pids: [1], energy_j: 90, more: 0, steps: [
+    step("request", "web.cart", 50, [fn("a", 18), fn("b", 17), fn("c", 15)]), step("request", "web.report", 40, [fn("build", 39)])] }] }).programs;
+  assert.equal(F.subject(two, null, null).fn.name, "build");
 });
 
 test("calls and boxes", () => {

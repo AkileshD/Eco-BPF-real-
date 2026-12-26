@@ -196,7 +196,7 @@ dt { color: var(--dim); }
 .help p { color: var(--dim); margin-bottom: 26px; }
 code { display: block; font: 15px/1.4 var(--mono); background: var(--p1); padding: 12px 14px; margin-bottom: 26px; overflow-x: auto; }
 
-.programs { margin-top: -20px; }
+.programs { margin-top: -20px; padding-bottom: 32px; }
 .row { display: grid; grid-template-columns: minmax(0, 1fr) 100px 140px var(--lane); align-items: end; padding-left: 32px; border-top: 1px solid var(--hair); }
 .row > div:last-child { position: relative; align-self: stretch; margin-left: 48px; }
 .row svg { position: absolute; left: 0; bottom: 0; }
@@ -251,10 +251,10 @@ code { display: block; font: 15px/1.4 var(--mono); background: var(--p1); paddin
 /* --- How sure --- */
 
 .beside { display: grid; grid-template-columns: minmax(0, 1fr) 298px; }
-.sure { padding: 20px 32px 12px 0; }
+.sure { padding: 20px 32px 12px; } .pic .sure { padding-left: 0; }
 .sure div { margin-bottom: 12px; }
 .sure dt { font-size: 13px; } .sure dd { font-weight: 500; }
-.steps { padding: 0 16px 20px; }
+.steps { padding: 0 32px 20px; }
 .steps p { display: grid; grid-template-columns: 1fr auto; padding: 11px 12px; margin-bottom: 4px; }
 .steps b { font-weight: 600; } .steps i { font-style: normal; font-variant-numeric: tabular-nums; } .steps small { grid-column: 1 / -1; font-size: 13px; color: var(--dim); }
 .steps .p2 { background: var(--p2); } .steps .p3 { background: var(--p3); } .steps .mark { background: var(--mark); color: var(--onmark); } .steps .mark small { color: var(--ondim); }
@@ -299,6 +299,7 @@ p.say b { font-weight: inherit; font-variant-numeric: tabular-nums; }
   .inside { padding: 4px 16px 20px; }
   .help { padding: 8px 16px 24px; }
   .sure { padding: 8px 16px; }
+  .steps { padding: 0 16px 20px; }
   .programs { margin-top: 0; }
   .choose { padding: 4px 16px 20px; }
   .use { padding: 8px 16px 24px; }
@@ -307,13 +308,15 @@ p.say b { font-weight: inherit; font-variant-numeric: tabular-nums; }
   .version > :last-child { grid-column: 1 / -1; }
   .open { padding: 10px 16px 24px; }
   .commits { padding: 0 16px 16px; margin-top: 0; }
-  .commit { grid-template-columns: 64px minmax(0, 1fr) auto; gap: 2px 10px; padding: 9px 0; }
-  .commit .barred { grid-column: 1 / -1; } .commit b { display: none; }
   .handle { flex-wrap: wrap; height: auto; padding: 0 16px 18px; gap: 6px 12px; }
   .handle b { flex-basis: 100%; order: -1; margin: 0; }
   .handle input { width: auto; flex: 1; }
 }
 
+@media (max-width: 899px) {
+  .commit { grid-template-columns: 64px minmax(0, 1fr) auto; gap: 2px 10px; padding: 9px 0; }
+  .commit .barred { grid-column: 1 / -1; } .commit b { display: none; }
+}
 @media (max-width: 1080px) { .use { grid-template-columns: minmax(0, 1fr); } .day { grid-template-columns: minmax(0, 1fr); } .day .what { max-width: 40vw; } h1 { font-size: 34px; } .kinds, .find { position: static; margin-top: 12px; } }
 @media (max-width: 719px) { h1 { font-size: 29px; } }
 @media (max-height: 799px) { .body { margin-top: 26px; } .words { padding-top: 10px; } }

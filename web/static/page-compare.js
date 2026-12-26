@@ -43,7 +43,8 @@
       const form = choose(d, v), work = h("div", { class: "side" }, h("b", null, "Same amount of work?"), h("p", null, "EcoBPF sees watts, not visitors. If more people came, a part of this is their work. A race sends both versions the same requests."), h("a", { class: "go", href: v.link("compare", { kind: "versions" }) }, "Race two versions"));
       if (!d.top || !(f[0].total > 0) || !(f[1].total > 0)) return [form, S.lines([{ q: "Another time", a: "What was unusual in the last day", href: v.link("history") }])];
       if (v.phone || w < 760) return [timesList(d, v), form, h("div", { class: "help" }, work)];
-      return [timesPicture(d, v, w, height, work), form];
+      const beside = w >= 1000; // room for the text next to the picture
+      return [timesPicture(d, v, w, height, beside ? work : null), form, beside ? null : h("div", { class: "help" }, work)];
     } };
   }
 
@@ -93,15 +94,17 @@
     P.text(xr + 38, y - 28, list.length ? "burned in" : "");
     list.forEach(function (x) {
       const change = x.after - x.before, high = Math.max(2, Math.abs(change) * K), source = all > 0 ? x.after / all * part[1] * K : 0;
-      if (y + high > bottom - 170 && y > Y(f[1].total) + 60) return;
+      if (y + high > bottom - (work ? 170 : 10) && y > Y(f[1].total) + 60) return;
       if (change > 0) P.ribbon(xe, from, xr, y, source, "mark", high).rect(xr, y, 26, high, "burn");
       else P.line([[xr + 1, y + 1], [xr + 25, y + 1], [xr + 25, y + high], [xr + 1, y + high], [xr + 1, y + 1]], { dash: "4 4", w: 1.25 });
       P.label(xr, y - 2, w - 32 - xr, Math.max(18, Math.min(high + 4, 44)), { left: 38, right: 0, few: !!x.few, name: x.few ? W.count(x.few, "more", "more") : W.fn(x.name), value: (change > 0 ? "+" : "−") + W.watts(Math.abs(change)), title: x.name, key: "f" + x.name, href: x.few ? null : v.link("function", { fn: x.name, comm: t.program.comm, service: t.program.service }) });
       from += source;
       y += Math.max(high + 6, 21);
     });
-    work.attrs.style = "position:absolute;left:" + (xr + 38) + "px;right:32px;bottom:20px";
-    P.texts.push(work);
+    if (work) {
+      work.attrs.style = "position:absolute;left:" + (xr + 38) + "px;right:32px;bottom:20px";
+      P.texts.push(work);
+    }
     return P.node();
   }
 
@@ -185,7 +188,7 @@
     const log = C.opened(v.saved("ecobpf.blame", "")), words = C.commitWords(log), files = opener(v, "ecobpf.blame", log, "Open blame.json");
     return { title: words.title, sub: words.sub, body: function (w) {
       if (!log) return [h("div", { class: "help" }, h("h2", null, "Run it on the machine with the agent"), h("code", null, "scripts/blame.py HEAD~10..HEAD"), h("p", null, "It builds every version, sends all of them the same requests in turns, and writes blame.json. Open that file here.")), files];
-      const wide = !v.phone && w >= 900, room = wide ? Math.round(0.42 * w) : w - 32, high = wide ? 54 : 26, K = (room - 10) / Math.max.apply(null, log.commits.map(function (c) { return c.high || 0; }).concat(1e-9));
+      const wide = !v.phone && w >= 900, room = wide ? Math.round(0.42 * w) : w - (v.phone ? 32 : 64), high = wide ? 54 : 26, K = (room - 10) / Math.max.apply(null, log.commits.map(function (c) { return c.high || 0; }).concat(1e-9));
       return [h("div", { class: "commits" }, h("p", { class: "note" }, "Millijoules per request, the middle run of " + log.runs + ". The line goes from the lowest to the highest run."), log.commits.map(function (c) {
         const m = high / 2, bar = c.mid ? h("svg", { width: room, height: high, "aria-hidden": "true" }, h("path", { class: "f-p3", d: "M0 " + (wide ? 13 : 4) + "h" + (c.grey * K).toFixed(1) + "V" + (high - (wide ? 13 : 4)) + "h" + (-c.grey * K).toFixed(1) + "z" }),
           c.mid > c.grey ? h("path", { class: "f-mark", d: "M" + (c.grey * K).toFixed(1) + " " + (wide ? 13 : 4) + "h" + ((c.mid - c.grey) * K).toFixed(1) + "V" + (high - (wide ? 13 : 4)) + "h" + (-(c.mid - c.grey) * K).toFixed(1) + "z" }) : null,

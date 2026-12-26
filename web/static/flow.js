@@ -102,17 +102,25 @@
 
   // KEEP: the function in the headline stays there until another one uses clearly more.
   const KEEP = 0.85;
-  const biggest = function (list, keep, wanted) {
+  const biggest = function (list, size, keep, wanted) {
     const chosen = wanted && list.find(function (x) { return x.name === wanted; });
     if (chosen) return chosen;
     let best = null;
-    for (const x of list) if (x.kind !== "rest" && (!best || x.w > best.w)) best = x;
+    for (const x of list) if (x.kind !== "rest" && (!best || size(x) > size(best))) best = x;
     const old = keep && list.find(function (x) { return x.kind !== "rest" && x.name === keep; });
-    return old && old.w >= KEEP * best.w ? old : best || list[0] || null;
+    return old && size(old) >= KEEP * size(best) ? old : best || list[0] || null;
   };
 
-  // subject picks what a page talks about: the program that uses the most, the biggest way
-  // through it, and the function where that way splits up. want asks for another program
+  const all = function (x) { return x.w; };
+  // Of the requests, the one with the biggest function in it counts: a function can be made
+  // cheaper, a kind of request only in pieces.
+  const inside = function (x) {
+    const list = pieces(x).filter(function (y) { return y.kind !== "rest"; });
+    return list.length ? Math.max.apply(null, list.map(all)) : x.w;
+  };
+
+  // subject picks what a page talks about: the program that uses the most, the way through it
+  // to the biggest function, and that function. want asks for another program
   // (comm and service, or pid) and for steps in it (their names). last is the subject of a
   // moment ago.
   //   way: the columns of the picture, each a list with the chosen entry first
@@ -127,7 +135,7 @@
     for (let depth = 0; depth < 2; depth++) {
       const list = depth === 0 && server ? withRest(at) : pieces(at);
       if (!list.length || list.length === 1 && list[0].kind === "rest") break;
-      const chosen = biggest(list, keep[depth], want && want.steps && want.steps[depth]);
+      const chosen = biggest(list, depth === 0 && server ? inside : all, keep[depth], want && want.steps && want.steps[depth]);
       if (chosen.kind === "rest") break;
       way.push([chosen].concat(list.filter(function (x) { return x !== chosen; }).sort(steady)));
       at = chosen;

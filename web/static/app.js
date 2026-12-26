@@ -265,7 +265,7 @@
     else if (e.key === "p") location.hash = link("present");
     else if (e.key === "/") {
       const box = document.querySelector("input[type=search]");
-      if (box) box.focus();
+      if (box && state.shown.route.page === state.route.page) box.focus(); // not the field of the page before
       else location.hash = link("functions", { find: 1 });
     } else return;
     e.preventDefault();

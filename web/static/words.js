@@ -75,6 +75,7 @@
   function request(name) {
     const p = L.shortName(name).replace(/(\.func\d+)+(\.\d+)*$/, "").replace(/-fm$/, "").split(".");
     let last = p[p.length - 1];
+    if (p.length > 1 && /^(HandlerFor|HandlerFunc|Handler|Handle)$/.test(last)) return p[0]; // a library's only handler
     if (last === "ServeHTTP") {
       const type = (p[p.length - 2] || "").replace(/[(*)]/g, "");
       if (!type || p.length < 3 || /^(Handler|Server|Mux|Router)$/.test(type)) return p[0];
