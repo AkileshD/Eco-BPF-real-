@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: —
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S34 (2026-12-26, Mac): energy per site and page
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: —
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/bpf/`, `internal/sampler/`, `internal/gohttp/`, `internal/symbol/`, `internal/attrib/`, `internal/export/`, `internal/api/`, `cmd/ecobpf/`, `scripts/victus.sh`, `scripts/victus_check*`, `victus/tasks/V32-requests.md`, `CLAUDE.md`, `README.md`, `docs/sampler-proposal.md`
 
 **Next session (Mac):** S34, request tags (part 2 of `docs/sampler-proposal.md`). Then S19, S31's Grafana page, S38, S40. The owner's answers of 2026-12-26 are in `state/decisions.md`. `ci/probe` is a scratch branch for cloud tests: delete it when S34 is done.
 
