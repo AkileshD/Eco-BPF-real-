@@ -9,6 +9,7 @@ Tests: scripts/victus_check_test.py (run by `go test ./scripts`).
 """
 import datetime
 import json
+import math
 import os
 import re
 import statistics
@@ -688,7 +689,10 @@ def cmd_compare(out, rate=40.0):
         for run, name, frame, tolerance in ((runs[0], "naive", "search.rankNaive", 0.25), (runs[1], "optimized", "search.rankOptimized", 0.5)):
             here = per_request(run, frame)
             v.note("%s %.3g mJ here, %.3g in the race" % (name, here, race[name]))
-            if abs(here - race[name]) > tolerance * race[name]:
+            stacks = [s for s in run["flame"]["stacks"] if s["comm"] == "oncampus" and any(f.endswith(frame) for f in s["frames"])]
+            variance, samples = sum(s.get("variance_j2", 0) for s in stacks), sum(s.get("samples", 0) for s in stacks)
+            chance = 1000 * 1.96 * math.sqrt(variance * (1 + 1 / samples)) / span(run["flame"]["window"]) / rate if samples else 0
+            if abs(here - race[name]) > max(chance, tolerance * race[name]):
                 v.check("%s differs from the race by more than %.0f%%" % (name, 100 * tolerance))
     return v
 

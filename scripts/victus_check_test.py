@@ -431,6 +431,8 @@ class CheckTest(unittest.TestCase):
     def test_compare(self):
         self.assertResult(vc.cmd_compare(self.recorded()), "PASS", "naive 90 mJ here, 85 in the race")
         table = vc.read(os.path.join(self.f.dir, "v19-compare.txt"))
+        slower = {"race_json": vc.read(os.path.join(self.f.dir, "v19-race.json")).replace("0.0021", "0.0045")}
+        counted = vc.read(os.path.join(self.f.dir, "v19-optimized.json")).replace('"energy_j": 1.6', '"energy_j": 1.6, "samples": %d, "variance_j2": %g')
         for change, want, why in (
             ({"naive_json": "{"}, "FAIL", "a recording is missing"),
             ({"compare_txt": "ecobpf compare: no such file\n"}, "FAIL", "printed no table"),
@@ -442,6 +444,8 @@ class CheckTest(unittest.TestCase):
             ({"compare_txt": re.sub(r"(?m)^( *[+-]?\d+\.\d\d) ", r"\1  2.50 ", table)}, "PASS", "naive 90 mJ here"),  # as it is with a ±
             ({"svg": "<svg>"}, "FAIL", "no flamegraphs"),
             ({"race_json": "{}"}, "FAIL", "no finished race"),
+            (dict(slower, optimized_json=counted % (2, 1.28)), "PASS", "optimized 2 mJ here, 4.5 in the race"),  # two samples: that is chance
+            (dict(slower, optimized_json=counted % (200, 0.0128)), "CHECK", "optimized differs from the race"),
             ({"race_json": json.dumps({"compare": {"last": {"phases": [
                 {"variant": {"name": "naive"}, "have_energy": True, "j_per_request": 0.2},
                 {"variant": {"name": "optimized"}, "have_energy": True, "j_per_request": 0.002}]}}})}, "CHECK", "naive differs from the race"),
