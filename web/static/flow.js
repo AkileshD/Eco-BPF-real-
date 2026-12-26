@@ -8,6 +8,13 @@
 
   const sum = function (list, of) { return list.reduce(function (a, x) { return a + (of ? of(x) : x); }, 0); };
 
+  // both is the ± of two parts together, or of the difference between two values: 0 if one is
+  // not known.
+  const both = function (a, b) { return a > 0 && b > 0 ? Math.hypot(a, b) : 0; };
+
+  // byChance says whether a change from before to after is smaller than its ±.
+  const byChance = function (x) { return x.pm > 0 && Math.abs(x.after - x.before) < x.pm; };
+
   // secondsOf is the time that a window really covers.
   function secondsOf(win) {
     const s = (Date.parse(win.to) - Date.parse(win.from)) / 1000;
@@ -27,13 +34,13 @@
     const win = answer.window, sec = secondsOf(win);
     const step = function (s) {
       return {
-        name: s.name, label: s.label || s.name, kind: s.kind, by: s.started_by || "", w: s.energy_j / sec, more: s.more,
+        name: s.name, label: s.label || s.name, kind: s.kind, by: s.started_by || "", w: s.energy_j / sec, pm: (s.margin_j || 0) / sec, more: s.more,
         steps: s.steps.map(step).sort(steady),
-        burned: (s.burned || []).map(function (b) { return { name: b.function, w: b.energy_j / sec }; }),
+        burned: (s.burned || []).map(function (b) { return { name: b.function, w: b.energy_j / sec, pm: (b.margin_j || 0) / sec }; }),
       };
     };
     const programs = answer.programs.map(function (p) {
-      const out = step({ name: p.comm, kind: "program", energy_j: p.energy_j, steps: p.steps, more: p.more });
+      const out = step({ name: p.comm, kind: "program", energy_j: p.energy_j, margin_j: p.margin_j, steps: p.steps, more: p.more });
       out.comm = p.comm;
       out.service = p.service;
       out.pids = p.pids;
@@ -42,6 +49,7 @@
     return {
       total: win.package_j / sec, idle: win.idle_j / sec, active: win.active_j / sec, unsplit: win.unattributed_j / sec,
       seconds: sec, intervals: win.intervals, from: Date.parse(win.from), to: Date.parse(win.to), programs: programs.sort(steady),
+      never: win.samples > 0 ? 1.96 * Math.sqrt(win.variance_j2 / win.samples) / sec : 0, // the ± of what has no sample at all
     };
   }
 
@@ -78,10 +86,13 @@
     let more = 0;
     (function walk(s) {
       more += s.more || 0;
-      for (const b of s.burned) by.set(b.name, (by.get(b.name) || 0) + b.w);
+      for (const b of s.burned) {
+        const sum = by.get(b.name);
+        by.set(b.name, sum ? { name: b.name, w: sum.w + b.w, pm: both(sum.pm, b.pm) } : { name: b.name, w: b.w, pm: b.pm });
+      }
       s.steps.forEach(walk);
     })(step);
-    const out = Array.from(by, function (e) { return { name: e[0], w: e[1] }; }).sort(steady);
+    const out = Array.from(by.values()).sort(steady);
     const rest = step.w - sum(out, function (x) { return x.w; });
     if (rest > 1e-3 * step.w && rest > 1e-6) out.push({ name: "", few: Math.max(1, more), w: rest });
     return out;
@@ -308,22 +319,24 @@
     const out = [];
     for (const p of flow.programs) {
       if (p.steps.some(function (s) { return s.kind === "request"; })) {
-        for (const s of withRest(p)) out.push({ key: p.comm + "|" + p.service + "|" + s.name, program: p, step: s, w: s.w });
+        for (const s of withRest(p)) out.push({ key: p.comm + "|" + p.service + "|" + s.name, program: p, step: s, w: s.w, pm: s.pm });
       } else {
-        out.push({ key: p.comm + "|" + p.service, program: p, step: p, w: p.w });
+        out.push({ key: p.comm + "|" + p.service, program: p, step: p, w: p.w, pm: p.pm });
       }
     }
     return out;
   }
 
   // compare says what changed between two /flow answers (already read): every part with its
-  // watts before and after, the biggest change first, and the functions of that one.
+  // watts before and after, the biggest change first, and the functions of that one. A change
+  // that can be chance comes after all others.
   function compare(before, after) {
     const by = new Map();
     const add = function (flow, side) {
       for (const p of parts(flow)) {
-        const row = by.get(p.key) || { key: p.key, program: p.program, step: p.step, before: 0, after: 0, steps: {} };
+        const row = by.get(p.key) || { key: p.key, program: p.program, step: p.step, before: 0, after: 0, steps: {}, pms: { before: before.never, after: after.never } };
         row[side] = p.w;
+        row.pms[side] = p.pm;
         row.steps[side] = p.step;
         if (side === "after") {
           row.program = p.program;
@@ -334,20 +347,25 @@
     };
     add(before, "before");
     add(after, "after");
-    const size = function (r) { return Math.abs(r.after - r.before); };
-    const rows = Array.from(by.values()).sort(function (a, b) { return size(b) - size(a); });
+    const judged = function (map) {
+      const size = function (r) { return Math.abs(r.after - r.before); };
+      const list = Array.from(map.values()).map(function (r) { return Object.assign(r, { pm: both(r.pms.before, r.pms.after) }); });
+      return list.sort(function (a, b) { return byChance(a) - byChance(b) || size(b) - size(a); });
+    };
+    const rows = judged(by);
     const fns = new Map();
     if (rows.length) {
       for (const side of ["before", "after"]) {
         if (!rows[0].steps[side]) continue;
         for (const f of leaves(rows[0].steps[side])) {
-          const row = fns.get(f.name) || { name: f.name, few: f.few, before: 0, after: 0 };
+          const row = fns.get(f.name) || { name: f.name, few: f.few, before: 0, after: 0, pms: { before: before.never, after: after.never } };
           row[side] = f.w;
+          row.pms[side] = f.pm;
           fns.set(f.name, row);
         }
       }
     }
-    return { rows: rows, functions: Array.from(fns.values()).sort(function (a, b) { return size(b) - size(a); }),
+    return { rows: rows, functions: judged(fns),
       before: before.total, after: after.total };
   }
 
@@ -406,7 +424,7 @@
       curve: { times: times, idle_w: intervals.map(function (iv) { return iv.idle_j / (iv.interval_ms / 1000); }) } };
   }
 
-  const F = { eventsOf, highest, programsOf, sum, secondsOf, steady, read, settle, pieces, leaves, group, to, subject, callsOf, calls, stackBoxes, smooth, into, change, started, parts, compare };
+  const F = { eventsOf, highest, programsOf, sum, both, byChance, secondsOf, steady, read, settle, pieces, leaves, group, to, subject, callsOf, calls, stackBoxes, smooth, into, change, started, parts, compare };
   if (typeof module !== "undefined" && module.exports) module.exports = F;
   else root.EcoFlow = F;
 })(typeof window !== "undefined" ? window : globalThis);

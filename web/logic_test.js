@@ -250,6 +250,26 @@ test("two times", () => {
   assert.match(C.timesWords({ flows: [{ intervals: 0 }, after], a: [0, 1], b: [T0, T0 + 1] }).title, /Nothing was read before/);
 });
 
+test("two times and chance", () => {
+  // The database went from 2 to 3 W, and the search from 0.6 to 6 W.
+  const with2 = (a, db, dbMargin) => {
+    Object.assign(a.window, { samples: 900, variance_j2: 9 }); // 1.96 * sqrt(9 / 900) = 0.196 J for something never seen
+    Object.assign(a.programs[0], { energy_j: db, margin_j: dbMargin });
+    a.programs[1].steps.forEach((s) => { s.margin_j = 3; });
+    return F.read(a);
+  };
+  const before = with2(answer(6), 20, 8), after = with2(answer(), 30, 9), d = F.compare(before, after), db = d.rows.find((r) => r.program.comm === "postgres");
+  near(before.never, 0.0196);
+  near(db.pm, Math.hypot(0.8, 0.9));
+  assert.ok(F.byChance(db), "1 W more is less than its ± of 1.2 W");
+  assert.ok(!F.byChance(d.rows[0]) && d.rows[0].step.name.endsWith("search"));
+  assert.equal(d.rows.filter(F.byChance).length, d.rows.length - d.rows.findIndex(F.byChance), "what can be chance comes last");
+  assert.equal(F.both(0, 3), 0, "without samples there is no ±");
+  assert.match(C.timesWords({ flows: [before, after], a: [T0 - 60000, T0], b: [T0, T0 + 60000], top: db }).sub, /^No single part changed by more than chance can explain/);
+  assert.deepEqual([W.plusMinus(4.2, 0.31), W.plusMinus(0.42, 0.031), W.plusMinus(4.2, 0.031), W.plusMinus(1, 0.001), W.plusMinus(1, 0), W.plusMinus(0, 0.01)], [" ± 0.3", " ± 0.03", " ± 0.03", " ± 0.01", "", ""]);
+  assert.match(W.full({ kind: "function", name: "main.hot", w: 5, pm: 0.4 }, 10), /about 5\.0 ± 0\.4 W, 50%/);
+});
+
 test("a day", () => {
   const m = (min, watts, cause) => ({ from: iso(T0 + 60000 * min), to: iso(T0 + 60000 * (min + 1)), watts: watts, cause: cause && { comm: cause, function: "f", caller: cause + ".g", watts: watts - 5, usual_watts: 0 } });
   const spikes = { usual: { watts: 5 }, minutes: [m(0, 9, "restic"), m(1, 11, "restic"), m(100, 12, "app"), m(105, 14, "app"), m(102, 6, "db"), m(300, 5.2, "db"), m(400, 9)] };

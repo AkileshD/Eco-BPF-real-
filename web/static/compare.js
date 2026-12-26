@@ -51,7 +51,9 @@
     if (!f[0].intervals || !f[1].intervals) return { title: "Nothing was read " + (f[0].intervals ? "after " : "before ") + "that is still there", sub: "The agent keeps the last minutes in its memory, and older ones only with a history." };
     if (Math.abs(watts) < 0.03 * Math.max(f[0].total, f[1].total)) return { title: "Both times need about the same", sub: W.watts(f[0].total) + " watts before and " + W.watts(f[1].total) + " after." };
     const title = "Since " + when + " this processor draws " + W.watts(Math.abs(watts)) + " watts " + (watts > 0 ? "more" : "less");
-    const t = d.top, change = t.after - t.before, share = change / watts, name = t.step.kind === "program" ? W.program(t.program, oc) : W.step(t.step, oc);
+    const t = d.top;
+    if (F.byChance(t)) return { title: title, sub: "No single part changed by more than chance can explain. Longer times show smaller changes." };
+    const change = t.after - t.before, share = change / watts, name = t.step.kind === "program" ? W.program(t.program, oc) : W.step(t.step, oc);
     const how = share > 1.15 ? "The biggest part is " + name : share > 0.85 ? "All of it is " + name : share > 0.5 ? "Most of it is " + name : "Many things changed a little, the most in " + name;
     return { title: title, sub: how + ". It went from " + W.watts(t.before) + " to about " + W.watts(t.after) + " watts" + (share > 0.85 && share < 1.15 ? ", everything else stayed as it was." : ".") };
   }

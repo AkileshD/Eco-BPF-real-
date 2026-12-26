@@ -89,7 +89,7 @@
     P.text(xa - 12, above(xa - 110, xa + 1), watt(f[0].total), { right: true, cls: "ink big" }).text(xb + 16, above(xb - 1, xb + 110), watt(f[1].total), { cls: "ink big" });
 
     // What the change is made of. A function that uses less is an empty outline.
-    const list = d.diff.functions.filter(function (x) { return Math.abs(x.after - x.before) * K > 2; }).slice(0, 9), all = F.sum(d.diff.functions, function (x) { return x.after; });
+    const list = d.diff.functions.filter(function (x) { return Math.abs(x.after - x.before) * K > 2 && !F.byChance(x); }).slice(0, 9), all = F.sum(d.diff.functions, function (x) { return x.after; });
     let y = Math.max(28, Y(f[1].total)), from = Y(f[1].total);
     P.text(xr + 38, y - 28, list.length ? "burned in" : "");
     list.forEach(function (x) {
@@ -111,7 +111,7 @@
   function timesList(d, v) {
     return h("div", { class: "plain" }, d.diff.rows.slice(0, 8).map(function (r) {
       const change = r.after - r.before;
-      return h("p", null, h("b", null, r.step.kind === "program" ? W.program(r.program, v.oc) : W.step(r.step, v.oc)), h("i", null, (change > 0 ? "+" : "−") + watt(Math.abs(change))), h("small", null, W.watts(r.before) + " before, " + W.watts(r.after) + " after"));
+      return h("p", null, h("b", null, r.step.kind === "program" ? W.program(r.program, v.oc) : W.step(r.step, v.oc)), h("i", null, (change > 0 ? "+" : "−") + watt(Math.abs(change))), h("small", null, F.byChance(r) ? "can be chance: " : "", W.watts(r.before) + " before, " + W.watts(r.after) + " after"));
     }));
   }
 

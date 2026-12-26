@@ -17,6 +17,7 @@
       return {
         name: v.route.fn || "", rows: rows, seconds: seconds, flow: flow, event: v.health ? v.health.event : "cycles",
         w: F.sum(rows, by("total_j")) / seconds, self: F.sum(rows, by("self_j")) / seconds,
+        pm: rows.map(by("total_margin_j")).reduce(F.both, rows.length ? 1e-9 : 0) / seconds, samples: F.sum(rows, by("total_samples")),
         tree: F.callsOf(all[1].stacks, v.route.fn, seconds), callers: L.callersOf(all[1].stacks, v.route.fn),
         curve: c && { times: c.times.map(Date.parse), own: c.times.map(function (_, i) { return F.sum(all[3].functions, function (f) { return f.total_curve[i]; }); }), total: c.package_w },
       };
@@ -135,6 +136,9 @@
     if (home.length > 1) rows.push({ q: "It runs for", a: home.slice(0, 4).map(function (x) { return W.step(x.step, v.oc) + " " + W.percent(x.w / F.sum(home, by("w"))); }).join(", ") });
     const began = d.curve && F.started(d.curve.times, d.curve.own);
     if (began) rows.push({ q: "Before " + W.clock(began), a: "It did not run, or used almost nothing", href: v.link("compare", { t: Math.round(began / 1000) }) });
+    if (d.pm > 0) {
+      rows.push({ q: "How sure is that?", a: "Between " + W.watts(Math.max(0, d.w - d.pm)) + " and " + watt(d.w + d.pm) + ", from " + W.count(d.samples, "sample") + (d.pm > 0.2 * d.w ? ". A longer time makes it surer" : ""), href: v.link("sure") });
+    }
     const pids = Array.from(new Set(d.rows.map(by("pid")))), files = Array.from(new Set(d.rows.map(by("module")).filter(Boolean)));
     rows.push({ q: "In numbers", a: L.fmtJ(d.w * d.seconds) + " in " + W.span(1000 * d.seconds) + ", " + L.fmtJ(d.self * d.seconds) + " of it burned in the function itself. " + L.fmtWeight(F.sum(d.rows, by("total_weight")), d.event) + ". " +
       (files.length ? files.join(", ") + ", " : "") + (pids.length > 3 ? pids.length + " processes" : pids.length > 1 ? "processes " + pids.join(", ") : "process " + pids[0]) + "." });
@@ -173,14 +177,14 @@
           v.past ? W.clock(v.past.from) + " to " + W.clock(v.past.to) : pick(m.window || "10s", WINDOWS, function (x) { m.window = x; v.refresh(); }, "Time"), ", sorted by ", pick(sort, SORT, function (x) { set("sort", x)(); }, "Order"), ". " + W.count(d.rows.length, "function") + " ran."],
         find: { value: q, hint: "Find a function", said: q ? W.count(found.length, "function") + ", " + watt(F.sum(found, by("self"))) + " by themselves" : "", set: function (x) { m.q = x; v.redraw(); } },
         body: function (w) {
-          const bw = clamp(0.27 * w, 0, 420), sw = Math.round(clamp(0.19 * w, 0, 380)), K = (bw - 20) / all;
+          const bw = clamp(0.2 * w, 0, 420), sw = Math.round(clamp(0.19 * w, 0, 380)), K = (bw - 20) / all;
           const head = function (key, words, cls) { return h("th", { class: cls, "aria-sort": sort === key ? "descending" : null }, h("button", { onclick: set("sort", key) }, words)); };
           return [!found.length ? null : h("table", { class: "functions" }, h("thead", null, h("tr", null, head("name", "Function"), head("program", "Program", "prog"), head("self", "Itself", "num"), head("total", "With callees", "num wide"),
               bw > 120 && w > 1000 ? h("th", { class: "bars" }, h("i", { class: "key burn" }), "burned itself", h("i", { class: "key" }), "with callees") : null, !v.past && sw > 120 && w > 1000 ? h("th", { class: "line" }, "Last five minutes") : null)),
             h("tbody", null, shown.map(function (r) {
               const on = top && r.key === top.key, line = d.lines && d.lines.get(r.key);
               return h("tr", { key: r.key }, h("td", null, h("a", { href: v.link("function", { fn: r.name, comm: r.comm, service: r.service, pid: v.route.pid }), title: r.name + (r.module ? "\n" + r.module : ""), class: on ? "hl" : "" }, W.fn(r.name)), h("small", null, W.program(r, v.oc))),
-                h("td", { class: "prog" }, W.program(r, v.oc)), h("td", { class: "num" }, W.watts(r.self)), h("td", { class: "num wide" }, W.watts(r.total)),
+                h("td", { class: "prog" }, W.program(r, v.oc)), h("td", { class: "num" }, W.watts(r.self), h("small", null, W.plusMinus(r.self, r.selfPm))), h("td", { class: "num wide" }, W.watts(r.total), h("small", null, W.plusMinus(r.total, r.totalPm))),
                 bw > 120 && w > 1000 ? h("td", { class: "bars" }, spark(bw, [["f-p3", box(0, r.total * K)], ["f-burn", box(0, r.self * K)]], 14)) : null,
                 sw > 120 && w > 1000 ? h("td", { class: "line" }, line ? spark(sw, [[on ? "f-mark" : "f-p3", shape(line, sw)]], 24) : null) : null);
             }))),
@@ -204,7 +208,11 @@
     for (const f of functions) {
       const key = f.function + "|" + f.module + "|" + f.comm + "|" + f.service;
       let r = all.get(key);
-      if (!r) all.set(key, r = { key: key, name: f.function, module: f.module, comm: f.comm, service: f.service, program: f.comm, self: 0, total: 0 });
+      if (!r) all.set(key, r = { key: key, name: f.function, module: f.module, comm: f.comm, service: f.service, program: f.comm, self: 0, total: 0, selfPm: f.self_margin_j / seconds, totalPm: f.total_margin_j / seconds });
+      else {
+        r.selfPm = F.both(r.selfPm, f.self_margin_j / seconds);
+        r.totalPm = F.both(r.totalPm, f.total_margin_j / seconds);
+      }
       r.self += f.self_j / seconds;
       r.total += f.total_j / seconds;
     }

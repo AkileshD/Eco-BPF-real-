@@ -14,6 +14,14 @@
     return a > 0 && a < 0.005 ? "0.01" : w.toFixed(a < 0.995 ? 2 : 1);
   }
 
+  // plusMinus stands behind a number of watts and says how far chance can move it, because the
+  // agent only takes samples. It is "" for nothing at all, and if nobody knows: that is so for
+  // what was saved before 2026-12-26.
+  function plusMinus(w, pm) {
+    if (!(pm > 0) || w === 0) return "";
+    return " ± " + (pm < 0.005 ? "0.01" : pm.toFixed(Math.abs(w) < 0.995 || pm < 0.05 ? 2 : 1));
+  }
+
   function percent(share) {
     if (!isFinite(share)) return "–";
     const p = 100 * share;
@@ -109,7 +117,7 @@
   function full(s, total, oc) {
     const name = s.kind === "rest" ? "What " + step(s.of, oc) + " uses itself, and what is too small to be shown" : s.few ? "What is too small to be shown" :
       s.kind === "program" ? program(s, oc) + (s.service ? ", " + s.service : "") : s.name || step(s, oc);
-    return name + "\nabout " + watts(s.w) + " W, " + percent(s.w / total) + " of the processor's power";
+    return name + "\nabout " + watts(s.w) + plusMinus(s.w, s.pm) + " W, " + percent(s.w / total) + " of the processor's power";
   }
 
   // --- The headline ---
@@ -156,7 +164,7 @@
     return ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"][n] || String(n);
   }
 
-  const W = { number, watts, percent, parts, clock, at, count, span, hours, fn, request, program, step, full, now };
+  const W = { number, watts, plusMinus, percent, parts, clock, at, count, span, hours, fn, request, program, step, full, now };
   if (typeof module !== "undefined" && module.exports) module.exports = W;
   else root.EcoWords = W;
 })(typeof window !== "undefined" ? window : globalThis);

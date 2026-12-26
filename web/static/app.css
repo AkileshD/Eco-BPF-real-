@@ -152,6 +152,7 @@ td { font-size: 16px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .functions td:first-child, .functions th:first-child { padding-left: 32px; max-width: 34vw; overflow: hidden; text-overflow: ellipsis; }
 .functions td:first-child { font-weight: 500; }
 .functions td small { display: none; }
+.functions .num small { display: inline-block; width: 3.7em; margin-left: 5px; text-align: left; color: var(--dim); font-size: 13px; }
 .functions a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .functions .prog { color: var(--dim); max-width: 15vw; overflow: hidden; text-overflow: ellipsis; }
 .functions .num { padding-right: 22px; }
@@ -292,6 +293,7 @@ p.say b { font-weight: inherit; font-variant-numeric: tabular-nums; }
   .functions td { height: 48px; padding-right: 0; }
   .functions td:first-child, .functions th:first-child { padding-left: 16px; max-width: 74vw; }
   .functions td small { display: block; font-size: 13px; font-weight: 400; color: var(--dim); }
+  .functions .num small { display: none; }
   .functions .num { padding-right: 16px; }
   .crumbs { flex-wrap: wrap; gap: 6px 18px; }
   .day { padding: 20px 16px 24px; gap: 28px; }
