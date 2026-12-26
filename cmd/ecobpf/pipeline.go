@@ -56,13 +56,19 @@ type pipeline struct {
 	m          *rapl.Meter
 	s          sampler.Sampler
 	sym        energySymbolizer
-	comm       top.CommFunc
-	services   service.Namer
+	who        processes
 	source     string  // energy source name
 	idleWatts  float64 // idle baseline in use
 	idleSource string  // where it came from: -idle-watts, a file path, or none
 	warn       warner
 	stderr     io.Writer
+}
+
+// processes says who a process is.
+type processes struct {
+	comm     top.CommFunc
+	file     func(pid uint32) string // the file it runs
+	services service.Namer           // of its cgroup
 }
 
 // openPipeline opens the sampler and the meter, and drains what the sampler collected
@@ -72,7 +78,7 @@ func openPipeline(f pipelineFlags, stderr io.Writer) (*pipeline, error) {
 	p := &pipeline{warn: newWarner(stderr), stderr: stderr}
 	p.idleWatts, p.idleSource = idleWatts(f.idleWatts, f.calib, p.warn)
 	var err error
-	p.s, p.sym, p.comm, p.services, err = openEnergySampler(f, stderr)
+	p.s, p.sym, p.who, err = openEnergySampler(f, stderr)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +119,7 @@ func (p *pipeline) next(opt energy.Options) (energyInterval, error) {
 	res := energy.Compute(energy.Input{
 		Start: r.At.Add(-r.Dt), End: r.At, PackageUJ: r.DeltaUJ,
 		IdleWatts: p.idleWatts, Samples: b.Samples(),
-	}, p.sym, p.comm, opt)
+	}, p.sym, p.who.comm, opt)
 
 	h := healthOf(b)
 	p.warn.warnHealth(h)

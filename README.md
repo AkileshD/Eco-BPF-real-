@@ -189,6 +189,26 @@ ecobpf record -from 07:34 -for 1m spike.json     # any time in the past, for com
 
 The folder never grows above `-history-mb` (500 MB): the oldest minutes go first. A crash loses at most the last minute. In the API, `/functions`, `/processes`, `/flame`, `/endpoints` and `/intervals` take `from` and `to` (such as `2027-02-13T09:30:00Z`) in place of `window`.
 
+## What doesn't belong here?
+
+A hidden crypto miner has to use a lot of power for a long time, and that is hard to hide from a tool that splits up the power. `ecobpf odd` compares the programs of the last days with those from before (it needs the history above):
+
+```sh
+ecobpf odd                 # checks the newer half of what is saved, at most a week
+ecobpf odd -window 24h     # or a time of your choice; everything saved before it shows what is normal
+```
+
+```
+updaterd: 14.2 W for 5h12m, since 2027-01-20 03:10, still running
+  file       /tmp/.cache/updaterd
+  service    cron.service
+  mostly in  main.hot
+```
+
+It lists a program that ran for at least 10 minutes and used at least 5% of the usual power, if it hardly ran before. More visitors for the same programs are not odd (`ecobpf history` shows those). A program is its name and its file, so a miner that calls itself `postgres` is still found. Numbers in the path may change, as they do with a new version.
+
+Some limits: your own new software is listed too. A miner that ran from the start looks normal, and one inside another program (a bad library, for example) is not found. It is no virus scanner.
+
 ## Try a fix first
 
 Lab mode answers "would this change save energy?" before you merge it. It works for On Campus, the demo app. It builds the app twice, with and without a patch, and gives both the same load:
@@ -246,7 +266,7 @@ Under `sudo`, `~` is usually root's home.
 
 | Path | Purpose |
 |---|---|
-| `cmd/ecobpf/` | CLI: `power`, `calibrate`, `top`, `energy`, `serve`, `services`, `history`, `record`, `compare`, `ghosts`, `whatif`, `doctor`, `install`, `uninstall` |
+| `cmd/ecobpf/` | CLI: `power`, `calibrate`, `top`, `energy`, `serve`, `services`, `history`, `odd`, `record`, `compare`, `ghosts`, `whatif`, `doctor`, `install`, `uninstall` |
 | `internal/rapl/` | Energy sources (sysfs RAPL, mock) and wraparound |
 | `internal/bpf/` | eBPF sampler program and generated bindings |
 | `internal/sampler/` | Linux loader plus a stub for other OSes |
@@ -263,6 +283,7 @@ Under `sudo`, `~` is usually root's home.
 | `cmd/ecobpf-lab/`, `internal/lab/` | Lab mode: builds a patched copy of On Campus and races it against the original |
 | `internal/sandbox/` | Runs a program without network, other files or endless time (Linux; no root needed) |
 | `internal/spike/` | The saved minutes that used far more power than usual, and the function behind each |
+| `internal/fingerprint/` | Which programs normally run here, and which one doesn't belong |
 | `internal/top/`, `internal/calibrate/` | `top`'s aggregation; the idle baseline |
 | `internal/export/` | Ring buffer of intervals, window sums, `/api/v1` HTTP handler (`ecobpf serve`) |
 | `internal/install/` | The agent as a systemd service: the unit file, installing and removing |

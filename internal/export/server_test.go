@@ -408,6 +408,10 @@ func TestJSONKeysPinned(t *testing.T) {
 			"minutes[].package_j", "minutes[].peak_watts",
 			"minutes[].seconds", "minutes[].to", "node", "to", "unreadable",
 		},
+		api.PathPrograms + "?from=2026-12-04T10:00:00Z&to=2026-12-04T11:00:00Z": {
+			"from", "node", "package_j", "programs", "programs[].comm", "programs[].energy_j", "programs[].file", "programs[].first",
+			"programs[].last", "programs[].seconds", "programs[].services", "seconds", "to", "unreadable",
+		},
 	}
 	for path, want := range cases {
 		sort.Strings(want)

@@ -2,6 +2,8 @@
 
 Both machines add decisions here: one bullet per decision, `- YYYY-MM-DD (<session>, <machine>): ...`, inserted right under this header. Git merges this file with the `union` driver (`.gitattributes`), so two machines adding at the same time never conflict; after a pull, re-sort if two new bullets landed in the wrong order. Locked decisions are in CLAUDE.md and need the owner's OK to change.
 
+- 2026-12-26 (S36, Mac): **`ecobpf odd` looks for new programs, not for more power.** Power goes up and down with the visitors, so every busy day would be a false alarm. A miner is a program that was not there before, and it can't work without using a lot of power for a long time.
+- 2026-12-26 (S36, Mac): **By default it checks the newer half of what is saved, at most a week.** A fixed day would call a miner normal that started two days ago. The price: software that somebody installed is listed for a while, too.
 - 2026-12-26 (S32, Mac): **The agent's container is privileged.** Without that, containerd and Docker hide the energy counter (`/sys/class/powercap`), and the agent could not read other programs' files. It is started by hand by whoever runs the cluster, and it does not use the Kubernetes API.
 - 2026-12-26 (S32, Mac): **Function names are kept packed** (`internal/symbol/table.go`), not in Go's own `gosym.Table`. That one holds all line numbers too, and we never show a line number.
 - 2026-12-26 (S31, Mac): **`/metrics` names only what uses the most.** Prometheus keeps a series for every name it ever saw, and a server runs thousands of functions. Picking once a minute, and keeping a picked name for ten minutes, keeps the graphs free of holes. There are no process numbers in it, because they never come back.

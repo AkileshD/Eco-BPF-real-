@@ -15,7 +15,7 @@ import (
 // heavyRing attributes the heavy workload for n 1 s intervals at 15 W and keeps them,
 // the way serve does.
 func heavyRing(t testing.TB, n int) []export.Interval {
-	s, sym, comm, services := mockWorkloadOf(workloadHeavy)
+	s, sym, who := mockWorkloadOf(workloadHeavy)
 	t0 := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 	var ivs []export.Interval
 	for i := 1; i <= n; i++ {
@@ -24,11 +24,11 @@ func heavyRing(t testing.TB, n int) []export.Interval {
 			t.Fatal(err)
 		}
 		end := t0.Add(time.Duration(i) * time.Second)
-		res := energy.Compute(energy.Input{Start: end.Add(-time.Second), End: end, PackageUJ: 15_000_000, IdleWatts: 5, Samples: b.Samples()}, sym, comm, energy.Options{})
+		res := energy.Compute(energy.Input{Start: end.Add(-time.Second), End: end, PackageUJ: 15_000_000, IdleWatts: 5, Samples: b.Samples()}, sym, who.comm, energy.Options{})
 		if !res.InvariantOK {
 			t.Fatalf("interval %d: invariant off by %v µJ", i, res.InvariantErrUJ)
 		}
-		ivs = append(ivs, export.NewInterval(export.Meta{Seq: uint64(i), End: end, Dt: time.Second, Event: "cycles", Services: services}, res))
+		ivs = append(ivs, export.NewInterval(export.Meta{Seq: uint64(i), End: end, Dt: time.Second, Event: "cycles", Services: who.services}, res))
 	}
 	return ivs
 }
@@ -71,7 +71,7 @@ func TestHeavyWorkload(t *testing.T) {
 
 // Prometheus' page stays small on it: 2 x 50 rows and [other] per table at most.
 func TestHeavyMetrics(t *testing.T) {
-	s, sym, comm, services := mockWorkloadOf(workloadHeavy)
+	s, sym, who := mockWorkloadOf(workloadHeavy)
 	m := export.NewMetrics("n", defaultMetricsTop)
 	end := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 	for range 5 {
@@ -80,8 +80,8 @@ func TestHeavyMetrics(t *testing.T) {
 			t.Fatal(err)
 		}
 		end = end.Add(time.Minute)
-		res := energy.Compute(energy.Input{Start: end.Add(-time.Minute), End: end, PackageUJ: 15_000_000, Samples: b.Samples()}, sym, comm, energy.Options{})
-		if err := m.Export(export.Meta{End: end, Dt: time.Minute, Source: "mock", Services: services}, res); err != nil {
+		res := energy.Compute(energy.Input{Start: end.Add(-time.Minute), End: end, PackageUJ: 15_000_000, Samples: b.Samples()}, sym, who.comm, energy.Options{})
+		if err := m.Export(export.Meta{End: end, Dt: time.Minute, Source: "mock", Services: who.services}, res); err != nil {
 			t.Fatal(err)
 		}
 	}

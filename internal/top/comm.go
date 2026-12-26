@@ -1,6 +1,7 @@
 package top
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"strings"
@@ -17,5 +18,18 @@ func ProcComm(fsys fs.FS) CommFunc {
 			return "?"
 		}
 		return strings.TrimRight(string(b), "\n")
+	}
+}
+
+// ProcFile returns a function that says which file a process runs, as the process sees
+// it: a container has its own paths. It is "" for the kernel's own threads, which have
+// none, and "?" if it may not be read. " (deleted)" at the end means what it says.
+func ProcFile(fsys fs.FS) func(pid uint32) string {
+	return func(pid uint32) string {
+		file, err := fs.ReadLink(fsys, fmt.Sprintf("proc/%d/exe", pid))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "?"
+		}
+		return file
 	}
 }

@@ -57,6 +57,7 @@ func NewServer(ring *Ring[Interval], history *History, info Info, status func() 
 	s.mux.HandleFunc("GET "+api.PathServices, s.services)
 	s.mux.HandleFunc("GET "+api.PathHealth, s.health)
 	s.mux.HandleFunc("GET "+api.PathHistory, s.minutes)
+	s.mux.HandleFunc("GET "+api.PathPrograms, s.programs)
 	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no such endpoint: "+r.URL.Path)
 	})
@@ -183,16 +184,17 @@ func (s *Server) tooLong(span Span) error {
 	return nil
 }
 
-// minutes is /history.
-func (s *Server) minutes(w http.ResponseWriter, r *http.Request) {
+// past reads which time /history or /programs is asked about. If ok is false, it has
+// answered with an error.
+func (s *Server) past(w http.ResponseWriter, r *http.Request) (span Span, ok bool) {
 	if s.history == nil {
 		writeError(w, http.StatusNotFound, "this agent saves no history; start it with -history FOLDER")
-		return
+		return span, false
 	}
 	span, err := parseSpan(r.URL.Query())
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
-		return
+		return span, false
 	}
 	if span.To.IsZero() {
 		if !r.URL.Query().Has("window") {
@@ -201,9 +203,24 @@ func (s *Server) minutes(w http.ResponseWriter, r *http.Request) {
 		span.To = time.Now()
 		span.From = span.To.Add(-span.Window)
 	}
-	resp := api.HistoryResponse{Node: s.info.Node, From: span.From, To: span.To}
-	resp.Minutes, resp.Unreadable = s.history.Minutes(span.From, span.To)
-	writeJSON(w, resp)
+	return span, true
+}
+
+// minutes is /history.
+func (s *Server) minutes(w http.ResponseWriter, r *http.Request) {
+	if span, ok := s.past(w, r); ok {
+		resp := api.HistoryResponse{Node: s.info.Node, From: span.From, To: span.To}
+		resp.Minutes, resp.Unreadable = s.history.Minutes(span.From, span.To)
+		writeJSON(w, resp)
+	}
+}
+
+func (s *Server) programs(w http.ResponseWriter, r *http.Request) {
+	if span, ok := s.past(w, r); ok {
+		resp := s.history.Programs(span.From, span.To)
+		resp.Node = s.info.Node
+		writeJSON(w, resp)
+	}
 }
 
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {

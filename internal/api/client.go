@@ -106,6 +106,13 @@ func (c *Client) History(ctx context.Context, q Query) (HistoryResponse, error) 
 	return r, c.get(ctx, PathHistory, q.values(), &r)
 }
 
+// Programs returns every program that ran in a window (DefaultHistory if none is given) or
+// between two times, out of the saved history.
+func (c *Client) Programs(ctx context.Context, q Query) (ProgramsResponse, error) {
+	var r ProgramsResponse
+	return r, c.get(ctx, PathPrograms, q.values(), &r)
+}
+
 // Health returns the agent's configuration and the newest interval's health.
 func (c *Client) Health(ctx context.Context) (HealthResponse, error) {
 	var r HealthResponse

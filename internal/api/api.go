@@ -22,6 +22,7 @@ const (
 	PathServices  = Version + "/services"
 	PathHealth    = Version + "/health"
 	PathHistory   = Version + "/history"
+	PathPrograms  = Version + "/programs"
 )
 
 // Query defaults.
@@ -32,7 +33,7 @@ const (
 	// DefaultN is how many rows /functions and /processes return when the request
 	// gives no n.
 	DefaultN = 100
-	// DefaultHistory is the window of /history when the request gives none.
+	// DefaultHistory is the window of /history and /programs when the request gives none.
 	DefaultHistory = 24 * time.Hour
 )
 
@@ -281,6 +282,29 @@ type HistoryFunction struct {
 	Caller   string  `json:"caller"` // the own function that called it for most of its energy; "" if none
 	Kind     string  `json:"kind"`   // what it is if it is not the program's own, such as "the kernel"; "" if it is
 	EnergyJ  float64 `json:"energy_j"`
+}
+
+// ProgramsResponse is GET /programs?window=, or ?from=&to=: every program that used the CPU
+// in that time (S36). It sums up the saved minutes that start in it.
+type ProgramsResponse struct {
+	Node       string    `json:"node"`
+	From       time.Time `json:"from"`
+	To         time.Time `json:"to"`
+	Seconds    float64   `json:"seconds"`    // recorded in that time; minutes saved by an older agent do not count
+	PackageJ   float64   `json:"package_j"`  // used in them, idle included
+	Programs   []Program `json:"programs"`   // by energy descending
+	Unreadable int       `json:"unreadable"` // saved minutes that could not be read
+}
+
+// Program is every process with one name that runs one file.
+type Program struct {
+	Comm     string    `json:"comm"`     // [kernel] for all of the kernel's own threads, ? for processes that ended too soon
+	File     string    `json:"file"`     // as the program sees it: a container has its own paths. "" for these two, ? if unknown
+	Services []string  `json:"services"` // where it ran; /services has the rest about them
+	Seconds  float64   `json:"seconds"`  // of the minutes in which it used the CPU
+	EnergyJ  float64   `json:"energy_j"` // an estimate
+	First    time.Time `json:"first"`    // when the first of these minutes started
+	Last     time.Time `json:"last"`     // when the last one ended
 }
 
 // Error is the body of every non-200 answer.

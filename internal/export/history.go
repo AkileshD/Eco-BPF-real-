@@ -29,9 +29,9 @@ import (
 //
 // It writes one file a minute. A minute of stacks is mostly the same names again and
 // again, so a table of names plus gzip makes it small. A file holds two JSON values
-// (zcat shows them): the minute's summary, which is all that /history reads, and what
-// went into the attribution of each interval. Reading an interval back runs the same
-// code as the live agent, so the joules are the same.
+// (zcat shows them): the minute's summary, which is all that /history and /programs read,
+// and what went into the attribution of each interval. Reading an interval back runs the
+// same code as the live agent, so the joules are the same.
 //
 // A crash loses at most the minute that was not on disk yet.
 type History struct {
@@ -56,6 +56,7 @@ const (
 	historyName  = "20060102T150405.000Z.json.gz"
 	historyDraft = "unfinished" // becomes a historyFile once it is written
 	historyTop   = 10           // functions in a summary
+	historyMost  = 200          // programs in a summary; hardly any minute has more
 )
 
 // OpenHistory uses dir for the history, and never more than limit bytes of it. It keeps
@@ -203,6 +204,60 @@ func (h *History) Minutes(from, to time.Time) (minutes []api.HistoryMinute, unre
 	return minutes, unreadable
 }
 
+// Programs returns every program that ran in a time span, out of the saved minutes that
+// start in it, so two spans in a row never count a minute twice.
+func (h *History) Programs(from, to time.Time) api.ProgramsResponse {
+	h.mu.Lock()
+	files := h.overlapping(from, to)
+	h.mu.Unlock()
+	r := api.ProgramsResponse{From: from, To: to, Programs: []api.Program{}}
+	type key struct{ comm, file string }
+	programs := map[key]*api.Program{}
+	for _, f := range files {
+		if f.start.Before(from) {
+			continue
+		}
+		var s savedSummary
+		err := h.read(f, &s, nil)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			r.Unreadable++
+			continue
+		}
+		if s.Programs == nil {
+			continue // saved before S36
+		}
+		r.Seconds += s.Seconds
+		r.PackageJ += s.PackageJ
+		for _, p := range s.Programs {
+			k := key{p.Comm, p.File}
+			sum := programs[k]
+			if sum == nil {
+				sum = &api.Program{Comm: p.Comm, File: p.File, Services: []string{}, First: s.From}
+				programs[k] = sum
+			}
+			sum.Seconds += s.Seconds
+			sum.EnergyJ += p.EnergyJ
+			sum.Last = s.To
+			for _, name := range p.Services {
+				if !slices.Contains(sum.Services, name) {
+					sum.Services = append(sum.Services, name)
+				}
+			}
+		}
+	}
+	for _, p := range programs {
+		slices.Sort(p.Services)
+		r.Programs = append(r.Programs, *p)
+	}
+	slices.SortFunc(r.Programs, func(a, b api.Program) int {
+		return cmp.Or(cmp.Compare(b.EnergyJ, a.EnergyJ), cmp.Compare(a.Comm, b.Comm), cmp.Compare(a.File, b.File))
+	})
+	return r
+}
+
 // overlapping returns the files that can hold intervals between from and to. A name only
 // says when a minute starts, so it ends no later than where the next one starts.
 func (h *History) overlapping(from, to time.Time) []historyFile {
@@ -215,8 +270,9 @@ func (h *History) overlapping(from, to time.Time) []historyFile {
 	return out
 }
 
-// read reads a file's summary and, unless m is nil, the minute itself.
-func (h *History) read(f historyFile, summary *api.HistoryMinute, m *minute) error {
+// read reads a file's summary (a savedSummary, or the part of it that is needed) and,
+// unless m is nil, the minute itself.
+func (h *History) read(f historyFile, summary any, m *minute) error {
 	file, err := os.Open(filepath.Join(h.dir, f.name))
 	if err != nil {
 		return err
@@ -254,6 +310,19 @@ func (h *History) Health() *api.HistoryHealth {
 	return out
 }
 
+// savedSummary is what a history file starts with.
+type savedSummary struct {
+	api.HistoryMinute
+	Programs []savedProgram `json:"programs"` // every program that ran, by energy descending; files from before S36 have none
+}
+
+type savedProgram struct {
+	Comm     string   `json:"comm"`
+	File     string   `json:"file"`
+	Services []string `json:"services"`
+	EnergyJ  float64  `json:"energy_j"`
+}
+
 // minute is what a history file holds behind its summary.
 type minute struct {
 	Names     [][2]string       `json:"names"`     // every function once, and the file it is in
@@ -262,10 +331,11 @@ type minute struct {
 	Intervals []savedInterval   `json:"intervals"` // oldest first
 
 	summary  api.HistoryMinute
-	names    map[[2]string]int       // number in Names
-	services map[service.Service]int // number in Services
-	stacks   map[string]int          // number in Stacks
-	joules   []float64               // of each stack, over the minute
+	names    map[[2]string]int           // number in Names
+	services map[service.Service]int     // number in Services
+	stacks   map[string]int              // number in Stacks
+	joules   []float64                   // of each stack, over the minute
+	programs map[[2]string]*savedProgram // by comm and file
 }
 
 type savedStack struct {
@@ -290,7 +360,7 @@ type savedInterval struct {
 }
 
 func newMinute() *minute {
-	return &minute{names: map[[2]string]int{}, services: map[service.Service]int{}, stacks: map[string]int{}}
+	return &minute{names: map[[2]string]int{}, services: map[service.Service]int{}, stacks: map[string]int{}, programs: map[[2]string]*savedProgram{}}
 }
 
 func (m *minute) add(meta Meta, res energy.Result) {
@@ -317,7 +387,13 @@ func (m *minute) add(meta Meta, res energy.Result) {
 	}
 	process := make(map[uint32]savedStack, len(res.Processes)) // without frames
 	for _, p := range res.Processes {
-		process[p.PID] = savedStack{PID: p.PID, Comm: p.Comm, Service: number(&m.Services, m.services, meta.Services.Of(p.CgroupID))}
+		svc := meta.Services.Of(p.CgroupID)
+		process[p.PID] = savedStack{PID: p.PID, Comm: p.Comm, Service: number(&m.Services, m.services, svc)}
+		file := "?"
+		if meta.File != nil {
+			file = meta.File(p.PID)
+		}
+		m.addProgram(p.Comm, file, svc.Name, p.EnergyJ)
 	}
 	iv := savedInterval{
 		Seq: meta.Seq, Start: start, End: meta.End, PackageUJ: uint64(res.Report.PackageUJ), IdleWatts: meta.IdleWatts,
@@ -343,6 +419,24 @@ func (m *minute) add(meta Meta, res energy.Result) {
 	m.Intervals = append(m.Intervals, iv)
 }
 
+// addProgram counts the energy of a process for its program. All of the kernel's own
+// threads are one program: there are hundreds, and they change their names all the time.
+func (m *minute) addProgram(comm, file, service string, joules float64) {
+	if file == "" && comm != "?" { // a process that is gone has neither a file nor a name
+		comm = attrib.KernelFrame
+	}
+	k := [2]string{comm, file}
+	p := m.programs[k]
+	if p == nil {
+		p = &savedProgram{Comm: comm, File: file, Services: []string{}}
+		m.programs[k] = p
+	}
+	p.EnergyJ += joules
+	if service != "" && !slices.Contains(p.Services, service) {
+		p.Services = append(p.Services, service)
+	}
+}
+
 // number returns the place of v in the table, and adds it if it is new.
 func number[T comparable](table *[]T, numbers map[T]int, v T) int {
 	n, seen := numbers[v]
@@ -354,9 +448,10 @@ func number[T comparable](table *[]T, numbers map[T]int, v T) int {
 	return n
 }
 
-// finish adds the functions that used the most to the summary. A stack counts for the
-// program's own function in it, like in `ecobpf compare`: "runtime.mallocgc" says little.
-func (m *minute) finish() api.HistoryMinute {
+// finish adds the programs and the functions that used the most to the summary. A stack
+// counts for the program's own function in it, like in `ecobpf compare`:
+// "runtime.mallocgc" says little.
+func (m *minute) finish() savedSummary {
 	stacks := make([]api.Stack, len(m.Stacks))
 	for i, s := range m.Stacks {
 		stacks[i] = api.Stack{Comm: s.Comm, EnergyJ: m.joules[i]}
@@ -395,7 +490,16 @@ func (m *minute) finish() api.HistoryMinute {
 		return cmp.Or(cmp.Compare(b.EnergyJ, a.EnergyJ), cmp.Compare(a.Comm, b.Comm), cmp.Compare(a.Function, b.Function))
 	})
 	m.summary.Functions = m.summary.Functions[:min(historyTop, len(m.summary.Functions))]
-	return m.summary
+
+	s := savedSummary{HistoryMinute: m.summary, Programs: []savedProgram{}}
+	for _, p := range m.programs {
+		s.Programs = append(s.Programs, *p)
+	}
+	slices.SortFunc(s.Programs, func(a, b savedProgram) int {
+		return cmp.Or(cmp.Compare(b.EnergyJ, a.EnergyJ), cmp.Compare(a.Comm, b.Comm), cmp.Compare(a.File, b.File))
+	})
+	s.Programs = s.Programs[:min(historyMost, len(s.Programs))]
+	return s
 }
 
 // between works the minute's intervals out again that lie in a time span.

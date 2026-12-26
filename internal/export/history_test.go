@@ -23,6 +23,7 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
 	"github.com/AkileshD/Eco-BPF-real-/internal/endpoint"
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
+	"github.com/AkileshD/Eco-BPF-real-/internal/service"
 	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
 )
 
@@ -263,6 +264,81 @@ func TestHistoryMinutes(t *testing.T) {
 	}
 }
 
+// /programs sums up the saved minutes: every program with its file, how long it ran and
+// where, all kernel threads as one.
+func TestHistoryPrograms(t *testing.T) {
+	dir := t.TempDir()
+	h := openHistory(t, dir, 1<<20)
+	comms := map[uint32]string{1: "app", 2: "app", 3: "kworker/0:1", 4: "kworker/1:2", 5: "?", 6: "app"}
+	files := map[uint32]string{1: "/srv/app", 2: "/srv/app", 6: "/tmp/app"}
+	services := map[uint32]string{1: "web", 2: "batch", 6: "web"}
+	minute := func(n int, file func(uint32) string, joules map[uint32]float64) {
+		res := energy.Result{PackageJ: 600}
+		for pid, j := range joules {
+			res.Processes = append(res.Processes, energy.Process{PID: pid, Comm: comms[pid], CgroupID: uint64(pid), EnergyJ: j})
+		}
+		meta := Meta{Seq: uint64(n), End: at(60 * float64(n)), Dt: time.Minute, File: file,
+			Services: func(id uint64) service.Service { return service.Service{Name: services[uint32(id)]} }}
+		if err := h.Export(meta, res); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := func(pid uint32) string { return files[pid] }
+	minute(1, file, map[uint32]float64{1: 10, 3: 1})
+	minute(2, file, map[uint32]float64{1: 10, 2: 5, 3: 1, 4: 1, 5: 2})
+	minute(3, file, map[uint32]float64{6: 40})
+	minute(4, nil, map[uint32]float64{1: 3})
+
+	h = openHistory(t, dir, 1<<20) // after a restart
+	got := h.Programs(at(0), at(240))
+	want := []api.Program{
+		{Comm: "app", File: "/tmp/app", Services: []string{"web"}, Seconds: 60, EnergyJ: 40, First: at(120), Last: at(180)},
+		{Comm: "app", File: "/srv/app", Services: []string{"batch", "web"}, Seconds: 120, EnergyJ: 25, First: at(0), Last: at(120)},
+		{Comm: "[kernel]", File: "", Services: []string{}, Seconds: 120, EnergyJ: 3, First: at(0), Last: at(120)},
+		{Comm: "app", File: "?", Services: []string{"web"}, Seconds: 60, EnergyJ: 3, First: at(180), Last: at(240)},
+		{Comm: "?", File: "", Services: []string{}, Seconds: 60, EnergyJ: 2, First: at(60), Last: at(120)},
+	}
+	if !reflect.DeepEqual(got.Programs, want) || got.Seconds != 240 || got.PackageJ != 2400 || got.Unreadable != 0 {
+		t.Errorf("got  %+v\nwant %+v", got, want)
+	}
+
+	// A minute belongs to the time it starts in, so none counts twice.
+	border := at(90)
+	if a, b := h.Programs(at(0), border), h.Programs(border, at(240)); a.Seconds != 120 || b.Seconds != 120 {
+		t.Errorf("%v s before the border and %v s after it", a.Seconds, b.Seconds)
+	}
+
+	// What an older agent saved doesn't say which programs ran, so it doesn't count.
+	old := gzipped(t, api.HistoryMinute{From: at(300), To: at(360), Seconds: 60, PackageJ: 600}, map[string]any{})
+	if err := os.WriteFile(filepath.Join(dir, at(300).UTC().Format(historyName)), old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, at(360).UTC().Format(historyName)), []byte("garbage"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h = openHistory(t, dir, 1<<20)
+	if got := h.Programs(at(0), at(999)); got.Seconds != 240 || got.Unreadable != 1 || len(got.Programs) != 5 {
+		t.Errorf("with an old and a broken file: %v s, %d unreadable, %d programs", got.Seconds, got.Unreadable, len(got.Programs))
+	}
+	if got := h.Programs(at(-50), at(-10)); got.Programs == nil || len(got.Programs) != 0 {
+		t.Errorf("before the start: %+v", got)
+	}
+}
+
+// gzipped is a history file with these JSON values in it.
+func gzipped(t *testing.T, values ...any) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	z := gzip.NewWriter(&b)
+	for _, v := range values {
+		if err := json.NewEncoder(z).Encode(v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	z.Close()
+	return b.Bytes()
+}
+
 // folderSize is what du would say: whole blocks of 4 KiB.
 func folderSize(t *testing.T, dir string) (size int64, files []string) {
 	t.Helper()
@@ -453,6 +529,7 @@ func TestFromTo(t *testing.T) {
 		api.PathIntervals + "?to=2026-12-04T10:00:00Z": "want two times",
 		api.PathFlame + query(0, 10) + "&window=10s":   "not together",
 		api.PathHistory + "?window=-1h":                "positive duration",
+		api.PathPrograms + "?window=-1h":               "positive duration",
 	} {
 		var e api.Error
 		if get(t, srv, path, 400, &e); !strings.Contains(e.Error, want) {
@@ -467,8 +544,19 @@ func TestFromTo(t *testing.T) {
 		t.Errorf("/history: %+v", all)
 	}
 
+	var programs api.ProgramsResponse
+	if get(t, srv, api.PathPrograms+query(0, 120), 200, &programs); programs.Seconds != 120 || len(programs.Programs) != 2 || programs.Node != info.Node {
+		t.Errorf("/programs: %+v", programs)
+	}
+	if get(t, srv, api.PathPrograms, 200, &programs); programs.Seconds != 0 || programs.To.Sub(programs.From) != 24*time.Hour {
+		t.Errorf("/programs without a time: %+v", programs)
+	}
+
 	noHistory, _ := newTestServer(t, 300, 20)
 	var e api.Error
+	if get(t, noHistory, api.PathPrograms, 404, &e); !strings.Contains(e.Error, "-history FOLDER") {
+		t.Errorf("/programs without a history: %q", e.Error)
+	}
 	if get(t, noHistory, api.PathHistory, 404, &e); !strings.Contains(e.Error, "-history FOLDER") {
 		t.Errorf("/history without a history: %q", e.Error)
 	}

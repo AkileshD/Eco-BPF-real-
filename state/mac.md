@@ -2,11 +2,11 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: **S36** (fingerprints: flag programs that don't normally run)
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: **S37** (energy git blame: the script and its test; the run on real joules is the Victus's part)
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: internal/fingerprint/, internal/export/, internal/api/, internal/top/, cmd/ecobpf/, README.md, victus/tasks/V28-*
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: scripts/, cmd/ecobpf/compare.go, cmd/ecobpf/compare_test.go, internal/compare/, demo/loadgen/, README.md, victus/tasks/V29-*, .github/workflows/
 
-**Next session (Mac):** S36's code, then S37's script. The owner said yes to these on 2026-12-26 (`state/decisions.md`): nothing gets published. S31's Grafana page waits, because it is UI. Still waiting for the owner: the answers in `docs/sampler-proposal.md` (S27) for S34, S35 and S41–S43, the model for S40, the runner for S38, and the go for anything with a UI (S19, S21, S46, S47).
+**Next session (Mac):** S37's script. After that, nothing on the Mac is left that needs no answer from the owner. Waiting for the owner: the answers in `docs/sampler-proposal.md` (S27) for S34, S35 and S41–S43, the model for S40, the runner for S38, S31's Grafana page, and the go for anything with a UI (S19, S21, S46, S47).
 
 **Notes for the Victus (2026-12-23):** your next sessions are S14 and S15 (PLAN.md → "Road to 2027-02-19"). 13 sessions there run on the Victus before 2027-02-13, about two a week.
 1. **Before the next reboot,** copy V16's raw data out of `/tmp`: `bl*.json`, `bl*.perf`, `p2.json`, `p2.turbo`, `p2.err`. V16 saves only the summaries of P1 and P2 in `victus/results/`.
@@ -22,6 +22,7 @@
 11. **V25 (new, from S30):** energy per service and container, by name: `sudo scripts/victus.sh V25` (under a minute; needs Docker or Podman). S33 needs its result.
 12. **V26 (new, from S31):** the Prometheus page on real joules: `sudo scripts/victus.sh V26` (under a minute, needs no Prometheus).
 13. **V27 (new, from S32):** the agent itself in a container, on real joules: `make image DOCKER="sudo podman"`, then `sudo scripts/victus.sh V27` (under a minute, no Kubernetes needed).
+14. **V28 (new, from S36), start it early:** it has to record for 3 days next to everything else: `sudo bin/ecobpf install` with this version, then use the laptop as usual. After that, `ecobpf odd` and a hidden busyloop (30 minutes). The task file has the commands.
 
 The tasks themselves: `scripts/victus.sh` does V1–V9, V11, V12 and V14 in one go (VICTUS.md §0 and §4). V10, V13 and V15 need a browser. V16 (every number the paper needs, 5 repetitions each) runs after V3, V5, V6, V9, V12 and V14 pass. It changes no code; the paper is changed to match the numbers, never the reverse.
 
@@ -322,3 +323,13 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - **Found there: the agent needed far too much memory.** Kubernetes stopped it at the 500 MB limit. For every Go program it kept the whole table of functions and line numbers, about 700 bytes for each function, and one program of Kubernetes alone is 234 MB. `internal/symbol/table.go` now keeps only names and addresses, packed: 0.5 MB in place of 6.9 MB for EcoBPF's own program. On the cluster: 180 to 245 MB, and 360 MB for a moment while it reads that program, before the change 470 to 500 MB with the limit taken away. This helps every server that runs large Go programs.
   - Tested with one node only, and only on virtual machines without RAPL. A real node with real joules is still to be seen: V27 checks the container part.
   - No new dependency, no API change, no dashboard code.
+- **S36 (2026-12-26, Mac):** `ecobpf odd` lists programs that use a lot of power and hardly ever ran before, such as a hidden crypto miner. Victus task V28. Cloud, **mock watts**.
+  - It compares the last days with everything the history has from before (S28). A program is listed if it ran for at least 10 minutes, used at least 5% of the usual power meanwhile, and ran for less than a tenth of that time before. It says since when, which file it is, which service started it and which function is busy.
+  - **More work is not odd.** 30 times the requests for On Campus lists nothing, because On Campus was there before. `ecobpf history` shows more work.
+  - A program is its name and its file. So a miner that calls itself `postgres` is found, and one that changes its name is, too. Numbers in the path don't count, so a new version of a program is not new.
+  - The history now saves which programs ran in each minute, with their file. `/api/v1/programs` is new, no key changed or went away. Minutes saved by older agents have no programs and don't count.
+  - `internal/fingerprint` (new) holds the rule. It is a pure function over two answers of the API, so any other program can use it.
+  - **In the cloud** (Ubuntu 24.04 and 22.04, run 51932547564), after 3 minutes of normal use: the busyloop as `/tmp/.cache-x/kworkerd`, started as a service, was the only program listed (13.6 W and 13.5 W of 20 W, `mostly in main.hot`). With 30 times the requests in another mix, nothing was listed. For this test, 3 minutes counted as long.
+  - **Not done: the false alarms over 3 days.** That needs a machine that somebody uses for 3 days. V28 counts them.
+  - 3 days of history are read in 0.3 s (4,320 made-up minutes on the Mac).
+  - No new dependency, no eBPF change, no dashboard code.

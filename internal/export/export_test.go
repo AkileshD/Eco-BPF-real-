@@ -134,6 +134,10 @@ func scriptComm(pid uint32) string {
 	return map[uint32]string{42: "busyloop", 43: "webapp"}[pid]
 }
 
+func scriptFile(pid uint32) string {
+	return map[uint32]string{42: "/bin/busyloop", 43: "/bin/webapp"}[pid]
+}
+
 // Cgroup numbers of the scripted services.
 const cgBusy, cgWeb = 7, 8
 
@@ -172,7 +176,7 @@ func resultOf(seq int, pkgUJ uint64, idleW float64, samples []attrib.Sample) (Me
 	}, scriptSym, scriptComm, energy.Options{})
 	return Meta{
 		Seq: uint64(seq), End: end, Dt: time.Second, Event: "cycles", Source: "script", CPUs: 2,
-		IdleWatts: idleW, Health: api.Health{CPUSamples: 99, Idle: 1}, Services: scriptServices,
+		IdleWatts: idleW, Health: api.Health{CPUSamples: 99, Idle: 1}, Services: scriptServices, File: scriptFile,
 	}, res
 }
 

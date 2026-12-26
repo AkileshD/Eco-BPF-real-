@@ -57,7 +57,8 @@ type Meta struct {
 	CPUs      int
 	IdleWatts float64
 	Health    api.Health
-	Services  service.Namer // says which service a cgroup is; may be nil
+	Services  service.Namer           // says which service a cgroup is; may be nil
+	File      func(pid uint32) string // says which file a process runs; may be nil
 }
 
 // NewInterval builds the kept form of one interval. res must come from

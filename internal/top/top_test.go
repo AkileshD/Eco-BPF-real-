@@ -2,6 +2,7 @@ package top
 
 import (
 	"fmt"
+	"io/fs"
 	"math"
 	"testing"
 	"testing/fstest"
@@ -234,5 +235,24 @@ func TestProcComm(t *testing.T) {
 	}
 	if got := c(8); got != "?" {
 		t.Errorf("comm of a gone process = %q, want ?", got)
+	}
+}
+
+type noAccess struct{ fstest.MapFS }
+
+func (noAccess) ReadLink(string) (string, error) { return "", fs.ErrPermission }
+
+func TestProcFile(t *testing.T) {
+	proc := fstest.MapFS{
+		"proc/2/comm": {Data: []byte("kthreadd\n")},
+		"proc/7/exe":  {Data: []byte("/usr/bin/app (deleted)"), Mode: fs.ModeSymlink},
+	}
+	for pid, want := range map[uint32]string{2: "", 7: "/usr/bin/app (deleted)", 9: ""} {
+		if got := ProcFile(proc)(pid); got != want {
+			t.Errorf("the file of %d = %q, want %q", pid, got, want)
+		}
+	}
+	if got := ProcFile(noAccess{proc})(7); got != "?" {
+		t.Errorf("without the right to read it: %q, want ?", got)
 	}
 }
