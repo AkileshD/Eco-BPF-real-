@@ -1,6 +1,6 @@
 # STATE.md — shared project state (slow-changing)
 
-**Current milestone:** February review (2027-02-19) · **Status snapshot:** 2026-12-23 (Mac, docs)
+**Current milestone:** February review (2027-02-19) · **Status snapshot:** 2026-12-26 (Mac, docs)
 
 Each machine keeps its own handoff log, so the two never edit the same file:
 
@@ -32,10 +32,10 @@ To see what the other machine is doing, `git pull` and read its `state/<machine>
 
 The December review is done. Its target was the demo app under load with a live table + flamegraph of joules per function and per endpoint.
 
-## Status snapshot (2026-12-23, Mac)
-- **Userspace is complete and green:** S1–S11 and M1–M5 are done on the Mac and merged into `main`. CI is green on the last code commit (`b1f167b`, 2026-12-17), and `make check` passes with the host Go and go1.25.0.
-- **No Victus result is in this repo.** V1–V16 are all unticked in `state/victus.md` and there is no `victus/results/` folder, so nothing here counts as hardware evidence yet. The paper's draft quotes numbers from the Victus; committing the raw logs behind them is the first open item. S12's check on real stacks (V14) is part of that.
-- **Next sessions:** Victus: S14, then S15. Mac: S16, then S17.
+## Status snapshot (2026-12-26, Mac)
+- **The Mac has built everything on the road that needs no answer from the owner:** S16, S17, S20, S22, S24, S28–S32, S36, S39 and the script of S37. CI is green, and `make check` passes with the host Go and go1.25.0. All of it was tried in the cloud with **mock watts** only.
+- **No Victus result is in this repo.** Nothing is ticked in `state/victus.md` and there is no `victus/results/` folder, so nothing here counts as hardware evidence yet. The paper's draft quotes numbers from the Victus; committing the raw logs behind them is the first open item. S12's check on real stacks (V14) is part of that.
+- **Next sessions:** Victus: S14, then S15, then V17–V29 (what each one needs: `state/mac.md` → "Notes for the Victus"). V28 records for 3 days, so start it early. Mac: S46, the dashboard mockups, then S47 once the owner has picked one.
 - **Dashboard:** no mockups and no code until the owner says so (PLAN.md → "Dashboard direction"). The Advisor tab explains On Campus's versions from fixed rules (M5.8). The Advisor with a language model is not built and waits with the dashboard.
 - **If the Victus is not available for a review:** demo on the Mac with `ecobpf serve -mock-watts 15 -idle-watts 5` + On Campus + loadgen. Everything works except real joules for On Campus (the mock agent samples a made-up workload), so say so on the slide.
 
