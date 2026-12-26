@@ -296,6 +296,29 @@ class CheckTest(unittest.TestCase):
         self.assertResult(answer(rows[:2] + [row("[unknown]", "", 3)]), "CHECK", "15.0% of the energy is in no service")
         self.assertResult(answer(rows, []), "FAIL", "main.hot has no share")
 
+    def test_metrics(self):
+        def page(name, seen, web, other, active=None, node="n1"):
+            rows = [("package_joules", "", 10 * seen), ("active_joules", "", active or 8 * seen), ("unattributed_joules", "", 0)]
+            for t in ("service_joules", "program_joules", "function_self_joules", "endpoint_joules"):
+                rows += [(t, ',service="web",service_kind="container"' if t == "service_joules" else ',x="a\\"}b"', web), (t, ',service="[other]"', other)]
+            self.f.put(name, "# TYPE x counter\n" + "".join('ecobpf_%s_total{node="%s",source="mock"%s} %r\n' % (m, node, labels, v) for m, labels, v in rows))
+        ivs = [{"seq": i + 1, "source": "mock", "interval_ms": 1000, "package_j": 10, "active_j": 8, "processes": [
+            {"service": "web", "service_kind": "container", "energy_j": 6}, {"service": "/", "service_kind": "cgroup", "energy_j": 2}]} for i in range(8)]
+        self.f.put("v26-intervals.json", json.dumps({"node": "n1", "intervals": ivs}))
+        page("v26-before.txt", 3, 12, 12)  # its first interval went to [other]
+        page("v26-after.txt", 7, 36, 20)
+        self.assertResult(vc.cmd_metrics(self.f.dir), "PASS", "11 rows from mock; web 6.00 W")
+        page("v26-after.txt", 7, 35, 21)
+        self.assertResult(vc.cmd_metrics(self.f.dir), "FAIL", "web: 23.000000 J, the API says 24")
+        page("v26-after.txt", 7, 36, 19)
+        self.assertResult(vc.cmd_metrics(self.f.dir), "FAIL", "add up to 55")
+        page("v26-after.txt", 7, 36, 20, node="n2")
+        self.assertResult(vc.cmd_metrics(self.f.dir), "FAIL", "rows are marked")
+        page("v26-after.txt", 7.5, 36, 24)
+        self.assertResult(vc.cmd_metrics(self.f.dir), "FAIL", "fits no interval")
+        self.f.put("v26-after.txt", "")
+        self.assertResult(vc.cmd_metrics(self.f.dir), "FAIL", "no metrics")
+
     def test_names(self):
         def answers(redis, postgres):
             for comm, rows in (("redis-server", redis), ("postgres", postgres)):

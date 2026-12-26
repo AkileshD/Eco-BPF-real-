@@ -26,7 +26,9 @@ const (
 	defaultServeAddr = "127.0.0.1:7070"
 	defaultKeep      = 300 // intervals: 5 minutes at the default 1 s interval
 	defaultHistoryMB = 500
-	shutdownTimeout  = 5 * time.Second
+	// Prometheus keeps a series per name and machine, so few is better.
+	defaultMetricsTop = 50
+	shutdownTimeout   = 5 * time.Second
 )
 
 // Replaced by tests.
@@ -42,11 +44,13 @@ var (
 // serveOptions are the parsed flags of `ecobpf serve`.
 type serveOptions struct {
 	pipelineFlags
-	addr      string
-	node      string
-	keep      int
-	history   string // folder; "" = save nothing
-	historyMB int
+	addr        string
+	node        string
+	keep        int
+	history     string // folder; "" = save nothing
+	historyMB   int
+	metricsAddr string // a second address, for /metrics only; "" = none
+	metricsTop  int
 }
 
 func (o *serveOptions) register(fl *flag.FlagSet) {
@@ -56,6 +60,8 @@ func (o *serveOptions) register(fl *flag.FlagSet) {
 	fl.IntVar(&o.keep, "keep", defaultKeep, "intervals kept in memory (ring buffer)")
 	fl.StringVar(&o.history, "history", "", "also save every interval in this folder, to look at past spikes (see ecobpf history)")
 	fl.IntVar(&o.historyMB, "history-mb", defaultHistoryMB, "the most disk space the history may take, in MB; the oldest minutes go first")
+	fl.StringVar(&o.metricsAddr, "metrics-addr", "", "serve the Prometheus page /metrics at this address too, and nothing else there: for a Prometheus on another machine, such as :9464")
+	fl.IntVar(&o.metricsTop, "metrics-top", defaultMetricsTop, "how many services, programs, functions and endpoints /metrics names each: those that used the most")
 }
 
 func (o *serveOptions) validate() error {
@@ -68,13 +74,17 @@ func (o *serveOptions) validate() error {
 	if o.historyMB < 1 {
 		return errors.New("-history-mb must be >= 1")
 	}
+	if o.metricsTop < 1 {
+		return errors.New("-metrics-top must be >= 1")
+	}
 	return nil
 }
 
 // runServe is `ecobpf serve`: one collector loop runs the `energy` pipeline every
-// interval and keeps the last -keep intervals in a ring buffer, and all of them on disk
-// with -history. The JSON API under /api/v1 (see internal/api) reads from both. The API
-// is read-only.
+// interval and hands the result to the exporters: the last -keep intervals stay in a ring
+// buffer, all of them go to disk with -history, and Prometheus gets counters. The JSON API
+// under /api/v1 (see internal/api) reads from the ring and the disk. Nothing can be changed
+// over the network.
 func runServe(args []string, stdout, stderr io.Writer) int {
 	fl := flag.NewFlagSet("serve", flag.ContinueOnError)
 	var o serveOptions
@@ -114,8 +124,25 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	if !isLoopback(ln.Addr()) {
 		fmt.Fprintf(stderr, "warn: the API listens on %s, not only on loopback: anyone who can reach it sees process names and stacks\n", ln.Addr())
 	}
+	metrics := export.NewMetrics(o.node, o.metricsTop)
+	if o.metricsAddr != "" {
+		mln, err := net.Listen("tcp", o.metricsAddr)
+		if err != nil {
+			return fail(stderr, "serve", fmt.Errorf("-metrics-addr: %w", err))
+		}
+		only := http.NewServeMux()
+		only.Handle("GET /metrics", metrics)
+		ms := &http.Server{Handler: only, ReadHeaderTimeout: 5 * time.Second}
+		go ms.Serve(mln)
+		defer ms.Close()
+		fmt.Fprintf(stdout, "# only the metrics: http://%s/metrics\n", mln.Addr())
+	}
 
 	ring := export.NewRing[export.Interval](o.keep)
+	exporters := []export.Exporter{export.Memory{Ring: ring}, metrics}
+	if history != nil {
+		exporters = append(exporters, history)
+	}
 	var mu sync.Mutex
 	var status export.Status
 	handler := export.NewServer(ring, history, export.Info{
@@ -126,7 +153,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		defer mu.Unlock()
 		return status
 	})
-	hs := &http.Server{Handler: routes(handler), ReadHeaderTimeout: 5 * time.Second}
+	hs := &http.Server{Handler: routes(handler, metrics), ReadHeaderTimeout: 5 * time.Second}
 	served := make(chan error, 1)
 	go func() { served <- hs.Serve(ln) }()
 
@@ -136,13 +163,13 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	if history != nil {
 		fmt.Fprintf(stdout, "# history in %s, at most %d MB\n", o.history, o.historyMB)
 	}
-	fmt.Fprintf(stdout, "# dashboard http://%s/\n", ln.Addr())
+	fmt.Fprintf(stdout, "# dashboard http://%s/, Prometheus metrics http://%s/metrics\n", ln.Addr(), ln.Addr())
 	fmt.Fprintln(stdout, "# per-function joules are estimates (cycle share of active package energy)")
 	serveListening(ln.Addr().String())
 
 	ctx, stop := serveContext()
 	defer stop()
-	code := collect(ctx, p, o.sf.interval, ring, history, func(err error) {
+	code := collect(ctx, p, o.sf.interval, exporters, func(err error) {
 		mu.Lock()
 		status.Skipped++
 		status.LastError = err.Error()
@@ -161,11 +188,10 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	return code
 }
 
-// collect runs the pipeline once per interval until ctx is done and pushes every
-// attributed interval into ring, and into history unless it is nil. Skipped (implausible
-// RAPL) intervals go to skipped. It returns the exit code: 0 when stopped, 1 on a fatal
-// pipeline error.
-func collect(ctx context.Context, p *pipeline, every time.Duration, ring *export.Ring[export.Interval], history *export.History, skipped func(error), stderr io.Writer) int {
+// collect runs the pipeline once per interval until ctx is done and hands every
+// attributed interval to the exporters. Skipped (implausible RAPL) intervals go to
+// skipped. It returns the exit code: 0 when stopped, 1 on a fatal pipeline error.
+func collect(ctx context.Context, p *pipeline, every time.Duration, exporters []export.Exporter, skipped func(error), stderr io.Writer) int {
 	tick := time.NewTicker(every)
 	defer tick.Stop()
 	var seq uint64
@@ -190,20 +216,21 @@ func collect(ctx context.Context, p *pipeline, every time.Duration, ring *export
 			Event: iv.Event, Source: iv.Source, CPUs: iv.CPUs, IdleWatts: iv.IdleWatts,
 			Health: api.Health(iv.health), Services: p.services,
 		}
-		ring.Push(export.NewInterval(meta, iv.Result))
-		if history != nil {
-			if err := history.Add(meta, iv.Result); err != nil { // a full disk must not stop the agent
-				p.warn.warnOnce("history", fmt.Sprintf("history: a minute was not saved: %v (shown once; /health has the newest error)", err))
+		for _, x := range exporters {
+			if err := x.Export(meta, iv.Result); err != nil { // a full disk must not stop the agent
+				p.warn.warnOnce(x.Name(), fmt.Sprintf("%s: %v (shown once; /health has the newest error)", x.Name(), err))
 			}
 		}
 	}
 }
 
-// routes serves the JSON API under /api/v1/ and the dashboard (package web, embedded
-// static files) everywhere else. The dashboard only reads the API from the browser.
-func routes(apiHandler http.Handler) http.Handler {
+// routes serves the JSON API under /api/v1/, Prometheus' page at /metrics and the
+// dashboard (package web, embedded static files) everywhere else. The dashboard only reads
+// the API from the browser.
+func routes(apiHandler, metrics http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle(api.Version+"/", apiHandler)
+	mux.Handle("GET /metrics", metrics)
 	mux.Handle("/", web.Handler())
 	return mux
 }

@@ -359,7 +359,7 @@ func TestJSONKeysPinned(t *testing.T) {
 	h := openHistory(t, t.TempDir(), 1<<20)
 	for seq := 1; seq <= 3; seq++ {
 		ring.Push(scripted(seq))
-		h.Add(resultOf(scriptedInput(seq)))
+		h.Export(resultOf(scriptedInput(seq)))
 	}
 	h.Close()
 	srv := httptest.NewServer(NewServer(ring, h, testInfo, nil))

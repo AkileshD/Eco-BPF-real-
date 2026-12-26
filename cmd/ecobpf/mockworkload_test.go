@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,6 +67,37 @@ func TestHeavyWorkload(t *testing.T) {
 	sj, _ := json.Marshal(flame)
 	t.Logf("heavy: %d processes, %d functions (%d KB JSON at n=0), %d stacks (%d KB JSON), deepest %d frames",
 		procs.Count, fr.Count, len(fj)/1024, flame.Count, len(sj)/1024, deep)
+}
+
+// Prometheus' page stays small on it: 2 x 50 rows and [other] per table at most.
+func TestHeavyMetrics(t *testing.T) {
+	s, sym, comm, services := mockWorkloadOf(workloadHeavy)
+	m := export.NewMetrics("n", defaultMetricsTop)
+	end := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	for range 5 {
+		b, err := s.Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		end = end.Add(time.Minute)
+		res := energy.Compute(energy.Input{Start: end.Add(-time.Minute), End: end, PackageUJ: 15_000_000, Samples: b.Samples()}, sym, comm, energy.Options{})
+		if err := m.Export(export.Meta{End: end, Dt: time.Minute, Source: "mock", Services: services}, res); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := httptest.NewRecorder()
+	m.ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
+	page := w.Body.String()
+	rows := map[string]int{}
+	for _, l := range strings.Split(page, "\n") {
+		if name, _, ok := strings.Cut(l, "{"); ok {
+			rows[name]++
+		}
+	}
+	t.Logf("%v, %d KB", rows, len(page)/1024)
+	if rows["ecobpf_function_self_joules_total"] != 51 || rows["ecobpf_program_joules_total"] != 41 || rows["ecobpf_service_joules_total"] != 32 {
+		t.Errorf("rows: %v, want 50 functions, 40 programs and 31 services, and [other] for each", rows)
+	}
 }
 
 // The agent's side of a dashboard refresh on the heavy workload, with a 300-interval

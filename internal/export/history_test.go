@@ -112,7 +112,7 @@ func TestHistoryReplaysTheSame(t *testing.T) {
 		}
 		meta, res := resultOf(randomInput(rng, seq))
 		live = append(live, NewInterval(meta, res))
-		if err := h.Add(meta, res); err != nil {
+		if err := h.Export(meta, res); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -150,7 +150,7 @@ func TestHistoryFromBeforeServices(t *testing.T) {
 	dir := t.TempDir()
 	h := openHistory(t, dir, 1<<20)
 	for seq := 1; seq <= 5; seq++ {
-		if err := h.Add(resultOf(scriptedInput(seq))); err != nil {
+		if err := h.Export(resultOf(scriptedInput(seq))); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -231,7 +231,7 @@ func TestHistoryCallerAndKind(t *testing.T) {
 func TestHistoryMinutes(t *testing.T) {
 	h := openHistory(t, t.TempDir(), 1<<20)
 	for seq := 1; seq <= 130; seq++ {
-		h.Add(resultOf(scriptedInput(seq)))
+		h.Export(resultOf(scriptedInput(seq)))
 	}
 	minutes, unreadable := h.Minutes(at(0), at(3600))
 	if len(minutes) != 2 || unreadable != 0 { // the last 10 s are not saved yet
@@ -290,7 +290,7 @@ func TestHistoryStaysUnderTheLimit(t *testing.T) {
 	h := openHistory(t, dir, limit)
 	most := int64(0)
 	for seq := 1; seq <= 60*40; seq++ {
-		if err := h.Add(resultOf(randomInput(rng, seq))); err != nil {
+		if err := h.Export(resultOf(randomInput(rng, seq))); err != nil {
 			t.Fatal(err)
 		}
 		if seq%60 == 0 {
@@ -328,7 +328,7 @@ func TestHistoryErrors(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
 	var err error
 	for seq := 1; seq <= 60; seq++ {
-		err = errors.Join(err, h.Add(resultOf(randomInput(rng, seq))))
+		err = errors.Join(err, h.Export(resultOf(randomInput(rng, seq))))
 	}
 	if err == nil || !strings.Contains(err.Error(), "the limit is 4096") || h.Health().LastError == "" {
 		t.Errorf("a minute above the limit: %v, health %+v", err, h.Health())
@@ -339,7 +339,7 @@ func TestHistoryErrors(t *testing.T) {
 
 	h = openHistory(t, dir, 1<<20)
 	for seq := 1; seq <= 120; seq++ {
-		h.Add(resultOf(randomInput(rng, seq)))
+		h.Export(resultOf(randomInput(rng, seq)))
 	}
 	_, files := folderSize(t, dir)
 	path := filepath.Join(dir, files[0])
@@ -401,7 +401,7 @@ func TestHistoryConcurrent(t *testing.T) {
 		}()
 	}
 	for seq := 1; seq <= 1000; seq++ {
-		if err := h.Add(resultOf(scriptedInput(seq))); err != nil {
+		if err := h.Export(resultOf(scriptedInput(seq))); err != nil {
 			t.Error(err)
 		}
 	}
@@ -419,7 +419,7 @@ func TestFromTo(t *testing.T) {
 	for seq := 1; seq <= 200; seq++ {
 		meta, res := resultOf(scriptedInput(seq))
 		ring.Push(NewInterval(meta, res))
-		h.Add(meta, res)
+		h.Export(meta, res)
 	}
 	info := testInfo
 	info.Interval = 3 * time.Second // so that 40 of them reach over two minutes
@@ -508,7 +508,7 @@ func BenchmarkHistoryMinute(b *testing.B) {
 	b.ResetTimer()
 	for n := range b.N {
 		for i, res := range results {
-			if err := h.Add(Meta{Seq: uint64(i + 1), End: at(float64(60*n + i + 1)), Dt: time.Second}, res); err != nil {
+			if err := h.Export(Meta{Seq: uint64(i + 1), End: at(float64(60*n + i + 1)), Dt: time.Second}, res); err != nil {
 				b.Fatal(err)
 			}
 		}

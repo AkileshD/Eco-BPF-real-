@@ -8,6 +8,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -92,7 +93,7 @@ func TestServeEndToEnd(t *testing.T) {
 	machine := procFS.(fstest.MapFS) // pid 42's cgroup has the number 1000
 	machine["sys/fs/cgroup/cgroup.controllers"] = &fstest.MapFile{}
 	machine["sys/fs/cgroup/system.slice/busyloop.service"] = &fstest.MapFile{Mode: fs.ModeDir, Sys: &syscall.Stat_t{Ino: 1000}}
-	r := startServe(t, "-idle-watts", "0", "-keep", "3", "-node", "victus")
+	r := startServe(t, "-idle-watts", "0", "-keep", "3", "-node", "victus", "-metrics-addr", "127.0.0.1:0")
 	r.waitSeq(t, 5)
 	ctx := context.Background()
 
@@ -149,7 +150,10 @@ func TestServeEndToEnd(t *testing.T) {
 	}
 
 	// The dashboard is served at /, next to the API; unknown API paths stay JSON 404s.
-	for path, want := range map[string]string{"/": "<title>EcoBPF</title>", "/app.js": "/api/v1", api.Version + "/nope": `"error"`} {
+	for path, want := range map[string]string{
+		"/": "<title>EcoBPF</title>", "/app.js": "/api/v1", api.Version + "/nope": `"error"`,
+		"/metrics": `ecobpf_service_joules_total{node="victus",source="script",service="busyloop.service",service_kind="systemd"} `,
+	} {
 		resp, err := http.Get(r.base + path)
 		if err != nil {
 			t.Fatal(err)
@@ -158,6 +162,22 @@ func TestServeEndToEnd(t *testing.T) {
 		resp.Body.Close()
 		if wantCode := map[bool]int{true: 404, false: 200}[strings.HasSuffix(path, "nope")]; resp.StatusCode != wantCode || !strings.Contains(string(b), want) {
 			t.Errorf("GET %s: %d, want %d with %q", path, resp.StatusCode, wantCode, want)
+		}
+	}
+
+	// The second address has the metrics and nothing else.
+	only := regexp.MustCompile(`only the metrics: (http://\S+)/metrics`).FindStringSubmatch(r.stdout.String())
+	if only == nil {
+		t.Fatalf("no second address:\n%s", r.stdout)
+	}
+	for path, want := range map[string]int{"/metrics": 200, api.PathHealth: 404, "/": 404} {
+		resp, err := http.Get(only[1] + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("GET %s at the second address: %d, want %d", path, resp.StatusCode, want)
 		}
 	}
 
@@ -270,6 +290,8 @@ func TestServeFlags(t *testing.T) {
 		{"bad freq", []string{"serve", "-freq", "0"}, 2, "", "-freq"},
 		{"bad mock", []string{"serve", "-mock-watts", "-1"}, 2, "", "-mock-watts"},
 		{"unknown flag", []string{"serve", "-json"}, 2, "", "flag provided but not defined"},
+		{"bad metrics-top", []string{"serve", "-metrics-top", "0"}, 2, "", "-metrics-top"},
+		{"bad metrics-addr", []string{"serve", "-idle-watts", "0", "-addr", "127.0.0.1:0", "-metrics-addr", "127.0.0.1:notaport"}, 1, "", "-metrics-addr"},
 		{"bad addr", []string{"serve", "-idle-watts", "0", "-addr", "127.0.0.1:notaport"}, 1, "", "ecobpf serve:"},
 	} {
 		t.Run(tc.name, func(t *testing.T) { checkCLI(t, tc) })

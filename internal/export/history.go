@@ -86,16 +86,21 @@ func OpenHistory(dir string, limit int64) (*History, error) {
 	return h, errors.Join(os.Remove(draft), h.makeRoom(0))
 }
 
-// Add takes one interval. res must come from energy.Compute with zero Options. The file
-// is written once the minute is full.
-func (h *History) Add(m Meta, res energy.Result) error {
+// Name implements Exporter.
+func (h *History) Name() string { return "history" }
+
+// Export implements Exporter. The file is written once the minute is full.
+func (h *History) Export(m Meta, res energy.Result) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.minute.add(m, res)
 	if h.minute.summary.Seconds < 60 {
 		return nil
 	}
-	return h.save()
+	if err := h.save(); err != nil {
+		return fmt.Errorf("a minute was not saved: %w", err)
+	}
+	return nil
 }
 
 // Close writes the last minute, full or not.

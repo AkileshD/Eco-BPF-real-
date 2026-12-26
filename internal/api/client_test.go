@@ -43,7 +43,7 @@ func server(t *testing.T) *httptest.Server {
 		meta := export.Meta{Seq: uint64(seq), End: end, Dt: time.Second, Event: "cycles", Source: "mock",
 			Services: func(id uint64) service.Service { return []service.Service{{Name: "app.service"}, {Name: "db"}}[id] }}
 		ring.Push(export.NewInterval(meta, res))
-		history.Add(meta, res)
+		history.Export(meta, res)
 	}
 	history.Close()
 	srv := httptest.NewServer(export.NewServer(ring, history, export.Info{Event: "cycles", Source: "mock", Interval: time.Second}, nil))

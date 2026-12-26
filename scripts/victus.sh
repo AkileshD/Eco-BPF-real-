@@ -13,6 +13,7 @@
 #   sudo scripts/victus.sh V23         # Redis and Postgres: names from debug files (~1 min; needs both)
 #   sudo env "PATH=$PATH" scripts/victus.sh V24   # lab mode: three patches in the sandbox (~3 min; needs your Go)
 #   sudo scripts/victus.sh V25         # energy per service and container, by name (~1 min; needs Docker or Podman)
+#   sudo scripts/victus.sh V26         # the Prometheus page against the API (under a minute)
 #   sudo scripts/victus.sh V2 V4       # any subset, in the order given
 #
 # Every command's output goes to victus/results/<UTC time>-<commit>/, plus summary.md:
@@ -520,6 +521,18 @@ V25() { # the busyloop as a systemd service and in a container: both by name, an
 	record V25 "$($CHECK services "$OUT")"
 }
 
+V26() { # the Prometheus page: its counters against the API, twice
+	serve_up v26-serve.txt
+	start_bg v26-busyloop.txt bin/busyloop -duration 40s
+	sleep 6
+	curl -s "${API%/api/v1}/metrics" >"$OUT/v26-before.txt"
+	sleep 15
+	curl -s "${API%/api/v1}/metrics" >"$OUT/v26-after.txt"
+	curl -s "$API/intervals?since=0" >"$OUT/v26-intervals.json"
+	stop "$LAST" "$SV"
+	record V26 "$($CHECK metrics "$OUT")"
+}
+
 V10() { record V10 $'CHECK	needs a browser: victus/tasks/V10-dashboard.md'; }
 V13() { record V13 $'CHECK	needs a browser: victus/tasks/V13-overview-staffroom.md'; }
 V15() { record V15 $'CHECK	needs a browser: victus/tasks/V15-usability.md'; }
@@ -653,7 +666,7 @@ V22() { # the check: the same pairs at the same request rate, and what RAPL show
 }
 # ---- run ----
 for t in $TASKS; do
-	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 V18 V19 V20 V21 V22 V23 V24 V25)"
+	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 V18 V19 V20 V21 V22 V23 V24 V25 V26)"
 done
 {
 	echo "# Victus run $(date -u +%Y-%m-%dT%H:%M:%SZ), commit $COMMIT"

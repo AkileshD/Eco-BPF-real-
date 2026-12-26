@@ -552,6 +552,60 @@ def cmd_services(out):
     return v
 
 
+# ---- V26: the Prometheus page ----
+
+def scrape(path):
+    """{(metric, node, source, the other labels): value} of a saved /metrics page."""
+    rows = {}
+    for line in read(path).splitlines():
+        m = re.match(r'ecobpf_(\w+)_total\{(.*)\} (\S+)$', line)
+        if m:
+            labels = dict(re.findall(r'(\w+)="((?:[^"\\]|\\.)*)"', m.group(2)))
+            rows[m.group(1), labels.pop("node"), labels.pop("source"), tuple(labels.values())] = float(m.group(3))
+    return rows
+
+
+def cmd_metrics(out):
+    v = Verdict()
+    before, after = scrape(out + "/v26-before.txt"), scrape(out + "/v26-after.txt")
+    r = load(out + "/v26-intervals.json") or {}
+    ivs = r.get("intervals", [])
+    if not v.need(before and after and ivs, "no metrics or no intervals (did the agent run? see v26-serve.txt)"):
+        return v
+    v.need({k[1:3] for k in after} == {(r["node"], ivs[0]["source"])}, "rows are marked %s, want %s and %s" % (sorted({k[1:3] for k in after}), r["node"], ivs[0]["source"]))
+    get = lambda rows, metric, *names: rows.get((metric, r["node"], ivs[0]["source"], names), 0)
+
+    def seen(rows):  # the counters started with the first interval: how many of them are in this page?
+        n, total = 0, 0.0
+        while n < len(ivs) and not near(total, get(rows, "package_joules")):
+            total, n = total + ivs[n]["package_j"], n + 1
+        return n if near(total, get(rows, "package_joules")) else None
+    first, last = seen(before), seen(after)
+    if not v.need(ivs[0]["seq"] == 1 and first and last and first < last, "the package counter fits no interval of the API"):
+        return v
+    between = ivs[first:last]
+    grown = lambda metric, *names: get(after, metric, *names) - get(before, metric, *names)
+    active = sum(i["active_j"] for i in between)
+    v.need(near(grown("active_joules"), active), "active energy grew by %.6f J, the API says %.6f J" % (grown("active_joules"), active))
+    want = {}
+    for i in between:
+        for p in i["processes"]:
+            want[p["service"], p["service_kind"]] = want.get((p["service"], p["service_kind"]), 0) + p["energy_j"]
+    seconds = sum(i["interval_ms"] for i in between) / 1000
+    rows = {k[3]: grown("service_joules", *k[3]) for k in after if k[0] == "service_joules"}
+    old = {k[3] for k in before if k[0] == "service_joules"}
+    wrong = ["%s: %.6f J, the API says %.6f J" % (n[0], j, want.get(n, 0)) for n, j in rows.items() if len(n) == 2 and n in old and abs(j - want.get(n, 0)) > 1e-6 * active]
+    v.need(not wrong, "; ".join(wrong[:3]))
+    for metric in ("service_joules", "program_joules", "function_self_joules", "endpoint_joules"):
+        names = [k[3] for k in after if k[0] == metric]
+        total = sum(get(after, metric, *n) for n in names)
+        v.need(near(total + get(after, "unattributed_joules"), get(after, "active_joules")), "%s add up to %.6f J, active is %.6f J" % (metric, total, get(after, "active_joules")))
+        v.need(len(names) <= 101, "%s has %d rows" % (metric, len(names)))
+    top = sorted(((j, n) for n, j in rows.items() if len(n) == 2), reverse=True)[:3]
+    v.note("%d rows from %s; %s" % (len(after), ivs[0]["source"], ", ".join("%s %.2f W" % (n[0], j / seconds) for j, n in top)))
+    return v
+
+
 # ---- V18: install as a service ----
 
 
@@ -827,7 +881,7 @@ COMMANDS = {
     "config": cmd_config, "endpoints": cmd_endpoints, "caddy": cmd_caddy, "install": cmd_install, "compare": cmd_compare,
     "ghosts": cmd_ghosts, "served": cmd_served, "cheaper": cmd_cheaper, "predictions": cmd_predictions,
     "predicted": cmd_predicted, "whatif-table": cmd_whatif_table, "whatif": cmd_whatif, "names": cmd_names,
-    "lab": cmd_lab, "services": cmd_services,
+    "lab": cmd_lab, "services": cmd_services, "metrics": cmd_metrics,
 }
 
 

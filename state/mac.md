@@ -2,11 +2,11 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: **S31** (Prometheus metrics behind the new `Exporter`; no Grafana page)
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: **S32** (container image and a Kubernetes DaemonSet; nothing gets published)
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: internal/export/, cmd/ecobpf/, README.md, scripts/victus.sh, scripts/victus_check.py, victus/tasks/V26-*, .github/workflows/ci.yml
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: deploy/, Makefile, internal/service/, README.md, scripts/victus.sh, scripts/victus_check.py, victus/tasks/V27-*, .github/workflows/ci.yml
 
-**Next session (Mac):** S31, then S32, S36's code and S37's script, one at a time. The owner said yes to these on 2026-12-26 (`state/decisions.md`): nothing gets published, and S31's Grafana page waits, because it is UI. Still waiting for the owner: the answers in `docs/sampler-proposal.md` (S27) for S34, S35 and S41–S43, the model for S40, the runner for S38, and the go for anything with a UI (S19, S21, S46, S47).
+**Next session (Mac):** S32, then S36's code and S37's script, one at a time. The owner said yes to these on 2026-12-26 (`state/decisions.md`): nothing gets published. S31's Grafana page waits, because it is UI. Still waiting for the owner: the answers in `docs/sampler-proposal.md` (S27) for S34, S35 and S41–S43, the model for S40, the runner for S38, and the go for anything with a UI (S19, S21, S46, S47).
 
 **Notes for the Victus (2026-12-23):** your next sessions are S14 and S15 (PLAN.md → "Road to 2027-02-19"). 13 sessions there run on the Victus before 2027-02-13, about two a week.
 1. **Before the next reboot,** copy V16's raw data out of `/tmp`: `bl*.json`, `bl*.perf`, `p2.json`, `p2.turbo`, `p2.err`. V16 saves only the summaries of P1 and P2 in `victus/results/`.
@@ -20,6 +20,7 @@
 9. **V23 (new, from S29):** Redis and Postgres with their function names: `sudo scripts/victus.sh V23` (about a minute; needs both, the task file says how). The first run usually ends in CHECK and prints the command that gets the missing names. Run that, then V23 again. S33 needs its result.
 10. **V24 (new, from S39):** lab mode on real joules: `make lab`, then `sudo env "PATH=$PATH" scripts/victus.sh V24` (about 3 minutes). Its good patch turns search Naive into Optimized, so compare it with V19.
 11. **V25 (new, from S30):** energy per service and container, by name: `sudo scripts/victus.sh V25` (under a minute; needs Docker or Podman). S33 needs its result.
+12. **V26 (new, from S31):** the Prometheus page on real joules: `sudo scripts/victus.sh V26` (under a minute, needs no Prometheus).
 
 The tasks themselves: `scripts/victus.sh` does V1–V9, V11, V12 and V14 in one go (VICTUS.md §0 and §4). V10, V13 and V15 need a browser. V16 (every number the paper needs, 5 repetitions each) runs after V3, V5, V6, V9, V12 and V14 pass. It changes no code; the paper is changed to match the numbers, never the reverse.
 
@@ -305,3 +306,11 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - Kubernetes names are tested on made-up files only. S32 checks them on a real cluster.
   - The ring buffer needs less memory than before: a process's name is stored once per interval, not once per function and stack.
   - No new dependency, no dashboard code.
+- **S31 (2026-12-26, Mac):** a page for Prometheus at `/metrics`, behind the new `Exporter` interface. No Grafana page (UI, waits for the owner). Victus task V26. Cloud, **mock watts**.
+  - `Exporter` (`internal/export/exporter.go`): `Name()` and `Export(Meta, energy.Result)`. The collector hands every interval to the JSON API's memory, the history on disk and the metrics in the same way, so a new target is a new implementation.
+  - `internal/export/prometheus.go`: counters of joules per service, program, function (without what it calls) and request handler, plus package, idle, active and unattributed energy. Written by hand, no new dependency. Every row has `node` and `source` (`package-0` or `mock`).
+  - `serve -metrics-addr :9464` serves this page, and nothing else, to other machines. The API and the dashboard stay on the machine itself.
+  - **The number of rows is bounded:** each table picks the 50 names that used the most (`-metrics-top`), once a minute, and never has more than 101 rows. The rest is in `[other]`, so the sums stay complete. The heavy mock workload (40 programs, 1,500 functions) gives 131 rows, 17 KB.
+  - **In the cloud, on Ubuntu 24.04 and 22.04** (run 51930108425): one real Prometheus read two agents. It showed 15.0 and 35.0 W for two machines with 15 and 35 mock watts above idle, each marked with its name and `source="mock"`. Prometheus' own checker (`promtool check metrics`) finds nothing wrong. V26 passes on both. A row with `source="package-0"` has not been seen outside of tests: that is what V26 is for on the Victus.
+  - What a program used before it got a row counts in `[other]`, so a counter starts at 0 and never goes back while it is there.
+  - No new dependency, no change to the JSON API, no dashboard code.

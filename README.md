@@ -54,6 +54,32 @@ It lists systemd services, Docker and Podman containers, and Kubernetes pods by 
 
 In the API, `/services` has these rows, and `/functions`, `/processes` and `/endpoints` name the service of each of theirs. `service=NAME` shows only one. Every answer also names the machine (`node`): by its host name, or as `serve -node NAME` says.
 
+## Several servers: Prometheus
+
+Every agent has a page for [Prometheus](https://prometheus.io) at `/metrics`: joules per service, program, function and request handler, as counters. One Prometheus that reads all your servers shows them side by side. Every row says which machine it is from (`node`) and whether the watts are real (`source` is `package-0`, or `mock`).
+
+The agent only answers on its own machine. This lets a Prometheus on another machine read the metrics, and nothing else:
+
+```sh
+sudo ecobpf serve -metrics-addr :9464      # works with `ecobpf install` too
+```
+```yaml
+# prometheus.yml
+scrape_configs:
+  - job_name: ecobpf
+    static_configs:
+      - targets: ["server1:9464", "server2:9464"]
+```
+
+Joules per second are watts, so these are good questions to start with:
+
+```
+sum by (node, source) (rate(ecobpf_active_joules_total[5m]))                # watts above idle, per machine
+topk(10, sum by (node, service) (rate(ecobpf_service_joules_total[5m])))    # the services that use the most
+```
+
+Prometheus keeps everything it ever saw a name for, so the page names only the 50 services, programs, functions and endpoints that use the most (`-metrics-top`). It picks them once a minute. The rest is in the row `[other]`, so the sums are still complete.
+
 ## What changed?
 
 Record a running agent before and after a change, then compare the two files. Neither command needs root.
