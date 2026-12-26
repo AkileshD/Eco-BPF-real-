@@ -69,7 +69,7 @@ Added on 2026-12-23: the owner wants these built before February 13 too. Each is
 | S31 | U | Mac (done; the Grafana page got its yes on 2026-12-26 and is open) | Ideas 2, 4 | Prometheus metrics behind the new `Exporter` (**ask first**: new interface), and a Grafana page as the multi-server view | Two agents on one page, each marked with its node and with real or mock watts; the number of series stays bounded on the heavy mock workload | V26 |
 | S32 | U | Mac (done) | Idea 2 | Container image and a Kubernetes DaemonSet. Publishing the image needs the owner's OK | On a one-node cluster in the cloud, one command starts the agent, and pods show up by name | V27 |
 | S33 | K | **Victus** | Idea 2 | Redis, Postgres and a container on real joules | Committed logs give the share of energy on named functions for each; interval sums equal RAPL's active energy | S29's–S32's |
-| S34 | K | Mac, then **Victus** | Ideas 2, 23 | Request tags (the owner's yes: 2026-12-26). The Mac builds them and tries them in the cloud, the Victus checks joules and overhead: each sample knows which request it served, so Caddy's energy splits by site and route | Two sites behind the same reverse proxy get their own rows, which add up to Caddy's total; the extra overhead at 99 Hz is in the log | — |
+| S34 | K | Mac (done), then **Victus** | Ideas 2, 23 | Request tags (the owner's yes: 2026-12-26). The Mac builds them and tries them in the cloud, the Victus checks joules and overhead: each sample knows which request it served, so Caddy's energy splits by site and route | Two sites behind the same reverse proxy get their own rows, which add up to Caddy's total; the extra overhead at 99 Hz is in the log | V32 |
 | S35 | U | Mac | Idea 23 | Request X-ray (after S34, and only with the owner's yes then): energy before and after the response for a type of request, as an average over many requests lined up by their start | On Campus's Prefetch search shows energy after the response and Optimized does not; the view says how many requests and samples it averages | new |
 | S36 | U | Mac (done, the 3 days are V28) | Idea 13 | Fingerprints: learn the normal pattern from S28's history and flag odd changes | A stand-in for a hidden miner (`busyloop` under another name) is flagged, a normal change of traffic is not, and false alarms are counted over at least 3 days of recordings | V28 |
 | S37 | K | **Victus** (script: Mac, done) | Idea 16 | Git blame: a script builds each commit in a range, runs the same load 5 times and compares the functions with S20's diff | In a range of 10 commits it names the one with a planted wasteful change, from committed logs | V29 |
@@ -96,7 +96,7 @@ Added on 2026-12-23: the owner wants these built before February 13 too. Each is
 
 **No downloads without a clear yes** (the owner, 2026-12-26). Say first what it is, where it comes from, how big it is and how to remove it. Nothing may hog memory or fill the disk.
 
-**Mac order now:** S34, S19, S31's Grafana page, S38, S40.
+**Mac order now:** S19, S31's Grafana page, S38, S40.
 
 **Not on the road:** ideas 1, 8, 10, 14, 22 and 24–27 stay in the list below. The Advisor session in the table above is dashboard work, so it waits for the same go as S46.
 
