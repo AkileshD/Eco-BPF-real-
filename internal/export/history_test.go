@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -142,6 +143,34 @@ func TestHistoryReplaysTheSame(t *testing.T) {
 }
 
 // The summary of a minute names the program's own functions, with what they called.
+// A function is listed once, with the caller that made it use the most, and work that is
+// not the program's own says what it is.
+func TestHistoryCallerAndKind(t *testing.T) {
+	m := newMinute()
+	for _, s := range []struct {
+		joules float64
+		frames []string
+	}{
+		{2, []string{"runtime.goexit", "ex.com/a/web.search", "ex.com/a/search.rank", "ex.com/a/search.Tokenize", "strings.ToLower"}},
+		{1, []string{"runtime.goexit", "ex.com/a/web.index", "ex.com/a/search.Tokenize"}},
+		{4, []string{"runtime.goexit", "runtime.gcBgMarkWorker", "runtime.gcDrain"}},
+	} {
+		saved := savedStack{PID: 1, Comm: "app"}
+		for _, f := range s.frames {
+			saved.Frames = append(saved.Frames, m.name([2]string{f, "app"}))
+		}
+		m.Stacks = append(m.Stacks, saved)
+		m.joules = append(m.joules, s.joules)
+	}
+	want := []api.HistoryFunction{
+		{Comm: "app", Function: "runtime.gcBgMarkWorker", Kind: "Go's garbage collector", EnergyJ: 4},
+		{Comm: "app", Function: "ex.com/a/search.Tokenize", Caller: "ex.com/a/search.rank", EnergyJ: 3},
+	}
+	if got := m.finish().Functions; !slices.Equal(got, want) {
+		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+}
+
 func TestHistoryMinutes(t *testing.T) {
 	h := openHistory(t, t.TempDir(), 1<<20)
 	for seq := 1; seq <= 130; seq++ {

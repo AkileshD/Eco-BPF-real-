@@ -238,9 +238,13 @@ type HistoryMinute struct {
 }
 
 // HistoryFunction is one of a program's own functions, with the library code it called.
+// Work without an own function counts for the one its thread started with. Minutes saved
+// before 2026-12-26 have no caller and no kind.
 type HistoryFunction struct {
 	Comm     string  `json:"comm"`
 	Function string  `json:"function"`
+	Caller   string  `json:"caller"` // the own function that called it for most of its energy; "" if none
+	Kind     string  `json:"kind"`   // what it is if it is not the program's own, such as "the kernel"; "" if it is
 	EnergyJ  float64 `json:"energy_j"`
 }
 

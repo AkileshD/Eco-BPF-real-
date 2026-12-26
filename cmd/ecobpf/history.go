@@ -69,7 +69,11 @@ func printHistory(w io.Writer, r spike.Report, window time.Duration) {
 	for _, m := range r.Minutes {
 		cause := "-"
 		if c := m.Cause; c != nil {
-			cause = fmt.Sprintf("%s (%s): %.1f W, usually %.1f W", c.Function, c.Comm, c.Watts, c.UsualWatts)
+			name := c.Function
+			if c.Caller != "" {
+				name += ", called by " + c.Caller
+			}
+			cause = fmt.Sprintf("%s (%s): %.1f W, usually %.1f W", name, c.Comm, c.Watts, c.UsualWatts)
 		}
 		fmt.Fprintf(tw, "%s\t%.1f W\t%.1f W\t%s\n", m.From.Local().Format(pastTime), m.Watts, m.PeakWatts, cause)
 	}

@@ -11,8 +11,13 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/internal/owner"
 )
 
-// Above is how much more than the usual minute one has to use to count as a spike.
-const Above = 1.1
+const (
+	// Above is how much more than the usual minute one has to use to count as a spike.
+	Above = 1.1
+	// explains is the part of a spike's extra power that one of a program's own functions
+	// must have added to be named before the garbage collector, the kernel or a library.
+	explains = 0.1
+)
 
 // Report is what Find returns. Watts of functions are estimates.
 type Report struct {
@@ -31,10 +36,12 @@ type Minute struct {
 }
 
 // Cause is the function that rose the most above its own usual watts. The one that used
-// the most is often the one that always does.
+// the most is often the one that always does. A program's own functions go first: when
+// Go's garbage collector rises, it is because the program made more garbage.
 type Cause struct {
 	Comm       string  `json:"comm"`
 	Function   string  `json:"function"`
+	Caller     string  `json:"caller"` // the program's own function that called it; "" if none or not known
 	Watts      float64 `json:"watts"`
 	UsualWatts float64 `json:"usual_watts"`
 }
@@ -74,17 +81,35 @@ func Find(minutes []api.HistoryMinute, n int) Report {
 		if spike.Watts < Above*r.Usual.Watts {
 			continue
 		}
+		var own, other *Cause // the ones that rose the most
 		for _, f := range m.Functions {
-			c := Cause{f.Comm, owner.Short(f.Function), f.EnergyJ / m.Seconds, middle(usual[function{f.Comm, f.Function}], len(minutes))}
-			if old := spike.Cause; c.Watts > c.UsualWatts && (old == nil || c.Watts-c.UsualWatts > old.Watts-old.UsualWatts) {
-				spike.Cause = &c
+			best := &other
+			if isOwn(f) {
+				best = &own
 			}
+			c := &Cause{f.Comm, owner.Short(f.Function), owner.Short(f.Caller), f.EnergyJ / m.Seconds,
+				middle(usual[function{f.Comm, f.Function}], len(minutes))}
+			if c.rise() > 0 && (*best == nil || c.rise() > (*best).rise()) {
+				*best = c
+			}
+		}
+		spike.Cause = other
+		if own != nil && (other == nil || own.rise() >= explains*(spike.Watts-r.Usual.Watts)) {
+			spike.Cause = own
 		}
 		r.Minutes = append(r.Minutes, spike)
 	}
 	slices.SortStableFunc(r.Minutes, highestFirst)
 	r.Minutes = r.Minutes[:min(n, len(r.Minutes))]
 	return r
+}
+
+func (c *Cause) rise() float64 { return c.Watts - c.UsualWatts }
+
+// isOwn reports whether a function is the program's own. Minutes saved before Kind was
+// added only have the name, which still shows the garbage collector and the kernel.
+func isOwn(f api.HistoryFunction) bool {
+	return f.Kind == "" && owner.Kind(f.Function) == owner.Library
 }
 
 // middle is the median of n values. The ones not given are 0.

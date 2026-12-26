@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
+	"github.com/AkileshD/Eco-BPF-real-/internal/owner"
 )
 
 var start = time.Date(2027, 2, 13, 9, 0, 0, 0, time.UTC)
@@ -37,7 +38,7 @@ func TestFind(t *testing.T) {
 		t.Fatalf("spikes: %+v", r.Minutes)
 	}
 	// search.rank and steady use power in the highest minute too, as always.
-	if c := r.Minutes[0].Cause; c == nil || *c != (Cause{"app", "report.build", 7, 0}) || r.Minutes[0].PeakWatts != 13 {
+	if c := r.Minutes[0].Cause; c == nil || *c != (Cause{"app", "report.build", "", 7, 0}) || r.Minutes[0].PeakWatts != 13 {
 		t.Errorf("the highest: %+v, cause %+v", r.Minutes[0], c)
 	}
 	if c := r.Minutes[1].Cause; c == nil || c.Function != "search.rank" || c.UsualWatts != 0.5 {
@@ -45,6 +46,39 @@ func TestFind(t *testing.T) {
 	}
 	if one := Find(minutes, 1); len(one.Minutes) != 1 || one.Minutes[0].Watts != 12 {
 		t.Errorf("only one asked for: %+v", one.Minutes)
+	}
+}
+
+// More garbage to collect is what the program's own code caused, so that is named, unless
+// it explains almost nothing of the spike.
+func TestFindOwnFirst(t *testing.T) {
+	const gc, kernel, own = "runtime.gcBgMarkWorker", "[kernel]", "example.com/x/search.Tokenize"
+	for _, tc := range []struct {
+		name  string
+		watts map[string]float64
+		old   bool // saved before kinds were
+		want  Cause
+	}{
+		{"own code and the collector", map[string]float64{gc: 11.5, own: 8.7}, false, Cause{"app", "search.Tokenize", "search.rank", 8.7, 0}},
+		{"an older file", map[string]float64{gc: 11.5, own: 8.7}, true, Cause{"app", "search.Tokenize", "", 8.7, 0}},
+		{"only the collector", map[string]float64{gc: 11.5}, false, Cause{"app", gc, "", 11.5, 0}},
+		{"own code hardly rose", map[string]float64{kernel: 18, own: 0.2}, false, Cause{"app", kernel, "", 18, 0}},
+		{"nothing else rose", map[string]float64{own: 0.2}, false, Cause{"app", "search.Tokenize", "search.rank", 0.2, 0}},
+	} {
+		m := minute(2, 60, 25, tc.watts)
+		for i := range m.Functions {
+			switch f := &m.Functions[i]; {
+			case tc.old:
+			case f.Function == own:
+				f.Caller = "example.com/x/search.rank"
+			case f.Function == gc || f.Function == kernel:
+				f.Kind = owner.Kind(f.Function)
+			}
+		}
+		r := Find([]api.HistoryMinute{minute(0, 60, 5, nil), minute(1, 60, 5, nil), m}, 1)
+		if len(r.Minutes) != 1 || r.Minutes[0].Cause == nil || *r.Minutes[0].Cause != tc.want {
+			t.Errorf("%s: %+v, want %+v", tc.name, r.Minutes[0].Cause, tc.want)
+		}
 	}
 }
 

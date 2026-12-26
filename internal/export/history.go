@@ -357,14 +357,31 @@ func (m *minute) finish() api.HistoryMinute {
 		}
 	}
 	programs := owner.LearnAll(stacks)
-	joules := map[[2]string]float64{}
+	functions := map[[2]string]*api.HistoryFunction{}
+	callers := map[*api.HistoryFunction]map[string]float64{} // joules by caller
 	for _, s := range stacks {
-		function, _, _ := programs[s.Comm].Of(s.Frames)
-		joules[[2]string{s.Comm, function}] += s.EnergyJ
+		function, caller, own := programs[s.Comm].Of(s.Frames)
+		key := [2]string{s.Comm, function}
+		f := functions[key]
+		if f == nil {
+			f = &api.HistoryFunction{Comm: s.Comm, Function: function}
+			if !own {
+				f.Kind = owner.Kind(function)
+			}
+			functions[key], callers[f] = f, map[string]float64{}
+		}
+		f.EnergyJ += s.EnergyJ
+		callers[f][caller] += s.EnergyJ
 	}
 	m.summary.Functions = []api.HistoryFunction{}
-	for f, j := range joules {
-		m.summary.Functions = append(m.summary.Functions, api.HistoryFunction{Comm: f[0], Function: f[1], EnergyJ: j})
+	for _, f := range functions {
+		most := 0.0
+		for caller, j := range callers[f] {
+			if j > most || j == most && caller < f.Caller {
+				f.Caller, most = caller, j
+			}
+		}
+		m.summary.Functions = append(m.summary.Functions, *f)
 	}
 	slices.SortFunc(m.summary.Functions, func(a, b api.HistoryFunction) int {
 		return cmp.Or(cmp.Compare(b.EnergyJ, a.EnergyJ), cmp.Compare(a.Comm, b.Comm), cmp.Compare(a.Function, b.Function))

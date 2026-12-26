@@ -379,7 +379,8 @@ func TestJSONKeysPinned(t *testing.T) {
 		},
 		api.PathHistory + "?from=2026-12-04T10:00:00Z&to=2026-12-04T11:00:00Z": {
 			"from", "minutes", "minutes[].active_j", "minutes[].from", "minutes[].functions", "minutes[].functions[].comm",
-			"minutes[].functions[].energy_j", "minutes[].functions[].function", "minutes[].package_j", "minutes[].peak_watts",
+			"minutes[].functions[].caller", "minutes[].functions[].energy_j", "minutes[].functions[].function", "minutes[].functions[].kind",
+			"minutes[].package_j", "minutes[].peak_watts",
 			"minutes[].seconds", "minutes[].to", "to", "unreadable",
 		},
 	}

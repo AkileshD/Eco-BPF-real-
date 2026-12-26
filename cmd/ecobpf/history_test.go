@@ -63,14 +63,16 @@ func TestPrintHistory(t *testing.T) {
 	at := time.Date(2027, 2, 13, 7, 34, 0, 0, time.Local)
 	r := spike.Report{Seconds: 7200, Usual: spike.Minute{From: at.Add(-time.Hour), To: at.Add(-59 * time.Minute), Watts: 5}, Minutes: []spike.Minute{
 		{From: at, To: at.Add(45*time.Second + 3*time.Millisecond), Watts: 12, PeakWatts: 14.5, Cause: &spike.Cause{Comm: "oncampus", Function: "search.rankNaive", Watts: 7.5}},
-		{From: at.Add(time.Hour), To: at.Add(61 * time.Minute), Watts: 9, PeakWatts: 9},
+		{From: at.Add(time.Hour), To: at.Add(61 * time.Minute), Watts: 9, PeakWatts: 9, Cause: &spike.Cause{Comm: "oncampus", Function: "search.Tokenize", Caller: "search.rankNaive", Watts: 5, UsualWatts: 1}},
+		{From: at.Add(2 * time.Hour), To: at.Add(121 * time.Minute), Watts: 8, PeakWatts: 8},
 	}}
 	var out strings.Builder
 	printHistory(&out, r, 24*time.Hour)
 	for _, want := range []string{
 		"The last 24h0m0s: 120 minutes recorded, usually 5.0 W.\nThe highest minutes, at least 10% above that.",
 		"2027-02-13 07:34:00  12.0 W  14.5 W   search.rankNaive (oncampus): 7.5 W, usually 0.0 W\n",
-		"2027-02-13 08:34:00  9.0 W   9.0 W    -\n",
+		"2027-02-13 08:34:00  9.0 W   9.0 W    search.Tokenize, called by search.rankNaive (oncampus): 5.0 W, usually 1.0 W\n",
+		"2027-02-13 09:34:00  8.0 W   8.0 W    -\n",
 		"  ecobpf record -from \"2027-02-13 06:34:00\" -for 1m0s usual.json\n  ecobpf record -from \"2027-02-13 07:34:00\" -for 45s spike.json\n  ecobpf compare",
 	} {
 		if !strings.Contains(out.String(), want) {
