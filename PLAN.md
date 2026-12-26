@@ -83,7 +83,7 @@ Added on 2026-12-23: the owner wants these built before February 13 too. Each is
 | S45 | K | Either | Idea 5 | Repeat V16 on a second Linux machine with RAPL: borrowed, or a rented bare-metal server. **The owner borrows one** (2026-12-26) | The same numbers as for the Victus, with committed logs | V16 |
 | S46 | U | Mac (done) | Idea 3 | Dashboard mockups with the owner, including the `status.json` question. The owner picked A, "Energy flows into code", on 2026-12-26 | The owner has approved one | — |
 | S47 | U | Mac (done) | Idea 3 | Build the approved mockup: A, "Energy flows into code" | Everything listed under "What exists today" in "Dashboard direction" still works, plus before/after and presentation mode; browser pass in both themes | V30 |
-| S48 | K | Mac | Idea 28 | Sample count (the owner's yes to part 1 of S27, 2026-12-26): each stack also counts its samples, and every per-function number gets its ±. The first half of the contract change in `docs/sampler-proposal.md` | The API, the CLI and the dashboard show the ±; in the cloud, two recordings of the same work differ by more than the ± for about 1 function in 20; the overhead is checked again on the Victus | V31 |
+| S48 | K | Mac (done) | Idea 28 | Sample count (the owner's yes to part 1 of S27, 2026-12-26): each stack also counts its samples, and every per-function number gets its ±. The first half of the contract change in `docs/sampler-proposal.md` | The API, the CLI and the dashboard show the ±; in the cloud, two recordings of the same work differ by more than the ± for about 1 function in 20; the overhead is checked again on the Victus | V31 |
 
 **Checkpoints** (proposal). 13 of the sessions before the rehearsal run on the Victus (S45 not counted), about two a week from now on. That is the tightest part, because the Victus has pushed no results yet.
 - **2027-01-08:** S14–S18 done, S27 answered, S28 recording history.
@@ -96,7 +96,7 @@ Added on 2026-12-23: the owner wants these built before February 13 too. Each is
 
 **No downloads without a clear yes** (the owner, 2026-12-26). Say first what it is, where it comes from, how big it is and how to remove it. Nothing may hog memory or fill the disk.
 
-**Mac order now:** S48, S34, S19, S31's Grafana page, S38, S40.
+**Mac order now:** S34, S19, S31's Grafana page, S38, S40.
 
 **Not on the road:** ideas 1, 8, 10, 14, 22 and 24–27 stay in the list below. The Advisor session in the table above is dashboard work, so it waits for the same go as S46.
 
