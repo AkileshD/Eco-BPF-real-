@@ -31,7 +31,7 @@ func (p *pipelineFlags) register(fl *flag.FlagSet) {
 	fl.IntVar(&p.freq, "freq", sampler.DefaultFreqHz, "samples per second per CPU")
 	fl.StringVar(&p.eventName, "event", "auto", "perf event: auto (cycles, fall back to cpu-clock), cycles or cpu-clock")
 	fl.Float64Var(&p.idleWatts, "idle-watts", -1, "idle power in watts (default: from the calibration file, see ecobpf calibrate)")
-	fl.StringVar(&p.workload, "mock-workload", workloadSmall, "fake workload when -mock-watts runs without eBPF (dev only): small or heavy\n(heavy: 40 processes, ~1,500 functions, 5,000 stacks, for dashboard stress tests)")
+	fl.StringVar(&p.workload, "mock-workload", workloadSmall, "fake workload when -mock-watts runs without eBPF: small, heavy or campus\n(heavy: 40 processes, ~1,500 functions, 5,000 stacks, for dashboard stress tests)\n(campus: a made-up college server that fills every page of the dashboard; use it with\n-mock-watts 15.6 -idle-watts 3.6, and with -history for a made-up past of two days)")
 	fl.StringVar(&p.calib, "calibration", "", "calibration file to read the idle baseline from\n(default $XDG_CONFIG_HOME or ~/.config, then ecobpf/calibration.json)")
 }
 
@@ -42,8 +42,8 @@ func (p *pipelineFlags) validate() error {
 	if p.freq < 1 {
 		return errors.New("-freq must be >= 1")
 	}
-	if p.workload != workloadSmall && p.workload != workloadHeavy {
-		return fmt.Errorf("-mock-workload %q: want %s or %s", p.workload, workloadSmall, workloadHeavy)
+	if w := p.workload; w != workloadSmall && w != workloadHeavy && w != workloadCampus {
+		return fmt.Errorf("-mock-workload %q: want %s, %s or %s", w, workloadSmall, workloadHeavy, workloadCampus)
 	}
 	var err error
 	p.event, err = sampler.ParseEvent(p.eventName)
@@ -82,7 +82,12 @@ func openPipeline(f pipelineFlags, stderr io.Writer) (*pipeline, error) {
 	if err != nil {
 		return nil, err
 	}
-	p.m, p.source, err = openEnergyMeter(&f.sf)
+	if d, ok := p.s.(*campusDay); ok { // its power follows its load
+		p.source = d.power.Name()
+		p.m, err = rapl.NewMeter(d.power, nil, f.sf.maxWatts)
+	} else {
+		p.m, p.source, err = openEnergyMeter(&f.sf)
+	}
 	if err == nil {
 		_, err = p.s.Read()
 	}

@@ -12,8 +12,9 @@ import (
 
 // Mock workloads for -mock-workload (with -mock-watts, where there is no eBPF).
 const (
-	workloadSmall = "small" // 2 processes, 8 functions: the default
-	workloadHeavy = "heavy" // 40 processes, ~1,500 functions, 5,000 stacks: dashboard stress
+	workloadSmall  = "small"  // 2 processes, 8 functions: the default
+	workloadHeavy  = "heavy"  // 40 processes, ~1,500 functions, 5,000 stacks: dashboard stress
+	workloadCampus = "campus" // a college server with a past of two days: see campusDay
 )
 
 // mockWorkloadOf returns the named fake workload.

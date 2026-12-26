@@ -115,6 +115,12 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 				fmt.Fprintf(stderr, "ecobpf serve: history: %v\n", err)
 			}
 		}()
+		if d, ok := p.s.(*campusDay); ok && history.Health().Minutes == 0 {
+			fmt.Fprintf(stdout, "# writing a made-up past of %v (mock)\n", campusPast)
+			if err := d.remember(history, d.began.Add(-campusPast), d.began); err != nil {
+				return fail(stderr, "serve", fmt.Errorf("history: %w", err))
+			}
+		}
 	}
 
 	ln, err := net.Listen("tcp", o.addr)
@@ -157,7 +163,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	served := make(chan error, 1)
 	go func() { served <- hs.Serve(ln) }()
 
-	fmt.Fprintf(stdout, "# serving http://%s%s/ (intervals, functions, processes, services, flame, endpoints, health)\n", ln.Addr(), api.Version)
+	fmt.Fprintf(stdout, "# serving http://%s%s/ (intervals, functions, processes, services, flow, flame, endpoints, health, history, programs, spikes, odd)\n", ln.Addr(), api.Version)
 	fmt.Fprintf(stdout, "# energy source %s, idle %.2f W (%s); event %s @ %d Hz on %d CPUs, interval %v, keep %d\n",
 		p.source, p.idleWatts, p.idleSource, p.s.Event(), o.freq, len(p.s.CPUs()), o.sf.interval, o.keep)
 	if history != nil {
