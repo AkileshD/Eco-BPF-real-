@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/compare"
+	"github.com/AkileshD/Eco-BPF-real-/internal/spike"
 )
 
 // The plan's check in small: after a restart, the function behind an earlier spike can
@@ -29,10 +30,10 @@ func TestHistoryAfterRestart(t *testing.T) {
 	r = startServe(t, "-idle-watts", "0", "-history", dir, "-history-mb", "3")
 	r.waitSeq(t, 1)
 	out, errOut, code := runCLI("history", "-agent", r.base+"/", "-window", "1h")
-	if code != 0 || !strings.Contains(out, "The last 1h0m0s: 0 minutes recorded, usually 20.0 W") || strings.Count(out, " W  ") < 2 {
+	if code != 0 || !strings.Contains(out, "The last 1h0m0s: 0 minutes recorded, usually 20.0 W.\nNo minute stands out") {
 		t.Errorf("history: exit %d\n%s%s", code, out, errOut)
 	}
-	if out, _, code := runCLI("history", "-agent", r.base, "-json"); code != 0 || !strings.HasPrefix(out, `{"seconds":1.`) || !strings.Contains(out, `"cause":null`) {
+	if out, _, code := runCLI("history", "-agent", r.base, "-json"); code != 0 || !strings.HasPrefix(out, `{"seconds":1.`) || !strings.Contains(out, `"minutes":[]`) {
 		t.Errorf("history -json: exit %d\n%s", code, out)
 	}
 	file := filepath.Join(t.TempDir(), "spike.json")
@@ -55,6 +56,26 @@ func TestHistoryAfterRestart(t *testing.T) {
 	}
 	if code := r.finish(t); code != 0 {
 		t.Errorf("serve exit %d\n%s", code, r.stderr)
+	}
+}
+
+func TestPrintHistory(t *testing.T) {
+	at := time.Date(2027, 2, 13, 7, 34, 0, 0, time.Local)
+	r := spike.Report{Seconds: 7200, Usual: spike.Minute{From: at.Add(-time.Hour), To: at.Add(-59 * time.Minute), Watts: 5}, Minutes: []spike.Minute{
+		{From: at, To: at.Add(45*time.Second + 3*time.Millisecond), Watts: 12, PeakWatts: 14.5, Cause: &spike.Cause{Comm: "oncampus", Function: "search.rankNaive", Watts: 7.5}},
+		{From: at.Add(time.Hour), To: at.Add(61 * time.Minute), Watts: 9, PeakWatts: 9},
+	}}
+	var out strings.Builder
+	printHistory(&out, r, 24*time.Hour)
+	for _, want := range []string{
+		"The last 24h0m0s: 120 minutes recorded, usually 5.0 W.\nThe highest minutes, at least 10% above that.",
+		"2027-02-13 07:34:00  12.0 W  14.5 W   search.rankNaive (oncampus): 7.5 W, usually 0.0 W\n",
+		"2027-02-13 08:34:00  9.0 W   9.0 W    -\n",
+		"  ecobpf record -from \"2027-02-13 06:34:00\" -for 1m0s usual.json\n  ecobpf record -from \"2027-02-13 07:34:00\" -for 45s spike.json\n  ecobpf compare",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("want %q in\n%s", want, out.String())
+		}
 	}
 }
 

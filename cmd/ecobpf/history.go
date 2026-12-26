@@ -54,11 +54,16 @@ func runHistory(args []string, stdout, stderr io.Writer) int {
 }
 
 func printHistory(w io.Writer, r spike.Report, window time.Duration) {
-	if len(r.Minutes) == 0 {
+	if r.Seconds == 0 {
 		fmt.Fprintf(w, "Nothing was saved in the last %v. A minute is saved when it is over.\n", window)
 		return
 	}
-	fmt.Fprintf(w, "The last %v: %.0f minutes recorded, usually %.1f W. Watts per function are ESTIMATED.\n\n", window, r.Seconds/60, r.Usual.Watts)
+	fmt.Fprintf(w, "The last %v: %.0f minutes recorded, usually %.1f W.\n", window, r.Seconds/60, r.Usual.Watts)
+	if len(r.Minutes) == 0 {
+		fmt.Fprintf(w, "No minute stands out: none used %.0f%% more than that.\n", 100*(spike.Above-1))
+		return
+	}
+	fmt.Fprintf(w, "The highest minutes, at least %.0f%% above that. Watts per function are ESTIMATED.\n\n", 100*(spike.Above-1))
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "Minute from\tPower\tHighest\tRose the most above its usual")
 	for _, m := range r.Minutes {
@@ -69,12 +74,14 @@ func printHistory(w io.Writer, r spike.Report, window time.Duration) {
 		fmt.Fprintf(tw, "%s\t%.1f W\t%.1f W\t%s\n", m.From.Local().Format(pastTime), m.Watts, m.PeakWatts, cause)
 	}
 	tw.Flush()
-	if top := r.Minutes[0]; top.Cause != nil {
-		fmt.Fprintln(w, "\nWhat did the first one do differently from a usual minute?")
-		fmt.Fprintf(w, "  ecobpf record -from %q -for 1m usual.json\n", r.Usual.From.Local().Format(pastTime))
-		fmt.Fprintf(w, "  ecobpf record -from %q -for 1m spike.json\n", top.From.Local().Format(pastTime))
-		fmt.Fprintln(w, "  ecobpf compare usual.json spike.json")
+	fmt.Fprintln(w, "\nWhat did the first one do differently from a usual minute?")
+	for _, m := range []struct {
+		file string
+		spike.Minute
+	}{{"usual.json", r.Usual}, {"spike.json", r.Minutes[0]}} {
+		fmt.Fprintf(w, "  ecobpf record -from %q -for %v %s\n", m.From.Local().Format(pastTime), m.To.Sub(m.From).Round(time.Second), m.file)
 	}
+	fmt.Fprintln(w, "  ecobpf compare usual.json spike.json")
 }
 
 // parsePast reads a time in the past: a clock time (the last time it was that late), or a

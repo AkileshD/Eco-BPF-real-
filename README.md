@@ -123,7 +123,7 @@ It is arithmetic on a profile: that part of the function's joules goes away, and
 The service also saves every interval on disk, in `/var/lib/ecobpf`. `ecobpf serve` does it with `-history FOLDER`. So you can still ask hours later, and after a restart:
 
 ```sh
-ecobpf history                                   # the last 24 h: the minutes with the most power, and the function behind each
+ecobpf history                                   # the last 24 h: the minutes far above the usual power, and the function behind each
 ecobpf record -from 07:34 -for 1m spike.json     # any time in the past, for compare, whatif and ghosts
 ```
 

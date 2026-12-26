@@ -23,34 +23,42 @@ func minute(n int, seconds, watts float64, functions map[string]float64) api.His
 func TestFind(t *testing.T) {
 	minutes := []api.HistoryMinute{
 		minute(0, 60, 5, map[string]float64{"example.com/x/search.rank": 0.5}),
-		minute(1, 60, 5.5, map[string]float64{"example.com/x/search.rank": 0.7}),
+		minute(1, 60, 5.2, map[string]float64{"example.com/x/search.rank": 0.7}),
 		minute(2, 60, 12, map[string]float64{"example.com/x/report.build": 7, "example.com/x/search.rank": 0.5}),
-		minute(3, 20, 7, map[string]float64{"example.com/x/search.rank": 2.6}), // a restart cut it short
-		minute(4, 60, 4, nil),
+		minute(3, 2, 40, map[string]float64{"example.com/x/search.rank": 35}), // a restart cut it short
+		minute(4, 60, 7, map[string]float64{"example.com/x/search.rank": 2.6}),
+		minute(5, 60, 4, nil),
 	}
 	r := Find(minutes, 3)
-	if r.Seconds != 260 || r.Usual.Watts != 5.5 || !r.Usual.From.Equal(minutes[1].From) || r.Usual.Cause != nil {
+	if r.Seconds != 302 || r.Usual.Watts != 5.2 || !r.Usual.From.Equal(minutes[1].From) || r.Usual.Cause != nil {
 		t.Errorf("usual: %+v over %v s", r.Usual, r.Seconds)
 	}
-	if len(r.Minutes) != 3 || !r.Minutes[0].From.Equal(minutes[2].From) || !r.Minutes[1].From.Equal(minutes[3].From) || r.Minutes[2] != r.Usual {
-		t.Fatalf("minutes: %+v", r.Minutes)
+	if len(r.Minutes) != 2 || !r.Minutes[0].From.Equal(minutes[2].From) || !r.Minutes[1].From.Equal(minutes[4].From) {
+		t.Fatalf("spikes: %+v", r.Minutes)
 	}
-	// The steady function used more than the spike's in no minute's rise, only in total.
+	// search.rank and steady use power in the highest minute too, as always.
 	if c := r.Minutes[0].Cause; c == nil || *c != (Cause{"app", "report.build", 7, 0}) || r.Minutes[0].PeakWatts != 13 {
 		t.Errorf("the highest: %+v, cause %+v", r.Minutes[0], c)
 	}
 	if c := r.Minutes[1].Cause; c == nil || c.Function != "search.rank" || c.UsualWatts != 0.5 {
 		t.Errorf("the second: %+v", c)
 	}
+	if one := Find(minutes, 1); len(one.Minutes) != 1 || one.Minutes[0].Watts != 12 {
+		t.Errorf("only one asked for: %+v", one.Minutes)
+	}
 }
 
-func TestFindLittle(t *testing.T) {
+func TestFindNothing(t *testing.T) {
 	if r := Find(nil, 5); r.Minutes == nil || len(r.Minutes) != 0 || r.Seconds != 0 {
 		t.Errorf("nothing saved: %+v", r)
 	}
-	one := []api.HistoryMinute{minute(0, 60, 5, nil), {}} // the second holds no time at all
-	if r := Find(one, 5); len(r.Minutes) != 1 || r.Minutes[0].Cause != nil || r.Usual.Watts != 5 {
-		t.Errorf("one minute has nothing to compare with: %+v", r)
+	flat := []api.HistoryMinute{minute(0, 60, 5, nil), {}, minute(1, 60, 5.4, nil), minute(2, 60, 5.3, nil)} // the second holds no time at all
+	if r := Find(flat, 5); len(r.Minutes) != 0 || r.Usual.Watts != 5.3 || r.Seconds != 180 {
+		t.Errorf("no minute stands out: %+v", r)
+	}
+	// Power went up, but no function was sampled more.
+	if r := Find([]api.HistoryMinute{minute(0, 60, 5, nil), minute(1, 60, 9, nil), minute(2, 60, 5, nil)}, 5); len(r.Minutes) != 1 || r.Minutes[0].Cause != nil {
+		t.Errorf("a spike without a cause: %+v", r)
 	}
 }
 
