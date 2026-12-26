@@ -17,6 +17,7 @@
 #   sudo scripts/victus.sh V27         # the agent itself in a container (~1 min; needs `make image`)
 #   sudo env "PATH=$PATH" scripts/victus.sh V29   # energy git blame: ten commits, one wastes energy (~17 min; needs your Go)
 #   sudo scripts/victus.sh V30         # what the dashboard asks for, then look at it in a browser (~2 min)
+#   sudo scripts/victus.sh V31         # the same work 30 times: are the values inside their ± (~2.5 min)
 #   sudo scripts/victus.sh V2 V4       # any subset, in the order given
 #
 # Every command's output goes to victus/results/<UTC time>-<commit>/, plus summary.md:
@@ -602,6 +603,27 @@ V30() { # the dashboard: what it asks the API for, with On Campus under load, an
 	record V30 "$($CHECK dashboard "$OUT")"
 }
 
+V31() { # the ±: 30 looks at work that never changes, and On Campus recorded twice without a change
+	local lg i t0
+	at() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
+	serve_up v31-serve.txt
+	start_bg v31-busyloop.txt bin/busyloop -spread -duration 68s
+	lg=$LAST
+	sleep 4
+	t0=$(date +%s)
+	wait "$lg" 2>/dev/null
+	for i in $(seq 0 29); do
+		curl -s "$API/functions?n=0&from=$(at $((t0 + 2 * i)))&to=$(at $((t0 + 2 * i + 2)))" >"$OUT/v31-$(printf %02d "$i").json"
+	done
+	oncampus_up v31-oncampus.txt
+	start_bg v31-loadgen.txt bin/loadgen -duration 50s -rate 40 -users 16
+	sleep 5
+	for i in 1 2; do bin/ecobpf record -for 20s "$OUT/v31-run$i.json" >>"$OUT/v31-record.txt" 2>&1; done
+	bin/ecobpf compare -comm oncampus -rps 40,40 -n 1000 "$OUT/v31-run1.json" "$OUT/v31-run2.json" >"$OUT/v31-compare.txt" 2>&1
+	stop "$OC" "$SV"
+	record V31 "$($CHECK chance "$OUT")"
+}
+
 V10() { record V10 $'CHECK	that dashboard is gone, V30 checks the new one: victus/tasks/V30-dashboard.md'; }
 V13() { record V13 $'CHECK	that dashboard is gone, V30 checks the new one: victus/tasks/V30-dashboard.md'; }
 V15() { record V15 $'CHECK	needs a browser, only steps 1 and 6: victus/tasks/V15-usability.md (the rest is in V30)'; }
@@ -735,7 +757,7 @@ V22() { # the check: the same pairs at the same request rate, and what RAPL show
 }
 # ---- run ----
 for t in $TASKS; do
-	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 to V27, V29, V30; V16 and V28 are done by hand)"
+	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 to V27, V29 to V31; V16 and V28 are done by hand)"
 done
 {
 	echo "# Victus run $(date -u +%Y-%m-%dT%H:%M:%SZ), commit $COMMIT"

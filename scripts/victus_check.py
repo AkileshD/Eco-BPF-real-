@@ -646,6 +646,11 @@ def cmd_install(out):
 
 # ---- V19: before/after ----
 
+def table_rows(text):
+    """The rows of `ecobpf compare`: (change, before, after, name). The ± is left out."""
+    return re.findall(r"^ *([+-]?[0-9.]+)(?: +[0-9.]+)? +([0-9.]+|-) +([0-9.]+|-)  (\S.*)$", text, re.M)
+
+
 def cmd_compare(out, rate=40.0):
     """compare's numbers, computed again from the two recorded files, and a race of the same pair."""
     v = Verdict()
@@ -659,8 +664,7 @@ def cmd_compare(out, rate=40.0):
         return 1000 * j / span(run["flame"]["window"]) / rate
 
     want = [per_request(r) for r in runs]
-    rows = [(m[0], m[1], m[2], m[3]) for m in
-            re.findall(r"^ *([+-]?[0-9.]+) +([0-9.]+|-) +([0-9.]+|-)  (\S.*)$", read(out + "/v19-compare.txt"), re.M)]
+    rows = table_rows(read(out + "/v19-compare.txt"))
     if not v.need(len(rows) > 2 and rows[-1][3] == "total", "compare printed no table (see v19-compare.txt)"):
         return v
     num = lambda x: 0.0 if x == "-" else float(x)
@@ -671,9 +675,9 @@ def cmd_compare(out, rate=40.0):
     v.need(abs(off) <= 0.01 * len(rows) + 0.01, "the rows add up to %.2f more than the total change" % off)
     v.need(num(total[2]) < num(total[1]), "Optimized used more than Naive: %s, then %s mJ per request" % (total[1], total[2]))
     v.note("%s mJ per request with Naive, %s with Optimized" % (total[1], total[2]))
-    gone = [r[3] for r in rows if r[2] == "-" and "search.rankNaive" in r[3]]
-    new = [r[3] for r in rows if r[1] == "-" and r[3].startswith("search.rankOptimized")]
-    v.need(gone and new, "the list does not show rankNaive gone and rankOptimized new")
+    v.need(any(r[2] == "-" and "search.rankNaive" in r[3] for r in rows), "the list does not show that rankNaive is gone")
+    # Optimized does so little that it can be one of the "other functions", within its ±.
+    v.need(per_request(runs[1], "search.rankOptimized") > 0, "no rankOptimized in the second recording")
     svg = read(out + "/v19.svg")
     v.need("search.rankNaive" in svg and svg.rstrip().endswith("</svg>"), "no flamegraphs in v19.svg")
 
@@ -950,13 +954,46 @@ def cmd_dashboard(out):
     return v
 
 
+# ---- V31: the ± ----
+
+def cmd_chance(out):
+    """30 looks at the busyloop's six functions, whose work never changes: about 19 of 20
+    values have to be inside their ± around the average. Then On Campus, recorded twice without
+    a change: how much of what differs is more than chance. That is the load, no error."""
+    v = Verdict()
+    looks = [load(out + "/v31-%02d.json" % i) for i in range(30)]
+    if not v.need(all(a and a["window"]["samples"] for a in looks), "a look without samples"):
+        return v
+    outside, count = 0, 0
+    for part in range(1, 7):
+        seen = []  # by look: the function's share of the energy, and the ± of that, in percent
+        for a in looks:
+            all_j = (a["window"]["active_j"] - a["window"]["unattributed_j"]) / 100
+            seen += [(f["self_j"] / all_j, f["self_margin_j"] / all_j) for f in a["functions"] if f["comm"] == "busyloop" and f["function"] == "main.part%d" % part]
+        if not v.need(len(seen) >= 28, "main.part%d is in %d of 30 looks" % (part, len(seen))):
+            continue
+        mean = sum(x[0] for x in seen) / len(seen)
+        off = sum(abs(share - mean) > pm for share, pm in seen)
+        outside, count = outside + off, count + len(seen)
+        v.note("part%d %.1f%% ± %.1f%%, %d outside" % (part, mean, sum(x[1] for x in seen) / len(seen), off))
+    if count:  # 5% of 180 values are 9. More than 19 come by chance once in 1,000 runs
+        v.need(outside <= 0.105 * count, "%d of %d values are outside their ±, want about 1 in 20" % (outside, count))
+        v.note("%d of %d values outside their ± (%.1f%%, want about 5%%)" % (outside, count, 100.0 * outside / count))
+    listed = [r for r in table_rows(read(out + "/v31-compare.txt")) if r[3] != "total"]
+    rest = [int(m.group(1)) for m in (re.match(r"(\d+) other function", r[3]) for r in listed) if m]
+    if v.need(listed, "no comparison of the two recordings (see v31-compare.txt)"):
+        more = len(listed) - len(rest)
+        v.note("On Campus recorded twice: %d of %d functions differ by more than their ±" % (more, more + sum(rest)))
+    return v
+
+
 COMMANDS = {
     "doctor": cmd_doctor, "power": cmd_power, "calibrate": cmd_calibrate, "sampler": cmd_sampler, "top": cmd_top,
     "energy": cmd_energy, "frames": cmd_frames, "serve": cmd_serve, "race": cmd_race, "loadgen": cmd_loadgen,
     "config": cmd_config, "endpoints": cmd_endpoints, "caddy": cmd_caddy, "install": cmd_install, "compare": cmd_compare,
     "ghosts": cmd_ghosts, "served": cmd_served, "cheaper": cmd_cheaper, "predictions": cmd_predictions,
     "predicted": cmd_predicted, "whatif-table": cmd_whatif_table, "whatif": cmd_whatif, "names": cmd_names,
-    "lab": cmd_lab, "services": cmd_services, "metrics": cmd_metrics, "blame": cmd_blame, "dashboard": cmd_dashboard,
+    "lab": cmd_lab, "services": cmd_services, "metrics": cmd_metrics, "blame": cmd_blame, "dashboard": cmd_dashboard, "chance": cmd_chance,
 }
 
 

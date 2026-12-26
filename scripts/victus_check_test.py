@@ -6,6 +6,7 @@ import io
 import gzip
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -368,6 +369,23 @@ class CheckTest(unittest.TestCase):
         self.assertResult(answer(lane=0), "FAIL", "no watts for the search")
         self.assertResult(answer(code="404"), "FAIL", "an answer is missing")
 
+    def test_chance(self):
+        def looks(off=0.0, every=2, parts=6, table="   +1.20  0.90    3.00   4.20  web.render\n   -0.10  0.80   10.00   9.90  41 other functions\n   +1.10  1.00   13.00  14.10  total\n"):
+            for i in range(30):
+                fs = [{"comm": "busyloop", "function": "main.part%d" % n, "self_j": n + (off if i % every == 0 else 0), "self_margin_j": 0.1} for n in range(1, parts + 1)]
+                self.f.put("v31-%02d.json" % i, json.dumps({"window": {"samples": 900, "active_j": 101, "unattributed_j": 1}, "functions": fs}))
+            self.f.put("v31-compare.txt", "all of it\n\n   CHANGE     ±  BEFORE  AFTER  mJ per request, ESTIMATED\n" + table)
+            return vc.cmd_chance(self.f.dir)
+        self.assertResult(looks(), "PASS", "part6 6.0% ± 0.1%, 0 outside")
+        self.assertResult(looks(), "PASS", "0 of 180 values outside their ±")
+        self.assertResult(looks(), "PASS", "1 of 42 functions differ by more than their ±")
+        self.assertResult(looks(off=0.12, every=15), "PASS", "12 of 180 values outside")
+        self.assertResult(looks(off=0.5), "FAIL", "180 of 180 values are outside")
+        self.assertResult(looks(parts=5), "FAIL", "main.part6 is in 0 of 30 looks")
+        self.assertResult(looks(table=""), "FAIL", "no comparison")
+        self.f.put("v31-07.json", "{}")
+        self.assertResult(vc.cmd_chance(self.f.dir), "FAIL", "without samples")
+
     def test_names(self):
         def answers(redis, postgres):
             for comm, rows in (("redis-server", redis), ("postgres", postgres)):
@@ -418,7 +436,10 @@ class CheckTest(unittest.TestCase):
             ({"compare_txt": "ecobpf compare: no such file\n"}, "FAIL", "printed no table"),
             ({"compare_txt": table.replace("100.00  10.00  total", "120.00  10.00  total")}, "FAIL", "the file says 100.00"),
             ({"compare_txt": table.replace("  -90.00   90.00 ", "  -80.00   80.00 ")}, "FAIL", "the rows add up to 10.00 more"),
-            ({"compare_txt": table.replace("search.rankOptimized", "search.other")}, "FAIL", "rankOptimized new"),
+            ({"compare_txt": table.replace("search.rankOptimized, called by web.(*Server).search", "1 other function")}, "PASS", "naive 90 mJ here"),
+            ({"compare_txt": table.replace("search.rankNaive", "search.other")}, "FAIL", "that rankNaive is gone"),
+            ({"optimized_json": vc.read(os.path.join(self.f.dir, "v19-optimized.json")).replace("rankOptimized", "other")}, "FAIL", "no rankOptimized in the second"),
+            ({"compare_txt": re.sub(r"(?m)^( *[+-]?\d+\.\d\d) ", r"\1  2.50 ", table)}, "PASS", "naive 90 mJ here"),  # as it is with a ±
             ({"svg": "<svg>"}, "FAIL", "no flamegraphs"),
             ({"race_json": "{}"}, "FAIL", "no finished race"),
             ({"race_json": json.dumps({"compare": {"last": {"phases": [

@@ -3,13 +3,18 @@
 // `ecobpf top` against `perf top` (Victus task V5). Go keeps frame pointers by
 // default, so both tools can walk its stacks.
 //
-//	busyloop [-duration 0] [-unit 2000000]
+// With -spread it keeps every CPU busy with six functions of 1% to 45% instead. That work is
+// the same at any time, so whatever two looks at it differ by is chance (Victus task V31).
+//
+//	busyloop [-duration 0] [-unit 2000000] [-spread]
 package main
 
 import (
 	"flag"
 	"fmt"
+	"math/rand/v2"
 	"os"
+	"runtime"
 	"time"
 )
 
@@ -52,21 +57,83 @@ func round(unit int) {
 	sink += warm(warmShare * unit)
 }
 
+// spin is the same loop once more. It is compiled into the functions of parts, which the
+// agent sees as six different functions.
+func spin(n int) uint64 {
+	x := uint64(n)
+	for i := 0; i < n; i++ {
+		x = x*6364136223846793005 + 1442695040888963407
+	}
+	return x
+}
+
+//go:noinline
+func part1(n int) uint64 { return spin(n) }
+
+//go:noinline
+func part2(n int) uint64 { return spin(n) }
+
+//go:noinline
+func part3(n int) uint64 { return spin(n) }
+
+//go:noinline
+func part4(n int) uint64 { return spin(n) }
+
+//go:noinline
+func part5(n int) uint64 { return spin(n) }
+
+//go:noinline
+func part6(n int) uint64 { return spin(n) }
+
+// parts are the functions of -spread and their shares of the work, in percent.
+var parts = []struct {
+	run   func(int) uint64
+	share int
+}{{part1, 1}, {part2, 3}, {part3, 6}, {part4, 15}, {part5, 30}, {part6, 45}}
+
+// spread calls the parts in a random order, so that no pattern in it can fit the beat of the
+// samples. One call takes about 0.1 ms.
+func spread(r *rand.Rand, more func() bool) (sum uint64) {
+	for more() {
+		at := r.IntN(100)
+		for _, p := range parts {
+			if at -= p.share; at < 0 {
+				sum += p.run(100_000)
+				break
+			}
+		}
+	}
+	return sum
+}
+
 func main() {
 	duration := flag.Duration("duration", 0, "stop after this long (0 = run until killed)")
 	unit := flag.Int("unit", 2_000_000, "loop iterations per tenth of a round")
+	every := flag.Bool("spread", false, "keep every CPU busy, with six functions of 1% to 45%")
 	flag.Parse()
 	if *unit < 1 {
 		fmt.Fprintln(os.Stderr, "busyloop: -unit must be >= 1")
 		os.Exit(2)
 	}
-	fmt.Fprintf(os.Stderr, "busyloop pid %d: main.hot %d0%%, main.warm %d0%% of the work\n",
-		os.Getpid(), hotShare, warmShare)
 	var deadline time.Time
 	if *duration > 0 {
 		deadline = time.Now().Add(*duration)
 	}
-	for deadline.IsZero() || time.Now().Before(deadline) {
+	more := func() bool { return deadline.IsZero() || time.Now().Before(deadline) }
+	if *every {
+		fmt.Fprintf(os.Stderr, "busyloop pid %d: main.part1 to main.part6 on %d CPUs\n", os.Getpid(), runtime.GOMAXPROCS(0))
+		sums := make(chan uint64)
+		for i := range runtime.GOMAXPROCS(0) {
+			go func() { sums <- spread(rand.New(rand.NewPCG(uint64(i), 0)), more) }()
+		}
+		for range runtime.GOMAXPROCS(0) {
+			sink += <-sums
+		}
+		return
+	}
+	fmt.Fprintf(os.Stderr, "busyloop pid %d: main.hot %d0%%, main.warm %d0%% of the work\n",
+		os.Getpid(), hotShare, warmShare)
+	for more() {
 		round(*unit)
 	}
 	fmt.Println(sink != 0) // use sink
