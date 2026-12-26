@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: **S28** (its cloud proof is running) and **S29**: names for Redis and Postgres from separate debug files
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: **S28** (history on disk) and **S29** (names for Redis and Postgres). Both are built and pushed; the hour-long cloud proof of S28 and V23 of S29 ran on 2026-12-23 (runs 51291293088 and 51291292764, mock watts). Left: **(1)** S28 names Go's garbage collector as the cause of the test spike, not the program's own function (`search.Tokenize`, called by `search.rankNaive`). **(2)** S29: `scripts/debugfiles.sh` can't get the C library's names yet, which leaves Redis on Ubuntu 24.04 at 5.3% unnamed. **(3)** Then the log entries, decisions, backlog, the V23 note for the Victus and PLAN.md, and delete the branch `ci/probe`
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: internal/symbol/, scripts/victus.sh, scripts/victus_check.py, victus/tasks/V23-*, README.md
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: internal/spike/, internal/export/history.go, internal/api/api.go, cmd/ecobpf/history.go, scripts/debugfiles.sh, scripts/victus.sh, scripts/victus_check.py, victus/tasks/V23-*, README.md
 
 **Next session (Mac):** S28 (time machine), then S29, one at a time (PLAN.md → "Road to 2027-02-19"). S34, S35 and S41–S43 wait for the owner's answers in `docs/sampler-proposal.md` (S27). No mockups and no dashboard code until the owner says so; the terminal view (S19) and the Ollama Advisor wait with them.
 
