@@ -25,7 +25,7 @@ It takes about 15 minutes. Stop the agent at the end. If the Mac is not there, r
 
 Pass when:
 - For at least one function there is a table with the joules per request before and after, and "It answers the pages we compared in the same way."
-- `-source` is not mock: the text has no line about mock watts.
+- The joules are real: the text has no line about mock watts.
 - After the last answer, `ollama ps` on the Mac shows no model.
 
 A suggestion that does not help is a result too: write it down. If no suggestion works, that is also a result: copy the last lines of the `-talk.txt` file.

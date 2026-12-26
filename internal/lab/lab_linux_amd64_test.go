@@ -105,7 +105,7 @@ func TestLab(t *testing.T) {
 			})
 		}
 	})
-	if left, _ := filepath.Glob(filepath.Join(folder, "run-*")); len(left) != 0 {
+	if left, _ := filepath.Glob(folder + ".out/run-*"); len(left) != 0 {
 		t.Errorf("left behind: %v", left)
 	}
 	if !slices.Equal(changed, []string{naive}) {

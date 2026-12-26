@@ -156,8 +156,9 @@ func Build(ctx context.Context, folder, cache string) (string, error) {
 	if err := json.Unmarshal(out, &env); err != nil {
 		return "", err
 	}
-	// A folder of its own, so that the program can later read itself but not the source.
-	bin, tmp := filepath.Join(folder, "bin"), filepath.Join(folder, "tmp")
+	// Next to the source and not in it: the program can read itself but not the source, and
+	// the copy stays as it was for the next patch.
+	bin, tmp := filepath.Join(folder+".out", "bin"), filepath.Join(folder+".out", "tmp")
 	for _, d := range []string{bin, tmp, cache} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return "", err
