@@ -1,17 +1,17 @@
 # Proposal: what else the sampler could record
 
-_S27, 2026-12-23 (Mac). Nothing here is built. It waits for the owner's answers; one line is enough, such as "1 yes, 2 yes, 3 yes, 4 later, 5 later, 6 no"._
+_S27, 2026-12-23 (Mac). The owner answered on 2026-12-26 (last column). Part 1 is S48, part 2 is S34._
 
 Six ideas on the list need more than the sampler records today. Together they need **one** change to the data contract: a sample can also say for whom the work was done, and each stack gets three more counters. CPU cycles stay the only thing that splits the joules, so the parts still add up to the active energy. Everything except part 1 is off until someone switches it on.
 
 | | Part | What you would see | I suggest | Your answer |
 |---|---|---|---|---|
-| 1 | **Sample count** (idea 28) | `4.2 ± 0.3 J` instead of `4.2 J` | **Yes.** One more counter, and it shows when a difference is only chance | |
-| 2 | **Request tags** (idea 23, S34) | Caddy's joules by site and path, without changing Caddy | **Yes.** It fits the theme best: "a server you didn't build" | |
-| 3 | **Request X-ray** (idea 23, S35) | When during a request the energy goes, and how much after the answer | **Yes,** once 2 works | |
-| 4 | **Query to caller** (idea 17, S41) | Postgres's joules charged to the app function that sent the query | **Later,** after 2 | |
-| 5 | **Cache misses** (idea 19, S43) | Why a function costs more next to a noisy neighbour | **Later.** The extra joules show without it; this adds the reason. Only on the Victus | |
-| 6 | **Wake-ups** (idea 18, S42) | Who keeps waking an idle CPU | **Last, or no.** In a Go program it finds the program, not the function | |
+| 1 | **Sample count** (idea 28) | `4.2 ± 0.3 J` instead of `4.2 J` | **Yes.** One more counter, and it shows when a difference is only chance | **Yes** |
+| 2 | **Request tags** (idea 23, S34) | Caddy's joules by site and path, without changing Caddy | **Yes.** It fits the theme best: "a server you didn't build" | **Yes** |
+| 3 | **Request X-ray** (idea 23, S35) | When during a request the energy goes, and how much after the answer | **Yes,** once 2 works | Asked again once 2 works |
+| 4 | **Query to caller** (idea 17, S41) | Postgres's joules charged to the app function that sent the query | **Later,** after 2 | Not now |
+| 5 | **Cache misses** (idea 19, S43) | Why a function costs more next to a noisy neighbour | **Later.** The extra joules show without it; this adds the reason. Only on the Victus | Not now |
+| 6 | **Wake-ups** (idea 18, S42) | Who keeps waking an idle CPU | **Last, or no.** In a Go program it finds the program, not the function | Not now |
 
 A "no" takes that part's fields out of the change below.
 

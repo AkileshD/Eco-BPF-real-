@@ -6,7 +6,7 @@
 
 **Files held** _(paths this machine is changing right now; the Victus must not touch them)_: none
 
-**Next session (Mac):** nothing on the road is left for the Mac that needs no answer. Waiting for the owner: `docs/sampler-proposal.md` (S27) for S34, S35 and S41–S43, the model for S40, the runner for S38, the second machine for S45, S31's Grafana page, the terminal view (S19, S21), a public download and image, and the font file of S47. S44 needs data from the Victus.
+**Next session (Mac):** S48, the sample count and the ± (part 1 of `docs/sampler-proposal.md`). Then S34, S19, S31's Grafana page, S38, S40. The owner's answers of 2026-12-26 are in `state/decisions.md`.
 
 **Notes for the Victus (2026-12-23):** your next sessions are S14 and S15 (PLAN.md → "Road to 2027-02-19"). 13 sessions there run on the Victus before 2027-02-13, about two a week.
 1. **Before the next reboot,** copy V16's raw data out of `/tmp`: `bl*.json`, `bl*.perf`, `p2.json`, `p2.turbo`, `p2.err`. V16 saves only the summaries of P1 and P2 in `victus/results/`.

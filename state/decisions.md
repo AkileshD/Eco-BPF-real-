@@ -2,6 +2,12 @@
 
 Both machines add decisions here: one bullet per decision, `- YYYY-MM-DD (<session>, <machine>): ...`, inserted right under this header. Git merges this file with the `union` driver (`.gitattributes`), so two machines adding at the same time never conflict; after a pull, re-sort if two new bullets landed in the wrong order. Locked decisions are in CLAUDE.md and need the owner's OK to change.
 
+- 2026-12-26 (owner): **The sampler learns two new things:** how many samples each stack has (a ± for every number, S48), and which request a sample served (S34). The X-ray is asked again once tags work. Query to caller, cache misses and wake-ups: not now.
+- 2026-12-26 (owner): **No downloads without a clear yes,** with what it is, where from, how big, and how to remove it. Nothing may hog memory or fill the disk. The font of S47 stays out.
+- 2026-12-26 (owner): **On the Victus, a run counts only when its results are committed and pushed** (VICTUS.md, "MANDATORY").
+- 2026-12-26 (owner): **S40's AI is a model that is already on the Mac** (Ollama). To keep memory free, the small one is the default, and it is unloaded right after each answer.
+- 2026-12-26 (owner): **The pull request check runs in the cloud** and compares processor time, so nothing from GitHub starts programs on the Victus. S19 is a simple terminal view without a library, S21 is dropped, and the multi-server page is a Grafana page.
+- 2026-12-26 (owner): **No public download, image or licence** until the Victus has confirmed the numbers. For S45 the owner borrows a second machine.
 - 2026-12-26 (S47, Mac): **Every page of the dashboard is a function from data to a picture,** and a small `patch()` of our own changes only what differs on the screen. That needs no framework, and node can draw every page in a test without a browser.
 - 2026-12-26 (S47, Mac): **The agent adds up the flow (`/flow`), the browser works out the what-if.** The flow needs every stack, which is too much to send each second. The what-if is one multiplication and has to follow the hand.
 - 2026-12-26 (S47, Mac): **Results of lab mode and `blame.py` are files that the browser opens.** The agent runs as root, and it should not read folders because a web page asks for it. The browser keeps a small summary for itself.
