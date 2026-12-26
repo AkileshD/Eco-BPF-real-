@@ -2,6 +2,8 @@
 
 Both machines add decisions here: one bullet per decision, `- YYYY-MM-DD (<session>, <machine>): ...`, inserted right under this header. Git merges this file with the `union` driver (`.gitattributes`), so two machines adding at the same time never conflict; after a pull, re-sort if two new bullets landed in the wrong order. Locked decisions are in CLAUDE.md and need the owner's OK to change.
 
+- 2026-12-26 (S32, Mac): **The agent's container is privileged.** Without that, containerd and Docker hide the energy counter (`/sys/class/powercap`), and the agent could not read other programs' files. It is started by hand by whoever runs the cluster, and it does not use the Kubernetes API.
+- 2026-12-26 (S32, Mac): **Function names are kept packed** (`internal/symbol/table.go`), not in Go's own `gosym.Table`. That one holds all line numbers too, and we never show a line number.
 - 2026-12-26 (S31, Mac): **`/metrics` names only what uses the most.** Prometheus keeps a series for every name it ever saw, and a server runs thousands of functions. Picking once a minute, and keeping a picked name for ten minutes, keeps the graphs free of holes. There are no process numbers in it, because they never come back.
 - 2026-12-26 (S31, Mac): **Other machines can read the metrics without the API** (`-metrics-addr`). The API and the dashboard show every process and stack, so they stay on loopback by default.
 - 2026-12-26 (S30, Mac): **Names come from files, not from a daemon's socket.** Docker's socket would give the agent control over every container, and Kubernetes' API needs a login. The price: a container that is gone within a second or so stays unnamed and counts as `[unknown]`.

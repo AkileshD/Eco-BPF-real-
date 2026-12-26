@@ -285,16 +285,18 @@ class CheckTest(unittest.TestCase):
         rows = [row("ecobpf-v25.service", "systemd", 9), row("ecobpf-v25-box", "container", 8), row("cron.service", "systemd", 3)]
         window = {"shown_j": 20, "active_j": 21, "unattributed_j": 1}
         hot = [{"function": "main.hot", "self_j": 7}, {"function": "main.warm", "self_j": 3}]
-        def answer(rows, functions=hot):
+        def answer(rows, functions=hot, idle=2.5):
             self.f.put("v25-services.json", json.dumps({"window": window, "services": rows}))
             self.f.put("v25-box.json", json.dumps({"functions": functions}))
-            return vc.cmd_services(self.f.dir)
+            self.f.put("v25-health.json", json.dumps({"source": "package-0", "idle_watts": idle, "idle_source": "/etc/ecobpf/calibration.json"}))
+            return vc.cmd_services(self.f.dir, "v25")
         self.assertResult(answer(rows), "PASS", "ecobpf-v25-box: 8.00 J (40.0%)")
         self.assertResult(answer(rows[:1] + rows[2:]), "FAIL", "no container called ecobpf-v25-box")
         self.assertResult(answer(rows[:2]), "FAIL", "add up to 17.000000 J, active energy is 21")
         self.assertResult(answer([]), "FAIL", "no services")
         self.assertResult(answer(rows[:2] + [row("[unknown]", "", 3)]), "CHECK", "15.0% of the energy is in no service")
         self.assertResult(answer(rows, []), "FAIL", "main.hot has no share")
+        self.assertResult(answer(rows, idle=0), "FAIL", "found no calibration")
 
     def test_metrics(self):
         def page(name, seen, web, other, active=None, node="n1"):

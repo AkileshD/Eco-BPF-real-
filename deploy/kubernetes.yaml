@@ -1,0 +1,68 @@
+# EcoBPF on every node of a Kubernetes cluster:
+#
+#   kubectl apply -f deploy/kubernetes.yaml
+#
+# The image is not published yet: README.md ("On Kubernetes") says how to build it.
+#
+# The agent needs root on the node. It loads an eBPF program, reads the energy counter, and
+# reads other programs' files to name their functions. It changes none of that, never talks
+# to Kubernetes, and writes only to /var/lib/ecobpf (history) and /etc/ecobpf (calibration).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ecobpf
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: ecobpf
+  namespace: ecobpf
+spec:
+  selector:
+    matchLabels: {app: ecobpf}
+  template:
+    metadata:
+      labels: {app: ecobpf}
+      annotations: # many Prometheus setups find pods by these
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9464"
+    spec:
+      hostPID: true # the sampler counts in the node's process numbers
+      automountServiceAccountToken: false
+      nodeSelector: {kubernetes.io/os: linux, kubernetes.io/arch: amd64}
+      tolerations: [{operator: Exists}] # the control plane's nodes too
+      containers:
+        - name: ecobpf
+          image: ecobpf:dev
+          imagePullPolicy: IfNotPresent
+          args:
+            - serve
+            - -node=$(NODE)
+            - -calibration=/etc/ecobpf/calibration.json
+            - -history=/var/lib/ecobpf
+            - -metrics-addr=:9464 # only the metrics; for the rest: kubectl port-forward
+          env:
+            - name: NODE
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+            - {name: GOMEMLIMIT, value: 400MiB} # collect garbage more often before the limit below is reached
+          ports: [{name: metrics, containerPort: 9464}]
+          readinessProbe:
+            httpGet: {path: /metrics, port: metrics}
+          securityContext:
+            privileged: true # other containers can't see the energy counter
+            readOnlyRootFilesystem: true
+          resources:
+            requests: {cpu: 50m, memory: 100Mi}
+            limits: {memory: 500Mi}
+          volumeMounts:
+            - {name: cgroups, mountPath: /sys/fs/cgroup, readOnly: true}
+            - {name: pods, mountPath: /var/log/pods, readOnly: true} # the names of the folders are the names of the pods
+            - {name: calibration, mountPath: /etc/ecobpf}
+            - {name: history, mountPath: /var/lib/ecobpf}
+      volumes:
+        - {name: cgroups, hostPath: {path: /sys/fs/cgroup}}
+        - {name: pods, hostPath: {path: /var/log/pods}}
+        - {name: calibration, hostPath: {path: /etc/ecobpf, type: DirectoryOrCreate}}
+        - {name: history, hostPath: {path: /var/lib/ecobpf, type: DirectoryOrCreate}}

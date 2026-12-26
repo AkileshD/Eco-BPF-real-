@@ -10,7 +10,7 @@ GOMIN   := $(shell awk '/^go /{print $$2; exit}' go.mod)
 # Cross-build targets that must always compile (see CLAUDE.md).
 TARGETS := linux/amd64 darwin/arm64 darwin/amd64
 
-.PHONY: all check fmt fmt-check vet test test-min build busyloop demo loadgen lab cross generate generate-docker bpf-check doctor victus dev clean
+.PHONY: all check fmt fmt-check vet test test-min build busyloop demo loadgen lab image cross generate generate-docker bpf-check doctor victus dev clean
 
 all: build
 
@@ -58,6 +58,13 @@ loadgen:
 # Lab mode (S39): races a patched copy of On Campus in a sandbox. Never run it as root.
 lab:
 	$(GO) build -o bin/ecobpf-lab ./cmd/ecobpf-lab
+
+# The agent as a container image, ecobpf:dev (S32). Nothing publishes it. With Podman, or
+# with Docker as root: make image DOCKER="sudo podman".
+DOCKER ?= docker
+image:
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -o bin/image/ecobpf $(CMD)
+	$(DOCKER) build -q -t ecobpf:dev -f deploy/Dockerfile bin/image
 
 # Dev binaries outside the repo (default $TMPDIR/ecobpf-dev). With the repo under
 # ~/Desktop or ~/Documents, macOS asks for folder access whenever a freshly built binary

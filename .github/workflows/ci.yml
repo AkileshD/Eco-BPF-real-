@@ -124,6 +124,11 @@ jobs:
       - name: a systemd service and a container by name, and the Prometheus page (mock watts)
         continue-on-error: true
         run: sudo VICTUS_SELFTEST_MOCK_WATTS=20 scripts/victus.sh V25 V26
+      - name: the agent itself in a container (mock watts)
+        continue-on-error: true
+        run: |
+          make image
+          sudo VICTUS_SELFTEST_MOCK_WATTS=20 scripts/victus.sh V27
       - name: lab mode, three patches (mock watts)
         continue-on-error: true
         run: |

@@ -32,7 +32,7 @@ func TestBinaryKnownFuncs(t *testing.T) {
 	for _, v := range variants {
 		t.Run(v.name, func(t *testing.T) {
 			b := loadFile(t, buildVariant(t, v.name))
-			if b.gotab == nil {
+			if len(b.golang.addr) == 0 {
 				t.Fatalf("%s: no Go table: %v", v.name, b)
 			}
 			for name, as := range expectedFuncs(t, v) {
@@ -106,7 +106,7 @@ func TestCodeBeforeGo(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			b.syms = nil // names must come from the pclntab
+			b.elf = table{} // names must come from the pclntab
 			for name, as := range expectedFuncs(t, v) {
 				for _, a := range []uint64{as[0], as[0] + as[1] - 1} {
 					if got, ok := b.Func(a); !ok || got != name {
@@ -139,7 +139,7 @@ func TestExternalLinker(t *testing.T) {
 				t.Errorf("the Go code starts at %#x, not after .text %#x: this test proves nothing", first, text.Addr)
 			}
 			b := loadFile(t, buildVariant(t, v.name))
-			b.syms = nil
+			b.elf = table{}
 			for name, as := range expectedFuncs(t, v) {
 				if got, ok := b.Func(as[0]); !ok || got != name {
 					t.Errorf("Func(%#x) = %q, %v; want %q", as[0], got, ok, name)
@@ -183,8 +183,16 @@ func TestStrippedKeepsLayout(t *testing.T) {
 
 // The ELF symbol table path alone (no pclntab) also resolves known functions.
 func TestBinaryELFSymbolsOnly(t *testing.T) {
-	b := loadFile(t, buildVariant(t, "exe"))
-	b.gotab = nil
+	f, err := elf.Open(buildVariant(t, "exe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	syms, err := f.Symbols()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &Binary{elf: newTable(functionSymbols(syms))}
 	for name, as := range expectedFuncs(t, variants[0]) {
 		if got, ok := b.Func(as[0] + 1); !ok || got != name {
 			t.Errorf("Func(%#x) = %q, %v; want %q", as[0]+1, got, ok, name)
@@ -214,17 +222,21 @@ func TestFunctionSymbols(t *testing.T) {
 		sym("asm_nosize", elf.STT_FUNC, 1, 0x2000, 0),
 		sym("asm_sized", elf.STT_FUNC, 1, 0x2000, 0x20), // sized beats sizeless
 		sym("memcpy", sttGNUIFunc, 1, 0x4000, 0x8),
+		sym("asm", elf.STT_FUNC, 1, 0x7000, 0), // runs up to the next one
+		sym("asm_last", elf.STT_FUNC, 1, 0x7100, 0),
 		sym("a_variable", elf.STT_OBJECT, 2, 0x5000, 8),
 		sym("printf", elf.STT_FUNC, elf.SHN_UNDEF, 0, 0),
 		sym("zero", elf.STT_FUNC, 1, 0, 4),
 		sym("", elf.STT_FUNC, 1, 0x6000, 4),
 	}
 	got := functionSymbols(in)
-	want := []elfSymbol{
+	want := []function{
 		{0x1000, 0x100, "main"},
 		{0x2000, 0x20, "asm_sized"},
 		{0x3000, 0x10, "later"},
 		{0x4000, 0x8, "memcpy"},
+		{0x7000, 0x100, "asm"},
+		{0x7100, 0, "asm_last"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %v, want %v", got, want)
@@ -236,12 +248,32 @@ func TestFunctionSymbols(t *testing.T) {
 	}
 }
 
-func TestLookupSymbol(t *testing.T) {
-	syms := []elfSymbol{
+// Loading a Go program keeps its names and little more. Kubernetes runs programs with
+// more than 100,000 functions, and keeping all of their pclntab took 500 MB (S32).
+func TestBinaryIsSmall(t *testing.T) {
+	path := buildVariant(t, "exe")
+	inUse := func() uint64 {
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return m.HeapAlloc
+	}
+	before := inUse()
+	b := loadFile(t, path)
+	after := inUse()
+	n := len(b.golang.addr) + len(b.elf.addr)
+	if kept := int(after - before); n < 1000 || kept > 150*n {
+		t.Errorf("%d functions need %d bytes, want at most 150 each", n, kept)
+	}
+	runtime.KeepAlive(b)
+}
+
+func TestTable(t *testing.T) {
+	tab := newTable([]function{
 		{0x1000, 0x100, "sized"},
 		{0x2000, 0, "nosize"},
 		{0x3000, 0x10, "last"},
-	}
+	})
 	cases := []struct {
 		addr uint64
 		want string
@@ -258,13 +290,13 @@ func TestLookupSymbol(t *testing.T) {
 		{0xffff_ffff, "", false}, //
 	}
 	for _, c := range cases {
-		got, ok := lookupSymbol(syms, c.addr)
+		got, ok := tab.lookup(c.addr)
 		if got != c.want || ok != c.ok {
-			t.Errorf("lookupSymbol(%#x) = %q, %v; want %q, %v", c.addr, got, ok, c.want, c.ok)
+			t.Errorf("lookup(%#x) = %q, %v; want %q, %v", c.addr, got, ok, c.want, c.ok)
 		}
 	}
-	if _, ok := lookupSymbol(nil, 0x1000); ok {
-		t.Error("empty table resolved")
+	if name, ok := new(table).lookup(0x1000); ok {
+		t.Errorf("an empty table has %q", name)
 	}
 }
 

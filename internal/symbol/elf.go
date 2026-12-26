@@ -23,19 +23,13 @@ var ErrNoSymbols = errors.New("no symbols (no .symtab, .dynsym or .gopclntab)")
 // pclntab for Go code, the ELF symbols for the C parts. Distributions strip .symtab from
 // their programs and ship it in a separate debug file (S29).
 type Binary struct {
-	loads []segment   // PT_LOAD segments, used to turn file offsets into addresses
-	syms  []elfSymbol // function symbols sorted by address, no duplicate addresses
-	gotab *gosym.Table
+	loads  []segment // PT_LOAD segments, used to turn file offsets into addresses
+	golang table     // the functions in the pclntab
+	elf    table     // the functions that only the ELF symbols have
 }
 
 // segment is one PT_LOAD program header.
 type segment struct{ off, filesz, vaddr uint64 }
-
-// elfSymbol is one function symbol. size 0 means unknown (common for assembly).
-type elfSymbol struct {
-	addr, size uint64
-	name       string
-}
 
 // openFile is an open ELF file.
 type openFile interface {
@@ -68,15 +62,27 @@ func LoadBinary(r io.ReaderAt, debugFile func(buildID string) (openFile, error))
 	if s, err := f.DynamicSymbols(); err == nil {
 		all = append(s, all...) // first, so that write is called write, not __GI___write
 	}
-	b.syms = functionSymbols(all)
+	syms := functionSymbols(all)
 
 	if tab, err := goTable(f); err == nil {
-		b.gotab = tab
+		b.golang = newTable(goFunctions(tab))
+		syms = slices.DeleteFunc(syms, func(s function) bool { return b.golang.find(s.addr) >= 0 })
 	}
-	if len(b.syms) == 0 && b.gotab == nil {
+	b.elf = newTable(syms)
+	if len(b.elf.addr) == 0 && len(b.golang.addr) == 0 {
 		return nil, ErrNoSymbols
 	}
 	return b, nil
+}
+
+// goFunctions lists the functions of a Go symbol table. gosym's own table also holds the
+// whole pclntab with its line numbers, so it isn't kept.
+func goFunctions(tab *gosym.Table) []function {
+	out := make([]function, len(tab.Funcs))
+	for i, f := range tab.Funcs {
+		out[i] = function{f.Entry, f.End - f.Entry, f.Name}
+	}
+	return out
 }
 
 // separateSymbols reads the symbol table of a stripped file from its debug file. The
@@ -383,14 +389,15 @@ const sttGNUIFunc = 10
 
 // functionSymbols keeps defined function symbols, sorted by address. When two symbols
 // share an address the first one wins, except that one with a known size beats one without.
-func functionSymbols(in []elf.Symbol) []elfSymbol {
-	var out []elfSymbol
+// One without a size is taken to run up to the next symbol.
+func functionSymbols(in []elf.Symbol) []function {
+	var out []function
 	for _, s := range in {
 		t := elf.ST_TYPE(s.Info)
 		if (t != elf.STT_FUNC && t != sttGNUIFunc) || s.Section == elf.SHN_UNDEF || s.Value == 0 || s.Name == "" {
 			continue
 		}
-		out = append(out, elfSymbol{addr: s.Value, size: s.Size, name: s.Name})
+		out = append(out, function{addr: s.Value, size: s.Size, name: s.Name})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].addr < out[j].addr })
 
@@ -403,6 +410,11 @@ func functionSymbols(in []elf.Symbol) []elfSymbol {
 			continue
 		}
 		dedup = append(dedup, s)
+	}
+	for i := range dedup {
+		if dedup[i].size == 0 && i+1 < len(dedup) {
+			dedup[i].size = dedup[i+1].addr - dedup[i].addr
+		}
 	}
 	return dedup
 }
@@ -421,29 +433,13 @@ func (b *Binary) Vaddr(off uint64) (uint64, bool) {
 
 // Func returns the name of the function that contains the ELF virtual address vaddr.
 func (b *Binary) Func(vaddr uint64) (string, bool) {
-	if b.gotab != nil {
-		if fn := b.gotab.PCToFunc(vaddr); fn != nil {
-			return fn.Name, true
-		}
+	if name, ok := b.golang.lookup(vaddr); ok {
+		return name, true
 	}
-	return lookupSymbol(b.syms, vaddr)
-}
-
-// lookupSymbol finds the last symbol starting at or before vaddr. A symbol with a size
-// must contain vaddr. A symbol without a size is taken to run up to the next symbol.
-func lookupSymbol(syms []elfSymbol, vaddr uint64) (string, bool) {
-	i := sort.Search(len(syms), func(i int) bool { return syms[i].addr > vaddr }) - 1
-	if i < 0 {
-		return "", false
-	}
-	s := syms[i]
-	if s.size > 0 && vaddr >= s.addr+s.size {
-		return "", false
-	}
-	return s.name, true
+	return b.elf.lookup(vaddr)
 }
 
 // String is a short summary, for debugging.
 func (b *Binary) String() string {
-	return fmt.Sprintf("binary{segments:%d elf-syms:%d go:%t}", len(b.loads), len(b.syms), b.gotab != nil)
+	return fmt.Sprintf("binary{segments:%d elf:%d go:%d}", len(b.loads), len(b.elf.addr), len(b.golang.addr))
 }

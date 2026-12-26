@@ -14,6 +14,7 @@
 #   sudo env "PATH=$PATH" scripts/victus.sh V24   # lab mode: three patches in the sandbox (~3 min; needs your Go)
 #   sudo scripts/victus.sh V25         # energy per service and container, by name (~1 min; needs Docker or Podman)
 #   sudo scripts/victus.sh V26         # the Prometheus page against the API (under a minute)
+#   sudo scripts/victus.sh V27         # the agent itself in a container (~1 min; needs `make image`)
 #   sudo scripts/victus.sh V2 V4       # any subset, in the order given
 #
 # Every command's output goes to victus/results/<UTC time>-<commit>/, plus summary.md:
@@ -496,29 +497,50 @@ V24() { # lab mode: three patches for On Campus, tried as the user who called su
 	record V24 "$($CHECK lab "$OUT")"
 }
 
-V25() { # the busyloop as a systemd service and in a container: both by name, and the sums
-	local d
-	d=$(command -v docker || command -v podman)
-	if [ -z "$d" ]; then
+busy_twice() { # busy_twice TASK: the busyloop as a systemd service and in a container, while the agent looks
+	local t=$1
+	# An image with nothing but the busyloop in it, so nothing has to be downloaded.
+	tar -C bin -c busyloop | "$BOXES" import - "ecobpf-$t:local" >"$OUT/$t-setup.txt" 2>&1
+	systemd-run --unit="ecobpf-$t" --collect "$REPO/bin/busyloop" -duration 60s >>"$OUT/$t-setup.txt" 2>&1
+	"$BOXES" run -d --rm --name "ecobpf-$t-box" "ecobpf-$t:local" /busyloop -duration 60s >>"$OUT/$t-setup.txt" 2>&1
+	sleep 14
+	curl -s "$API/health" >"$OUT/$t-health.json"
+	curl -s "$API/services?window=10s&n=0" >"$OUT/$t-services.json"
+	curl -s "$API/functions?window=10s&service=ecobpf-$t-box" >"$OUT/$t-box.json"
+	bin/ecobpf services -n 50 >"$OUT/$t-services.txt" 2>&1
+	{
+		"$BOXES" rm -f "ecobpf-$t-box"
+		systemctl stop "ecobpf-$t"
+		"$BOXES" rmi "ecobpf-$t:local"
+	} >>"$OUT/$t-setup.txt" 2>&1
+}
+BOXES=$(command -v docker || command -v podman)
+
+V25() { # energy per service and container: both by name, and the sums
+	if [ -z "$BOXES" ]; then
 		record V25 $'FAIL\tneeds Docker or Podman: victus/tasks/V25-services.md'
 		return
 	fi
-	# An image with nothing but the busyloop in it, so nothing has to be downloaded.
-	tar -C bin -c busyloop | "$d" import - ecobpf-v25:local >"$OUT/v25-setup.txt" 2>&1
 	serve_up v25-serve.txt
-	systemd-run --unit=ecobpf-v25 --collect "$REPO/bin/busyloop" -duration 60s >>"$OUT/v25-setup.txt" 2>&1
-	"$d" run -d --rm --name ecobpf-v25-box ecobpf-v25:local /busyloop -duration 60s >>"$OUT/v25-setup.txt" 2>&1
-	sleep 14
-	curl -s "$API/services?window=10s&n=0" >"$OUT/v25-services.json"
-	curl -s "$API/functions?window=10s&service=ecobpf-v25-box" >"$OUT/v25-box.json"
-	bin/ecobpf services -n 50 >"$OUT/v25-services.txt" 2>&1
-	{
-		"$d" rm -f ecobpf-v25-box
-		systemctl stop ecobpf-v25
-		"$d" rmi ecobpf-v25:local
-	} >>"$OUT/v25-setup.txt" 2>&1
+	busy_twice v25
 	stop "$SV"
-	record V25 "$($CHECK services "$OUT")"
+	record V25 "$($CHECK services "$OUT" v25)"
+}
+
+V27() { # the same, but the agent is in a container too, with what deploy/kubernetes.yaml gives it
+	local names=/var/lib/docker/containers
+	if [ -z "$BOXES" ] || ! "$BOXES" image inspect ecobpf:dev >/dev/null 2>&1; then
+		record V27 $'FAIL\tneeds Docker or Podman, and the image: victus/tasks/V27-container.md'
+		return
+	fi
+	[ "${BOXES##*/}" = podman ] && names=/var/lib/containers/storage/overlay-containers
+	start_bg v27-serve.txt "$BOXES" run --rm --name ecobpf-v27-agent --privileged --pid=host --network=host --read-only \
+		-v /sys/fs/cgroup:/sys/fs/cgroup:ro -v "$names:$names:ro" -v "$CFG_DIR:/etc/ecobpf:ro" \
+		ecobpf:dev serve -calibration /etc/ecobpf/calibration.json ${MW[@]+"${MW[@]}"}
+	wait_http "$API/health" || echo "the agent did not come up (see $OUT/v27-serve.txt)" >&2
+	busy_twice v27
+	"$BOXES" stop ecobpf-v27-agent >>"$OUT/v27-setup.txt" 2>&1
+	record V27 "$($CHECK services "$OUT" v27)"
 }
 
 V26() { # the Prometheus page: its counters against the API, twice
@@ -666,7 +688,7 @@ V22() { # the check: the same pairs at the same request rate, and what RAPL show
 }
 # ---- run ----
 for t in $TASKS; do
-	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 V18 V19 V20 V21 V22 V23 V24 V25 V26)"
+	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 V18 V19 V20 V21 V22 V23 V24 V25 V26 V27)"
 done
 {
 	echo "# Victus run $(date -u +%Y-%m-%dT%H:%M:%SZ), commit $COMMIT"

@@ -2,11 +2,11 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: **S32** (container image and a Kubernetes DaemonSet; nothing gets published)
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: **S36** (fingerprints: flag programs that don't normally run)
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: deploy/, Makefile, internal/service/, README.md, scripts/victus.sh, scripts/victus_check.py, victus/tasks/V27-*, .github/workflows/ci.yml
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: internal/fingerprint/, internal/export/, internal/api/, internal/top/, cmd/ecobpf/, README.md, victus/tasks/V28-*
 
-**Next session (Mac):** S32, then S36's code and S37's script, one at a time. The owner said yes to these on 2026-12-26 (`state/decisions.md`): nothing gets published. S31's Grafana page waits, because it is UI. Still waiting for the owner: the answers in `docs/sampler-proposal.md` (S27) for S34, S35 and S41–S43, the model for S40, the runner for S38, and the go for anything with a UI (S19, S21, S46, S47).
+**Next session (Mac):** S36's code, then S37's script. The owner said yes to these on 2026-12-26 (`state/decisions.md`): nothing gets published. S31's Grafana page waits, because it is UI. Still waiting for the owner: the answers in `docs/sampler-proposal.md` (S27) for S34, S35 and S41–S43, the model for S40, the runner for S38, and the go for anything with a UI (S19, S21, S46, S47).
 
 **Notes for the Victus (2026-12-23):** your next sessions are S14 and S15 (PLAN.md → "Road to 2027-02-19"). 13 sessions there run on the Victus before 2027-02-13, about two a week.
 1. **Before the next reboot,** copy V16's raw data out of `/tmp`: `bl*.json`, `bl*.perf`, `p2.json`, `p2.turbo`, `p2.err`. V16 saves only the summaries of P1 and P2 in `victus/results/`.
@@ -21,6 +21,7 @@
 10. **V24 (new, from S39):** lab mode on real joules: `make lab`, then `sudo env "PATH=$PATH" scripts/victus.sh V24` (about 3 minutes). Its good patch turns search Naive into Optimized, so compare it with V19.
 11. **V25 (new, from S30):** energy per service and container, by name: `sudo scripts/victus.sh V25` (under a minute; needs Docker or Podman). S33 needs its result.
 12. **V26 (new, from S31):** the Prometheus page on real joules: `sudo scripts/victus.sh V26` (under a minute, needs no Prometheus).
+13. **V27 (new, from S32):** the agent itself in a container, on real joules: `make image DOCKER="sudo podman"`, then `sudo scripts/victus.sh V27` (under a minute, no Kubernetes needed).
 
 The tasks themselves: `scripts/victus.sh` does V1–V9, V11, V12 and V14 in one go (VICTUS.md §0 and §4). V10, V13 and V15 need a browser. V16 (every number the paper needs, 5 repetitions each) runs after V3, V5, V6, V9, V12 and V14 pass. It changes no code; the paper is changed to match the numbers, never the reverse.
 
@@ -314,3 +315,10 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - **In the cloud, on Ubuntu 24.04 and 22.04** (run 51930108425): one real Prometheus read two agents. It showed 15.0 and 35.0 W for two machines with 15 and 35 mock watts above idle, each marked with its name and `source="mock"`. Prometheus' own checker (`promtool check metrics`) finds nothing wrong. V26 passes on both. A row with `source="package-0"` has not been seen outside of tests: that is what V26 is for on the Victus.
   - What a program used before it got a row counts in `[other]`, so a counter starts at 0 and never goes back while it is there.
   - No new dependency, no change to the JSON API, no dashboard code.
+- **S32 (2026-12-26, Mac):** the agent on Kubernetes: `deploy/Dockerfile` (`make image`) and `deploy/kubernetes.yaml`, one agent on every node. **Nothing is published**, the image is called `ecobpf:dev`. Victus task V27. Cloud, **mock watts**.
+  - The image has the agent in it and nothing else (13 MB). Its container is privileged, because container programs hide the energy counter from all others. It asks Kubernetes for nothing: pod names come from the names of the folders in `/var/log/pods` (S30).
+  - The metrics page is on port 9464 of each agent, for Prometheus. The API and the dashboard stay inside the agent's pod (`kubectl port-forward`). History and calibration are on the node, so they survive a new version.
+  - **On a cluster of one node** (k3s 1.37, Ubuntu 24.04 and 22.04, run 51931945358): one `kubectl apply` started it. All six running pods showed up by name, a pod with two containers as one, and so did a job that was over already. The services add up to the active energy. After a restart the history was still there. `calibrate` and `doctor` work inside.
+  - **Found there: the agent needed far too much memory.** Kubernetes stopped it at the 500 MB limit. For every Go program it kept the whole table of functions and line numbers, about 700 bytes for each function, and one program of Kubernetes alone is 234 MB. `internal/symbol/table.go` now keeps only names and addresses, packed: 0.5 MB in place of 6.9 MB for EcoBPF's own program. On the cluster: 180 to 245 MB, and 360 MB for a moment while it reads that program, before the change 470 to 500 MB with the limit taken away. This helps every server that runs large Go programs.
+  - Tested with one node only, and only on virtual machines without RAPL. A real node with real joules is still to be seen: V27 checks the container part.
+  - No new dependency, no API change, no dashboard code.

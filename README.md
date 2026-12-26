@@ -80,6 +80,30 @@ topk(10, sum by (node, service) (rate(ecobpf_service_joules_total[5m])))    # th
 
 Prometheus keeps everything it ever saw a name for, so the page names only the 50 services, programs, functions and endpoints that use the most (`-metrics-top`). It picks them once a minute. The rest is in the row `[other]`, so the sums are still complete.
 
+## On Kubernetes
+
+[deploy/kubernetes.yaml](deploy/kubernetes.yaml) runs the agent on every node. The image is not published yet, so build it and give it to your nodes:
+
+```sh
+make image                                              # ecobpf:dev, with Docker. With Podman: make image DOCKER="sudo podman"
+docker save ecobpf:dev | sudo k3s ctr images import -   # on k3s. Otherwise push it to your registry and put its name in the file
+kubectl apply -f deploy/kubernetes.yaml
+kubectl -n ecobpf port-forward ds/ecobpf 7070:7070      # then `ecobpf services`, and the dashboard on http://127.0.0.1:7070
+```
+
+Pods show up as `namespace/name`, with all their containers. Prometheus finds `/metrics` on port 9464 of each agent. Everything else stays inside the agent's own pod. The history is on the node, so it survives a new version of the agent.
+
+The container is privileged: it reads the energy counter and other programs' files, and it loads an eBPF program into the kernel. It asks Kubernetes for nothing.
+
+Every machine has its own idle baseline. Measure it while a node is quiet, then restart that agent:
+
+```sh
+kubectl -n ecobpf exec POD -- /ecobpf calibrate -out /etc/ecobpf/calibration.json
+kubectl -n ecobpf delete pod POD
+```
+
+Most rented virtual machines have no RAPL, and the agent stops there with an error. To try it anyway, with real functions and made-up watts, add `- -mock-watts=20` to `args` in the file.
+
 ## What changed?
 
 Record a running agent before and after a change, then compare the two files. Neither command needs root.
@@ -222,7 +246,7 @@ Under `sudo`, `~` is usually root's home.
 
 | Path | Purpose |
 |---|---|
-| `cmd/ecobpf/` | CLI: `power`, `calibrate`, `top`, `energy`, `serve`, `history`, `record`, `compare`, `ghosts`, `whatif`, `doctor`, `install`, `uninstall` |
+| `cmd/ecobpf/` | CLI: `power`, `calibrate`, `top`, `energy`, `serve`, `services`, `history`, `record`, `compare`, `ghosts`, `whatif`, `doctor`, `install`, `uninstall` |
 | `internal/rapl/` | Energy sources (sysfs RAPL, mock) and wraparound |
 | `internal/bpf/` | eBPF sampler program and generated bindings |
 | `internal/sampler/` | Linux loader plus a stub for other OSes |
@@ -233,6 +257,7 @@ Under `sudo`, `~` is usually root's home.
 | `internal/endpoint/` | Joules per endpoint: the request handler frame in each sampled stack (Go net/http; Caddy by module) |
 | `internal/owner/` | Which of the program's own functions a stack belongs to, by its function names |
 | `internal/compare/` | What changed between two recorded runs: the pure comparison, the list, the SVG |
+| `internal/service/` | The container, pod or systemd service a process belongs to |
 | `internal/ghost/` | Energy outside requests: Go's own work, and the program's background work (candidates for waste) |
 | `internal/whatif/` | Predicts what a cheaper function would save |
 | `cmd/ecobpf-lab/`, `internal/lab/` | Lab mode: builds a patched copy of On Campus and races it against the original |
@@ -243,6 +268,7 @@ Under `sudo`, `~` is usually root's home.
 | `internal/install/` | The agent as a systemd service: the unit file, installing and removing |
 | `internal/config/` | Config file: one JSON section per command, keys are flag names |
 | `internal/api/` | `/api/v1` wire types and a read-only Go client (standard library only) |
+| `deploy/` | The container image, and the agent on Kubernetes |
 | `demo/` | On Campus demo app (with the Staff Room), load generator, busyloop (a known 70/30 split) |
 | `web/` | Dashboard |
 | `scripts/` | `doctor.sh` (doctor plus machine context), `victus.sh` (one-shot hardware run of the Victus tasks) |

@@ -92,9 +92,9 @@ func TestDebugFileNotNeeded(t *testing.T) {
 func TestExportedNameFirst(t *testing.T) {
 	exported := []elf.Symbol{sym("write", elf.STT_FUNC, 1, 0x100, 0x40)}
 	fromDebugFile := []elf.Symbol{sym("__GI___write", elf.STT_FUNC, 1, 0x100, 0x40), sym("hidden", elf.STT_FUNC, 1, 0x200, 0x40)}
-	syms := functionSymbols(append(exported, fromDebugFile...))
+	syms := newTable(functionSymbols(append(exported, fromDebugFile...)))
 	for addr, want := range map[uint64]string{0x120: "write", 0x220: "hidden"} {
-		if got, ok := lookupSymbol(syms, addr); !ok || got != want {
+		if got, ok := syms.lookup(addr); !ok || got != want {
 			t.Errorf("%#x is called %q, want %q", addr, got, want)
 		}
 	}

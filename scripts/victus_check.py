@@ -528,17 +528,17 @@ def cmd_lab(out):
     return v
 
 
-# ---- V25: energy per service ----
+# ---- V25, V27: energy per service ----
 
-def cmd_services(out):
+def cmd_services(out, task):
     v = Verdict()
-    r = load(out + "/v25-services.json") or {}
+    r = load("%s/%s-services.json" % (out, task)) or {}
     w, rows = r.get("window", {}), r.get("services", [])
-    if not v.need(rows and w.get("shown_j", 0) > 0, "no services (did the agent run? see v25-serve.txt)"):
+    if not v.need(rows and w.get("shown_j", 0) > 0, "no services (did the agent run? see %s-serve.txt)" % task):
         return v
-    for name, kind in (("ecobpf-v25.service", "systemd"), ("ecobpf-v25-box", "container")):
+    for name, kind in (("ecobpf-%s.service" % task, "systemd"), ("ecobpf-%s-box" % task, "container")):
         mine = [s for s in rows if s["service"] == name and s["service_kind"] == kind]
-        if v.need(len(mine) == 1, "no %s called %s (see v25-setup.txt)" % (kind, name)):
+        if v.need(len(mine) == 1, "no %s called %s (see %s-setup.txt)" % (kind, name, task)):
             v.note("%s: %.2f J (%.1f%%)" % (name, mine[0]["energy_j"], mine[0]["pct"]))
     total = sum(s["energy_j"] for s in rows)
     v.need(near(total + w["unattributed_j"], w["active_j"]), "the services add up to %.6f J, active energy is %.6f J" % (total, w["active_j"]))
@@ -546,9 +546,12 @@ def cmd_services(out):
     unknown = sum(s["pct"] for s in rows if not s["service_kind"])
     if unknown >= 1:
         v.check("%.1f%% of the energy is in no service that has a name" % unknown)
-    share = hot_share((load(out + "/v25-box.json") or {}).get("functions", []), "self_j")
+    share = hot_share((load("%s/%s-box.json" % (out, task)) or {}).get("functions", []), "self_j")
     v.need(share is not None and abs(share - HOT_SHARE) <= HOT_TOL, "inside the container, main.hot has %s of hot + warm, want %.0f%%" % (
         "no share" if share is None else "%.0f%%" % (100 * share), 100 * HOT_SHARE))
+    h = load("%s/%s-health.json" % (out, task)) or {}
+    v.note("%s, idle %.2f W from %s" % (h.get("source"), h.get("idle_watts", 0), h.get("idle_source")))
+    v.need(h.get("source") == "mock" or h.get("idle_watts", 0) > 0, "the agent found no calibration: %s" % h.get("idle_source"))
     return v
 
 
