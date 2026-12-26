@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: —
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: **S39** (lab mode: build and race a patched copy of On Campus in a sandbox)
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: —
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: internal/sandbox/, internal/lab/, cmd/ecobpf-lab/, demo/app/main.go, Makefile, README.md, scripts/victus.sh, scripts/victus_check.py, victus/tasks/V24-*, .github/workflows/ci.yml
 
 **Next session (Mac):** S39 (lab mode). After that, every Mac session on the road waits for the owner: S30–S32, S36, S38 and S40 for an OK or for recordings (PLAN.md → "Waiting for the owner"), S34, S35 and S41–S43 for the answers in `docs/sampler-proposal.md` (S27), and S19, S21, S46 and S47 (anything with a UI) for the owner's go.
 
