@@ -18,9 +18,32 @@ type Race struct {
 	Load     load.Config   // without its BaseURL
 	Settle   time.Duration // before counting starts
 	Run      time.Duration
-	Runs     int // of each copy, at least 1
+	Runs     int  // of each copy, at least 1
+	Strict   bool // different answers are an error of the patch, not a warning in the result
 	Progress func(string)
 }
+
+// PatchError says that the patched copy does not work. Any other error is not the patch's fault.
+type PatchError struct{ Err error }
+
+func (e *PatchError) Error() string { return "the patched copy: " + e.Err.Error() }
+func (e *PatchError) Unwrap() error { return e.Err }
+
+// errAgent marks an error of the agent, which no copy can help.
+var errAgent = errors.New("lab mode reads the joules from a running agent (ecobpf serve)")
+
+// of says which copy an error is about.
+func of(name string, err error) error {
+	switch {
+	case errors.Is(err, errAgent), errors.Is(err, context.Canceled):
+		return err
+	case name == patchedCopy:
+		return &PatchError{err}
+	}
+	return fmt.Errorf("the %s copy: %w", name, err)
+}
+
+const patchedCopy = "patched"
 
 // Lap is what one copy did. Joules are estimates.
 type Lap struct {
@@ -94,33 +117,36 @@ func (r Race) Compare(ctx context.Context, original, patched string) (Result, er
 	var res Result
 	h, err := r.Agent.Health(ctx)
 	if err != nil {
-		return res, fmt.Errorf("lab mode reads the joules from a running agent (ecobpf serve): %w", err)
+		return res, fmt.Errorf("%w: %v", errAgent, err)
 	}
 	res.Source = h.Source
 	copies := []struct {
 		name, program string
 		laps          *[]Lap
-	}{{"original", original, &res.Runs.Original}, {"patched", patched, &res.Runs.Patched}}
+	}{{"original", original, &res.Runs.Original}, {patchedCopy, patched, &res.Runs.Patched}}
 	var answers [2][]string
 	for i, c := range copies {
 		r.Progress("looking at the answers of the " + c.name + " copy")
 		if answers[i], err = r.answers(ctx, c.program); err != nil {
-			return res, fmt.Errorf("the %s copy: %w", c.name, err)
+			return res, of(c.name, err)
 		}
 	}
 	res.Same = true
 	for i, page := range pages {
 		if answers[0][i] != answers[1][i] {
 			res.Same, res.Differs = false, page.path
+			if r.Strict {
+				return res, &PatchError{fmt.Errorf("it answers %s differently from the original", page.path)}
+			}
 			break
 		}
 	}
 	for n := range r.Runs {
 		for _, c := range copies {
 			r.Progress(fmt.Sprintf("run %d of %d: loading the %s copy for %v", n+1, r.Runs, c.name, r.Settle+r.Run))
-			lap, err := r.lap(ctx, c.program)
+			lap, _, err := r.lap(ctx, c.program, 1)
 			if err != nil {
-				return res, fmt.Errorf("the %s copy: %w", c.name, err)
+				return res, of(c.name, err)
 			}
 			*c.laps = append(*c.laps, lap)
 		}
@@ -140,17 +166,28 @@ func (r Race) answers(ctx context.Context, program string) ([]string, error) {
 	return p.Answers(ctx)
 }
 
-func (r Race) lap(ctx context.Context, program string) (lap Lap, err error) {
+// Profile loads the original alone. It returns what a request needs, and the n functions that
+// use the most.
+func (r Race) Profile(ctx context.Context, original string, n int) (Lap, []api.Function, error) {
+	r.Progress(fmt.Sprintf("loading the original copy for %v, to see where its energy goes", r.Settle+r.Run))
+	lap, functions, err := r.lap(ctx, original, n)
+	if err != nil {
+		err = of("original", err)
+	}
+	return lap, functions, err
+}
+
+func (r Race) lap(ctx context.Context, program string, n int) (lap Lap, _ []api.Function, err error) {
 	p, err := Start(ctx, program, r.Load.Students)
 	if err != nil {
-		return lap, err
+		return lap, nil, err
 	}
 	defer p.Stop()
 	cfg := r.Load
 	cfg.BaseURL = p.URL
 	runner, err := load.Start(ctx, cfg)
 	if err != nil {
-		return lap, err
+		return lap, nil, err
 	}
 	defer runner.Stop()
 	var counts []count
@@ -168,38 +205,38 @@ func (r Race) lap(ctx context.Context, program string) (lap Lap, err error) {
 		return nil
 	}
 	if err := look(time.Now().Add(r.Settle)); err != nil {
-		return lap, err
+		return lap, nil, err
 	}
 	from := time.Now()
 	before := runner.Stats()
 	if err := look(from.Add(r.Run)); err != nil {
-		return lap, err
+		return lap, nil, err
 	}
 	to := time.Now()
 	after := runner.Stats()
 	if after.Requests == before.Requests {
-		return lap, p.explain(fmt.Errorf("it answered nothing in %v of load", r.Run))
+		return lap, nil, p.explain(fmt.Errorf("it answered nothing in %v of load", r.Run))
 	}
 	// The load goes on until the agent has the whole run, so that its last interval is
 	// like the others.
 	for {
 		h, err := r.Agent.Health(ctx)
 		if err != nil {
-			return lap, err
+			return lap, nil, fmt.Errorf("%w: %v", errAgent, err)
 		}
 		if h.LastInterval != nil && !h.LastInterval.Before(to) {
 			break
 		}
 		if time.Since(to) > 15*time.Second {
-			return lap, errors.New("the agent stopped publishing")
+			return lap, nil, fmt.Errorf("%w: it stopped publishing", errAgent)
 		}
 		if err := look(time.Now().Add(200 * time.Millisecond)); err != nil {
-			return lap, err
+			return lap, nil, err
 		}
 	}
-	got, err := r.Agent.Functions(ctx, api.Query{From: from, To: to, PID: p.PID, N: 1})
+	got, err := r.Agent.Functions(ctx, api.Query{From: from, To: to, PID: p.PID, N: n})
 	if err != nil {
-		return lap, err
+		return lap, nil, fmt.Errorf("%w: %v", errAgent, err)
 	}
 	w := got.Window
 	lap = Lap{
@@ -207,10 +244,10 @@ func (r Race) lap(ctx context.Context, program string) (lap Lap, err error) {
 		Seconds: w.To.Sub(w.From).Seconds(), EnergyJ: w.ShownJ, MsMean: mean(before, after),
 	}
 	if lap.Requests <= 0 || lap.EnergyJ <= 0 {
-		return lap, fmt.Errorf("the agent saw %.2f J of it in %.0f requests, too little to compare", lap.EnergyJ, lap.Requests)
+		return lap, nil, fmt.Errorf("the agent saw %.2f J of it in %.0f requests, too little to compare", lap.EnergyJ, lap.Requests)
 	}
 	lap.JPerRequest = lap.EnergyJ / lap.Requests
-	return lap, nil
+	return lap, got.Functions, nil
 }
 
 // mean is the time per request between two looks at the load, in milliseconds.

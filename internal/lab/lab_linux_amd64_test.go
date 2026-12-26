@@ -51,22 +51,15 @@ func TestLab(t *testing.T) {
 	}
 	cache := strings.TrimSpace(string(out)) // what the machine has compiled already
 	ctx := context.Background()
-	build := func(t *testing.T, patch string) (Copies, string, error) {
-		c, err := Copy(ctx, "../..", "testdata/"+patch+".patch", t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := c.Download(ctx); err != nil {
-			t.Fatal(err)
-		}
-		p, err := Build(ctx, c.Patched, cache)
-		return c, p, err
+	folder, patched, changed := copies(t, "good")
+	if err := Download(ctx, folder); err != nil {
+		t.Fatal(err)
 	}
-	c, good, err := build(t, "good")
+	original, err := Build(ctx, folder, cache)
 	if err != nil {
 		t.Fatal(err)
 	}
-	original, err := Build(ctx, c.Original, cache)
+	good, err := Build(ctx, patched, cache)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +90,8 @@ func TestLab(t *testing.T) {
 		} {
 			t.Run(patch, func(t *testing.T) {
 				t.Parallel()
-				_, bad, err := build(t, patch)
+				_, patched, _ := copies(t, patch)
+				bad, err := Build(ctx, patched, cache)
 				var r Result
 				if err == nil {
 					r, err = race.Compare(ctx, original, bad)
@@ -111,10 +105,10 @@ func TestLab(t *testing.T) {
 			})
 		}
 	})
-	if left, _ := filepath.Glob(filepath.Join(c.Original, "run-*")); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(folder, "run-*")); len(left) != 0 {
 		t.Errorf("left behind: %v", left)
 	}
-	if !slices.Equal(c.Changed, []string{naive}) {
-		t.Errorf("changed %v", c.Changed)
+	if !slices.Equal(changed, []string{naive}) {
+		t.Errorf("changed %v", changed)
 	}
 }

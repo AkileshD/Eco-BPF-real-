@@ -1,5 +1,6 @@
 // Command ecobpf-lab tries out a patch for On Campus: it builds a patched copy, runs it in
-// a sandbox and compares its joules per request with the original's (S39).
+// a sandbox and compares its joules per request with the original's (S39). A language model
+// on this computer can write the patch (S40).
 //
 // It is a program of its own, apart from the agent: the agent needs root, and this one
 // refuses it.
@@ -14,12 +15,12 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/AkileshD/Eco-BPF-real-/demo/loadgen/load"
+	"github.com/AkileshD/Eco-BPF-real-/internal/advisor"
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
 	"github.com/AkileshD/Eco-BPF-real-/internal/lab"
 	"github.com/AkileshD/Eco-BPF-real-/internal/sandbox"
@@ -28,16 +29,16 @@ import (
 func main() {
 	sandbox.Enter() // the sandboxed programs start through this one
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	code := run(ctx, os.Args[1:], os.Geteuid(), os.Stdout, os.Stderr)
+	code := run(ctx, os.Args[1:], os.Geteuid(), os.Stdin, os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)
 }
 
-func run(ctx context.Context, args []string, uid int, stdout, stderr io.Writer) int {
+func run(ctx context.Context, args []string, uid int, stdin io.Reader, stdout, stderr io.Writer) int {
 	fl := flag.NewFlagSet("ecobpf-lab", flag.ContinueOnError)
 	fl.SetOutput(stderr)
 	fl.Usage = func() {
-		fmt.Fprint(stderr, "usage: ecobpf-lab [flags] fix.patch\n\nBuilds On Campus with and without a patch (from `git diff`), and compares their\nestimated joules per request. A running agent (ecobpf serve) gives the joules.\n\n")
+		fmt.Fprint(stderr, "usage: ecobpf-lab [flags] fix.patch\n       ecobpf-lab [flags] -suggest FUNCTION\n\nBuilds On Campus with and without a patch (from `git diff`), and compares their\nestimated joules per request. A running agent (ecobpf serve) gives the joules.\nWith -suggest, a language model on this computer (Ollama) writes the patch.\n\n")
 		fl.PrintDefaults()
 	}
 	src := fl.String("src", ".", "the EcoBPF repository")
@@ -50,16 +51,25 @@ func run(ctx context.Context, args []string, uid int, stdout, stderr io.Writer) 
 	length := fl.Duration("run", 20*time.Second, "how long each run of a copy is counted")
 	runs := fl.Int("runs", 1, "how often each copy runs. 5 can tell a small difference from chance")
 	asJSON := fl.Bool("json", false, "print JSON")
+	s := suggestion{in: stdin, talk: stderr}
+	fl.StringVar(&s.function, "suggest", "", "let a model write the patch, for this function of On Campus, such as search.rankNaive")
+	model := fl.String("model", "qwen2.5:7b", "with -suggest: one of the models that `ollama list` shows")
+	ollama := fl.String("ollama", "http://127.0.0.1:11434", "with -suggest: the address of Ollama")
+	fl.IntVar(&s.tries, "tries", 3, "with -suggest: how many patches the model may write until one works")
+	fl.StringVar(&s.save, "o", "suggestion.patch", "with -suggest: the file for the patch")
+	fl.BoolVar(&s.yes, "yes", false, "with -suggest: send the question without asking first")
 	if err := fl.Parse(args); err != nil {
 		return 2
 	}
 	mix, err := load.ParseMix(*mixFlag)
 	switch {
 	case err != nil:
-	case fl.NArg() != 1:
-		err = errors.New("want one patch file")
-	case *rate <= 0 || *users < 1 || *students < 1 || *runs < 1 || *settle < 0 || *length < time.Second:
-		err = errors.New("-rate, -users, -students and -runs must be above 0, and -run at least 1s")
+	case s.function == "" && fl.NArg() != 1:
+		err = errors.New("want one patch file, or -suggest and a function")
+	case s.function != "" && fl.NArg() != 0:
+		err = errors.New("want a patch file or -suggest, not both")
+	case *rate <= 0 || *users < 1 || *students < 1 || *runs < 1 || s.tries < 1 || *settle < 0 || *length < time.Second:
+		err = errors.New("-rate, -users, -students, -runs and -tries must be above 0, and -run at least 1s")
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "ecobpf-lab:", err)
@@ -72,10 +82,27 @@ func run(ctx context.Context, args []string, uid int, stdout, stderr io.Writer) 
 	say := func(s string) { fmt.Fprintln(stderr, "# "+s) }
 	race := lab.Race{Agent: api.NewClient(strings.TrimSuffix(*agent, "/")), Settle: *settle, Run: *length, Runs: *runs, Progress: say,
 		Load: load.Config{Users: *users, Mix: mix, Rate: *rate, Students: *students, Seed: 1}}
-	res, err := try(ctx, race, *src, fl.Arg(0), say)
+	w, err := newWorkshop(say)
 	if err != nil {
 		fmt.Fprintln(stderr, "ecobpf-lab:", err)
 		return 1
+	}
+	defer os.RemoveAll(w.dir)
+	var res lab.Result
+	tried := true
+	if s.function == "" {
+		res, err = w.tryFile(ctx, race, *src, fl.Arg(0))
+	} else {
+		s.model, s.say = advisor.Ollama{URL: *ollama, Name: *model}, say
+		res, tried, err = s.run(ctx, w, race, *src)
+	}
+	switch {
+	case err != nil:
+		fmt.Fprintln(stderr, "ecobpf-lab:", err)
+		return 1
+	case !tried:
+		fmt.Fprintf(stdout, "This computer can't try the patch out: lab mode needs Linux on x86-64. On one that can:\n\n  bin/ecobpf-lab %s\n", s.save)
+		return 0
 	}
 	if *asJSON {
 		if err := json.NewEncoder(stdout).Encode(res); err != nil {
@@ -85,38 +112,10 @@ func run(ctx context.Context, args []string, uid int, stdout, stderr io.Writer) 
 		return 0
 	}
 	printResult(stdout, res)
+	if s.function != "" {
+		fmt.Fprintf(stdout, "\nThe model's patch is in %s. Read it before you use it (git apply %s).\n", s.save, s.save)
+	}
 	return 0
-}
-
-func try(ctx context.Context, race lab.Race, src, patch string, say func(string)) (lab.Result, error) {
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		return lab.Result{}, err
-	}
-	dir, err := os.MkdirTemp("", "ecobpf-lab-")
-	if err != nil {
-		return lab.Result{}, err
-	}
-	defer os.RemoveAll(dir)
-	copies, err := lab.Copy(ctx, src, patch, dir)
-	if err != nil {
-		return lab.Result{}, err
-	}
-	if err := copies.Download(ctx); err != nil {
-		return lab.Result{}, err
-	}
-	var programs []string
-	for _, c := range []struct{ name, folder string }{{"original", copies.Original}, {"patched", copies.Patched}} {
-		say("building the " + c.name + " copy")
-		p, err := lab.Build(ctx, c.folder, filepath.Join(cache, "ecobpf-lab"))
-		if err != nil {
-			return lab.Result{}, fmt.Errorf("the %s copy: %w", c.name, err)
-		}
-		programs = append(programs, p)
-	}
-	res, err := race.Compare(ctx, programs[0], programs[1])
-	res.Changed = copies.Changed
-	return res, err
 }
 
 func printResult(w io.Writer, r lab.Result) {

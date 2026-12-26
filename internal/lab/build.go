@@ -30,49 +30,37 @@ const (
 // source is what On Campus needs to build.
 var source = []string{"go.mod", "go.sum", "demo", "internal"}
 
-// Copies are the two folders and what the patch changed.
-type Copies struct {
-	Original, Patched string
-	Changed           []string // files, relative to the repository
-}
-
-// Copy copies the repository at src twice into dir and applies the patch to one copy.
-// Only Go files of On Campus may change.
-func Copy(ctx context.Context, src, patch, dir string) (Copies, error) {
-	c := Copies{Original: filepath.Join(dir, "original"), Patched: filepath.Join(dir, "patched")}
-	diff, err := os.ReadFile(patch)
-	if err != nil {
-		return c, err
-	}
-	for _, to := range []string{c.Original, c.Patched} {
-		if err := copySource(src, to); err != nil {
-			return c, err
-		}
+// Patch copies the original to the folder patched, applies the patch there and returns the
+// files that it changed. Only Go files of On Campus may change.
+func Patch(ctx context.Context, original string, patch []byte, patched string) ([]string, error) {
+	if err := Copy(original, patched); err != nil {
+		return nil, err
 	}
 	// git refuses to write outside the folder it runs in.
 	git := exec.CommandContext(ctx, "git", "apply", "--whitespace=nowarn", "-")
-	git.Dir, git.Stdin = c.Patched, bytes.NewReader(diff)
-	git.Env = append(os.Environ(), "GIT_CEILING_DIRECTORIES="+dir) // our copy is not part of a repository around it
+	git.Dir, git.Stdin = patched, bytes.NewReader(patch)
+	git.Env = append(os.Environ(), "GIT_CEILING_DIRECTORIES="+filepath.Dir(patched)) // our copy is not part of a repository around it
 	if out, err := git.CombinedOutput(); err != nil {
-		return c, fmt.Errorf("the patch does not apply: %s", bytes.TrimSpace(out))
+		return nil, fmt.Errorf("the patch does not apply: %s", bytes.TrimSpace(out))
 	}
-	c.Changed, err = changes(c.Original, c.Patched)
+	changed, err := changes(original, patched)
 	if err != nil {
-		return c, err
+		return nil, err
 	}
-	if len(c.Changed) == 0 {
-		return c, errors.New("the patch changes nothing")
+	if len(changed) == 0 {
+		return nil, errors.New("the patch changes nothing")
 	}
-	for _, f := range c.Changed {
-		info, err := os.Lstat(filepath.Join(c.Patched, f))
+	for _, f := range changed {
+		info, err := os.Lstat(filepath.Join(patched, f))
 		if gone := errors.Is(err, fs.ErrNotExist); !strings.HasPrefix(f, app+"/") || !strings.HasSuffix(f, ".go") || !gone && (err != nil || !info.Mode().IsRegular()) {
-			return c, fmt.Errorf("the patch changes %s. It may only change Go files in %s", f, app)
+			return nil, fmt.Errorf("the patch changes %s. It may only change Go files in %s", f, app)
 		}
 	}
-	return c, nil
+	return changed, nil
 }
 
-func copySource(src, to string) error {
+// Copy copies what On Campus needs to build from the repository at src.
+func Copy(src, to string) error {
 	if err := os.MkdirAll(to, 0o700); err != nil {
 		return err
 	}
@@ -145,9 +133,9 @@ func changes(a, b string) ([]string, error) {
 
 // Download gets the modules that the original needs, if this machine lacks them. The
 // builds have no network, and a patch can't change go.mod.
-func (c Copies) Download(ctx context.Context) error {
+func Download(ctx context.Context, original string) error {
 	cmd := exec.CommandContext(ctx, "go", "mod", "download")
-	cmd.Dir = c.Original
+	cmd.Dir = original
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("go mod download: %w\n%s", err, bytes.TrimSpace(out))
 	}

@@ -11,21 +11,29 @@ import (
 
 const naive = "demo/app/search/rank_naive.go"
 
-func write(t *testing.T, patch string) string {
+// copies makes an original and a copy with a patch from testdata.
+func copies(t *testing.T, patch string) (original, patched string, changed []string) {
 	t.Helper()
-	file := filepath.Join(t.TempDir(), "fix.patch")
-	if err := os.WriteFile(file, []byte(patch), 0o600); err != nil {
+	data, err := os.ReadFile("testdata/" + patch + ".patch")
+	if err != nil {
 		t.Fatal(err)
 	}
-	return file
+	original, patched = filepath.Join(t.TempDir(), "original"), filepath.Join(t.TempDir(), "patched")
+	if err := Copy("../..", original); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err = Patch(context.Background(), original, data, patched); err != nil {
+		t.Fatal(err)
+	}
+	return original, patched, changed
 }
 
-func TestCopy(t *testing.T) {
-	c, err := Copy(context.Background(), "../..", "testdata/good.patch", t.TempDir())
-	if err != nil || !slices.Equal(c.Changed, []string{naive}) {
-		t.Fatalf("changed %v, %v", c.Changed, err)
+func TestPatch(t *testing.T) {
+	original, patched, changed := copies(t, "good")
+	if !slices.Equal(changed, []string{naive}) {
+		t.Fatalf("changed %v", changed)
 	}
-	for folder, want := range map[string]bool{"../..": false, c.Original: false, c.Patched: true} {
+	for folder, want := range map[string]bool{"../..": false, original: false, patched: true} {
 		data, err := os.ReadFile(filepath.Join(folder, naive))
 		if err != nil || strings.Contains(string(data), "return rankOptimized(") != want {
 			t.Errorf("%s: patched should be %v (%v)", folder, want, err)
@@ -40,11 +48,11 @@ func TestCopy(t *testing.T) {
 		"text":    {"make it faster\n", "does not apply"},
 		"old":     {"--- a/" + naive + "\n+++ b/" + naive + "\n@@ -1 +1 @@\n-package gone\n+package search\n", "does not apply"},
 	} {
-		if _, err := Copy(context.Background(), "../..", write(t, tc.patch), t.TempDir()); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if _, err := Patch(context.Background(), original, []byte(tc.patch), filepath.Join(t.TempDir(), "patched")); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want %q", name, err, tc.want)
 		}
 	}
-	if _, err := Copy(context.Background(), t.TempDir(), write(t, "x"), t.TempDir()); err == nil || !strings.Contains(err.Error(), "-src must be the EcoBPF repository") {
+	if err := Copy(t.TempDir(), t.TempDir()); err == nil || !strings.Contains(err.Error(), "-src must be the EcoBPF repository") {
 		t.Errorf("another folder: %v", err)
 	}
 }

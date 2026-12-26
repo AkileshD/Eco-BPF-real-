@@ -18,10 +18,12 @@ func TestRunRefuses(t *testing.T) {
 		{[]string{"-mix", "swim=1", "x"}, 1000, "swim"},
 		{[]string{"-rate", "0", "x"}, 1000, "must be above 0"},
 		{[]string{"-runs", "0", "x"}, 1000, "must be above 0"},
+		{[]string{"-suggest", "search.rankNaive", "-tries", "0"}, 1000, "must be above 0"},
+		{[]string{"-suggest", "search.rankNaive", "x"}, 1000, "not both"},
 		{[]string{"x"}, 0, "run it as a normal user"},
 	} {
 		var out, errOut strings.Builder
-		if code := run(context.Background(), tc.args, tc.uid, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), tc.want) {
+		if code := run(context.Background(), tc.args, tc.uid, strings.NewReader(""), &out, &errOut); code != 2 || !strings.Contains(errOut.String(), tc.want) {
 			t.Errorf("%v: exit %d, want %q in %q", tc.args, code, tc.want, errOut.String())
 		}
 	}

@@ -2,6 +2,7 @@
 *.test
 *.out
 .DS_Store
+/suggestion.patch
 # Machine-local Claude Code files: paths differ between the Mac and the Victus.
 /.claude/launch.json
 /.claude/settings.local.json
