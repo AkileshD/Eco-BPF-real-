@@ -72,7 +72,7 @@ Added on 2026-12-23: the owner wants these built before February 13 too. Each is
 | S34 | K | **Victus** | Ideas 2, 23 | Request tags (needs S27's OK): each sample knows which request it served, so Caddy's energy splits by site and route | Two sites behind the same reverse proxy get their own rows, which add up to Caddy's total; the extra overhead at 99 Hz is in the log | — |
 | S35 | U | Mac | Idea 23 | Request X-ray (after S34): energy before and after the response for a type of request, as an average over many requests lined up by their start | On Campus's Prefetch search shows energy after the response and Optimized does not; the view says how many requests and samples it averages | new |
 | S36 | U | Mac (done, the 3 days are V28) | Idea 13 | Fingerprints: learn the normal pattern from S28's history and flag odd changes | A stand-in for a hidden miner (`busyloop` under another name) is flagged, a normal change of traffic is not, and false alarms are counted over at least 3 days of recordings | V28 |
-| S37 | K | **Victus** | Idea 16 | Git blame: a script builds each commit in a range, runs the same load 5 times and compares the functions with S20's diff | In a range of 10 commits it names the one with a planted wasteful change, from committed logs | — |
+| S37 | K | **Victus** (script: Mac, done) | Idea 16 | Git blame: a script builds each commit in a range, runs the same load 5 times and compares the functions with S20's diff | In a range of 10 commits it names the one with a planted wasteful change, from committed logs | V29 |
 | S38 | K | **Victus** | Idea 4 | Pull request check: a GitHub workflow with the Victus as its runner, for our own branches only, because this repo is public. **Ask first** | A planted wasteful change fails and the function is named; a docs change passes; a pull request from a fork never runs | — |
 | S39 | U | Mac (done) | Idea 4 | Lab mode: a sandbox that builds and races a patched copy of On Campus, without root and without internet access | A patch that never ends or tries to reach the internet is stopped; a good one returns joules per request | V24 |
 | S40 | U | Mac | Idea 4 | Advisor, second half: it suggests a fix, builds it in lab mode and re-runs the race, in the terminal. Local Ollama by default, and it shows what it sends first (kept decisions). **Ask first:** the model and any dependency | For one wasteful version it shows joules per request before and after its fix, also when the fix does not help | new |
@@ -81,7 +81,7 @@ Added on 2026-12-23: the owner wants these built before February 13 too. Each is
 | S43 | K | **Victus** | Idea 19 | Noisy neighbour (needs S27's OK): cache misses next to cycles, for the same load alone and next to a cache-heavy program | The extra energy per request is given with its spread over 5 repetitions | — |
 | S44 | K | **Victus** | Idea 20 | Power model for machines without RAPL: a new `EnergySource` trained on the Victus's committed runs, after S15 | Its error on loads it was not trained on is committed and shown next to its numbers; it also runs in the cloud, where there is no RAPL | — |
 | S45 | K | Either | Idea 5 | Repeat V16 on a second Linux machine with RAPL: borrowed, or a rented bare-metal server. **Needs the owner to get one** | The same numbers as for the Victus, with committed logs | V16 |
-| S46 | U | Mac | Idea 3 | Dashboard mockups with the owner, including the `status.json` question. **Starts only when the owner says so** | The owner has approved one | — |
+| S46 | U | Mac | Idea 3 | Dashboard mockups with the owner, including the `status.json` question. The owner gave the go on 2026-12-26 | The owner has approved one | — |
 | S47 | U | Mac | Idea 3 | Build the approved mockup | Everything listed under "What exists today" in "Dashboard direction" still works, plus before/after and presentation mode; browser pass in both themes | new |
 
 **Checkpoints** (proposal). 13 of the sessions before the rehearsal run on the Victus (S45 not counted), about two a week from now on. That is the tightest part, because the Victus has pushed no results yet.
@@ -91,7 +91,7 @@ Added on 2026-12-23: the owner wants these built before February 13 too. Each is
 
 **If time runs short** (proposal): cut from S44 upwards before touching S14–S25. There, cut S21 first, then S24 together with S25, because a prediction nobody checked is not worth showing.
 
-**Waiting for the owner:** a public download (S17) and image (S32), the TUI library (S19), S27's answer, the runner in S38, the model in S40, a second machine for S45 and the go for S46. The interfaces in S30 and S31 got a yes on 2026-12-26; S31's Grafana page is UI and waits.
+**Waiting for the owner:** a public download (S17) and image (S32), the TUI library (S19), S27's answer, the runner in S38, the model in S40, a second machine for S45 and the pick of a mockup in S46. The interfaces in S30 and S31 got a yes on 2026-12-26; S31's Grafana page is UI and waits.
 
 **Not on the road:** ideas 1, 8, 10, 14, 22 and 24–28 stay in the list below. The Advisor session in the table above is dashboard work, so it waits for the same go as S46.
 
@@ -104,7 +104,9 @@ Added on 2026-12-23: the owner wants these built before February 13 too. Each is
 ## Dashboard direction
 The owner's decision (2026-12-23). It replaces the look in "S11 dashboard design" below (Hotspot-style tool UI, amber accent, dense bordered rows). This is idea 3.
 
-**Process: no mockups and no dashboard code now.** Its sessions are S46 and S47, and they start only when the owner says so. Then the owner and Claude make mockups first, and only the approved one is built.
+**Process:** the owner gave the go for mockups on 2026-12-26 (S46). Claude studies similar tools, tries ideas on its own, and shows only the two or three it stands behind, with the reasons. No dashboard code before the owner has picked one (S47).
+
+**What the owner asked for on 2026-12-26:** the dashboard and all pages, in our own style: a hybrid of real tools like this one and our own identity. Nothing glassy, centred or boxy that looks made by an AI. Every page is thought through from its user's side: why, what and how.
 
 - **Overall:** drop the old tool-like interface. Build a modern, minimal, professional product: a serious GUI tool's depth with a smooth, calm UI in the spirit of Notion. Do not copy Notion.
 - **Structure:** no glassmorphism. No boxes: no card grids, no panels in borders, no centred boxes. Structure comes from alignment, spacing, type size and a few thin dividers.
@@ -161,7 +163,7 @@ What several ideas run into today:
 |---|---|---|---|---|---|
 | 1 | **Pitch: "htop for energy, down to the function".** Joules per request, then yearly rupees and CO₂ across a fleet of servers, with request rate, server count and electricity price visible | API client (`/endpoints`) | A request rate: typed in, or read from the server | S | Merges "Carbon estimate (gCO₂)": joules × grid intensity. It covers active CPU package energy only (no idle share, memory or cooling), so say that next to the figure |
 | 2 | **Plug into any server:** one-command install as a systemd service, then container and Kubernetes; service/container names; Prometheus/Grafana; proof on Caddy first, then Redis and Postgres | Packaging (outside the agent code), `endpoint.Finder`, `Symbolizer`, `Exporter`, a name resolver | **Propose first:** `Exporter` and the name resolver are new interfaces | L | S16–S18, then S29–S33. Parts and limits below |
-| 3 | **Dashboard revamp:** see "Dashboard direction" above | API client (`web/`) | The owner's go, then an approved mockup | L | S46, S47, once the owner says so |
+| 3 | **Dashboard revamp:** see "Dashboard direction" above | API client (`web/`) | An approved mockup | L | S46, S47 |
 | 4 | **Bigger:** pull request energy check, multi-server view, advisor that suggests a fix and re-runs the test | API client; the check reads `Report` through the CLI | The check: a machine with RAPL (GitHub's runners have none). Multi-server: a `node` label. The advisor: lab mode | L | S31, S38–S40. Parts below |
 | 5 | **Keep it true:** accuracy and overhead against perf and turbostat, on more than one machine if possible | Nothing new (V5, V16, `scripts/victus.sh`) | The raw results (S14), the 10.79 W question (S15), a second Linux machine with RAPL | M | S14, S15, S45. Merges the old "overhead study" and "controlled-workload validation". turbostat reads the same RAPL counter, so it checks our arithmetic, not RAPL. P- and E-core cycles count the same today (backlog, M4) |
 
