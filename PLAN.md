@@ -75,7 +75,7 @@ Added on 2026-12-23: the owner wants these built before February 13 too. Each is
 | S37 | K | **Victus** (script: Mac, done) | Idea 16 | Git blame: a script builds each commit in a range, runs the same load 5 times and compares the functions with S20's diff | In a range of 10 commits it names the one with a planted wasteful change, from committed logs | V29 |
 | S38 | K | Mac (done) | Idea 4 | Pull request check: a GitHub workflow in the cloud (the owner's pick, 2026-12-26). It compares processor time, not joules, and says so. The Victus is not a runner | A planted wasteful change fails and the function is named; a docs change passes; a pull request from a fork never runs | — |
 | S39 | U | Mac (done) | Idea 4 | Lab mode: a sandbox that builds and races a patched copy of On Campus, without root and without internet access | A patch that never ends or tries to reach the internet is stopped; a good one returns joules per request | V24 |
-| S40 | U | Mac | Idea 4 | Advisor, second half: it suggests a fix, builds it in lab mode and re-runs the race, in the terminal. Local Ollama by default, and it shows what it sends first (kept decisions). The owner's pick (2026-12-26): Ollama with a model that is already on the Mac. It must not hog memory: the small model by default, loaded for one answer and unloaded right after. **Ask first:** any dependency or download | For one wasteful version it shows joules per request before and after its fix, also when the fix does not help | new |
+| S40 | U | Mac (done) | Idea 4 | Advisor, second half: it suggests a fix, builds it in lab mode and re-runs the race, in the terminal. Local Ollama by default, and it shows what it sends first (kept decisions). The owner's pick (2026-12-26): Ollama with a model that is already on the Mac. It must not hog memory: the small model by default, loaded for one answer and unloaded right after. **Ask first:** any dependency or download | For one wasteful version it shows joules per request before and after its fix, also when the fix does not help | V33 |
 | S41 | K | **Victus** | Idea 17 | Follow the joules (not now: the owner's answer to S27): charge Postgres's energy to the app function that sent the query | With two functions that send different queries, the split matches what each costs alone, within a stated error | — |
 | S42 | K | **Victus** | Idea 18 | Sleep breakers (not now: the owner's answer to S27): which functions wake an idle CPU, times a cost per wake-up fitted on the Victus | A test program with a 1 ms timer comes out on top; its estimate is compared with RAPL's package energy with and without it | — |
 | S43 | K | **Victus** | Idea 19 | Noisy neighbour (not now: the owner's answer to S27): cache misses next to cycles, for the same load alone and next to a cache-heavy program | The extra energy per request is given with its spread over 5 repetitions | — |
@@ -96,7 +96,7 @@ Added on 2026-12-23: the owner wants these built before February 13 too. Each is
 
 **No downloads without a clear yes** (the owner, 2026-12-26). Say first what it is, where it comes from, how big it is and how to remove it. Nothing may hog memory or fill the disk.
 
-**Mac order now:** S40.
+**Mac order now:** nothing is left that needs no answer from the owner.
 
 **Not on the road:** ideas 1, 8, 10, 14, 22 and 24–27 stay in the list below. The Advisor session in the table above is dashboard work, so it waits for the same go as S46.
 
