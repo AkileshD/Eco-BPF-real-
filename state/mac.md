@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: none
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S48, the sample count and the ± (part 1 of `docs/sampler-proposal.md`)
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: none
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/bpf/`, `internal/sampler/`, `internal/attrib/`, `internal/export/`, `internal/flow/`, `internal/api/`, `cmd/ecobpf/`, `web/`, `CLAUDE.md` (data contract)
 
 **Next session (Mac):** S48, the sample count and the ± (part 1 of `docs/sampler-proposal.md`). Then S34, S19, S31's Grafana page, S38, S40. The owner's answers of 2026-12-26 are in `state/decisions.md`.
 
