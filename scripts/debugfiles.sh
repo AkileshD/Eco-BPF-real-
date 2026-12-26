@@ -5,8 +5,8 @@
 #
 #   sudo scripts/debugfiles.sh /usr/bin/redis-server /usr/lib/postgresql/16/bin/postgres
 #
-# Restart the agent afterwards. Needs curl and readelf (package binutils). For the C
-# library, install the package libc6-dbg instead.
+# The C library works too: /usr/lib/x86_64-linux-gnu/libc.so.6. Restart the agent
+# afterwards. Needs curl and readelf (package binutils).
 set -uo pipefail
 if [ $# = 0 ]; then
 	sed -n '2,/^set/s/^# \{0,1\}//p' "$0"
@@ -18,12 +18,16 @@ get() { curl -fsSL --connect-timeout 10 --max-time 300 "$@"; }
 # from_launchpad FILE DEBUGFILE: Ubuntu's debug-file server often lacks the newest
 # security updates. Launchpad, where Ubuntu builds its packages, has every version.
 from_launchpad() {
-	local api=https://api.launchpad.net/devel/ubuntu pkg version entry url
-	pkg=$(dpkg -S "$(readlink -f "$1")" 2>/dev/null | head -n 1 | cut -d : -f 1)
-	version=$(dpkg-query -W -f '${Version}' "$pkg" 2>/dev/null) || return
+	local api=https://api.launchpad.net/devel/ubuntu file arch pkg debug version entry url
+	file=$(readlink -f "$1") arch=$(dpkg --print-architecture)
+	# Before 24.04, dpkg lists some files under /lib, which is a link to /usr/lib.
+	pkg=$({ dpkg -S "$file" || dpkg -S "${file#/usr}"; } 2>/dev/null | head -n 1 | cut -d : -f 1)
+	version=$(dpkg-query -W -f '${Version}' "$pkg:$arch" 2>/dev/null) || return
+	debug=$pkg-dbgsym
+	[ "$pkg" = libc6 ] && debug=libc6-dbg # the C library's has a name of its own
 	entry=$(get -G "$api/+archive/primary" -d ws.op=getPublishedBinaries -d exact_match=true \
-		-d "binary_name=$pkg-dbgsym" --data-urlencode "version=$version" \
-		-d "distro_arch_series=$api/$VERSION_CODENAME/$(dpkg --print-architecture)" |
+		-d "binary_name=$debug" --data-urlencode "version=$version" \
+		-d "distro_arch_series=$api/$VERSION_CODENAME/$arch" |
 		grep -o '"self_link": "[^"]*' | head -n 1 | cut -d '"' -f 4)
 	[ -n "$entry" ] || return
 	url=$(get "$entry?ws.op=binaryFileUrls" | grep -o 'http[^"]*' | head -n 1)
