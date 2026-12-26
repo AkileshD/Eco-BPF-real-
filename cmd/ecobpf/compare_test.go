@@ -20,6 +20,7 @@ func TestRecordAndCompare(t *testing.T) {
 	dir := t.TempDir()
 	before, after, svg := filepath.Join(dir, "before.json"), filepath.Join(dir, "after.json"), filepath.Join(dir, "diff.svg")
 	started := time.Now()
+	var watts []float64 // of each recording: a slow computer has fewer of the scripted steps in a second
 	for _, path := range []string{before, after} {
 		out, errOut, code := runCLI("record", "-agent", r.base+"/", "-for", "1s", path)
 		if code != 0 || !strings.Contains(out, "Saved 1 s to "+path) {
@@ -33,6 +34,7 @@ func TestRecordAndCompare(t *testing.T) {
 		if w := run.Flame.Window; w.From.Before(started) || math.Abs(run.Seconds()-1) > 0.15 || run.Agent.Source != "script" {
 			t.Errorf("started %v, saved %v to %v (%s)", started, w.From, w.To, run.Agent.Source)
 		}
+		watts = append(watts, run.Flame.Window.ShownJ/run.Seconds())
 		started = time.Now()
 	}
 
@@ -40,8 +42,7 @@ func TestRecordAndCompare(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("compare: exit %d\n%s", code, errOut)
 	}
-	// The same work with twice the requests is half the energy per request.
-	for _, want := range []string{"busyloop: ", " J per request before", "That is 5", "% less.", "main.hot", "total", "Flamegraphs: " + svg} {
+	for _, want := range []string{"busyloop: ", " J per request before", "That is ", "% less.", "main.hot", "total", "Flamegraphs: " + svg} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, out)
 		}
@@ -57,6 +58,10 @@ func TestRecordAndCompare(t *testing.T) {
 	}
 	if d.After <= 0 || math.Abs(sum-d.After) > 1e-9*d.After {
 		t.Errorf("-json: the rows add up to %v J per request, the total is %v", sum, d.After)
+	}
+	// The same power with twice the requests is half the energy per request.
+	if want := d.Before / 2 * watts[1] / watts[0]; math.Abs(d.After-want) > 1e-6*want {
+		t.Errorf("-json: %v J per request after, want %v", d.After, want)
 	}
 	if b, err := os.ReadFile(svg); err != nil || !strings.Contains(string(b), "Before: before.json") {
 		t.Errorf("svg: %v", err)
