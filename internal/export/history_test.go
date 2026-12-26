@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"math/rand"
 	"net/http/httptest"
 	"net/url"
@@ -44,7 +45,7 @@ func randomInput(rng *rand.Rand, seq int) (int, uint64, float64, []attrib.Sample
 	addrs := []uint64{aHot, aWarm, aRound, aMain, aHash, aHandler, aServe}
 	var samples []attrib.Sample
 	for i := rng.Intn(40); i > 0; i-- {
-		s := attrib.Sample{TGID: uint32(40 + rng.Intn(5)), CgroupID: uint64(6 + rng.Intn(3)), Weight: uint64(rng.Int63n(3_000_000_000 / 99))}
+		s := attrib.Sample{TGID: uint32(40 + rng.Intn(5)), CgroupID: uint64(6 + rng.Intn(3)), Weight: uint64(rng.Int63n(3_000_000_000 / 99)), Count: uint64(1 + rng.Intn(9))}
 		for d := rng.Intn(6); d > 0; d-- {
 			s.User = append(s.User, addrs[rng.Intn(len(addrs))]+0x10+uint64(rng.Intn(0x80)))
 		}
@@ -56,7 +57,8 @@ func randomInput(rng *rand.Rand, seq int) (int, uint64, float64, []attrib.Sample
 	return seq, uint64(rng.Int63n(60_000_000)), 5, samples
 }
 
-// sameJSON compares two answers, floats within 1e-9.
+// sameJSON compares two answers, floats within 1e-9. The ± only has to be about the same: the
+// history keeps one whole number for it.
 func sameJSON(t *testing.T, name string, got, want any) {
 	t.Helper()
 	var g, w any
@@ -87,7 +89,11 @@ func sameJSON(t *testing.T, name string, got, want any) {
 		case map[string]any:
 			b, ok := b.(map[string]any)
 			for k := range a { // the invariant's error is rounding noise, checked by invariant_ok
-				ok = ok && (k == "invariant_err_uj" || same(a[k], b[k]))
+				if strings.HasSuffix(k, "margin_j") {
+					ok = ok && math.Abs(a[k].(float64)-b[k].(float64)) <= 0.25*b[k].(float64)
+				} else if !strings.HasSuffix(k, "samples") && k != "variance_j2" && k != "invariant_err_uj" {
+					ok = ok && same(a[k], b[k])
+				}
 			}
 			return ok && len(a) == len(b)
 		}
@@ -146,8 +152,10 @@ func TestHistoryReplaysTheSame(t *testing.T) {
 	}
 }
 
-// What was saved before S30 has no services. It is still read, and its joules are the same.
-func TestHistoryFromBeforeServices(t *testing.T) {
+// olderHistory saves five intervals and then changes both JSON values of the file, into what an
+// older agent would have saved. It returns the folder.
+func olderHistory(t *testing.T, change func(v map[string]any)) string {
+	t.Helper()
 	dir := t.TempDir()
 	h := openHistory(t, dir, 1<<20)
 	for seq := 1; seq <= 5; seq++ {
@@ -172,12 +180,7 @@ func TestHistoryFromBeforeServices(t *testing.T) {
 		if err := dec.Decode(&v); err != nil {
 			t.Fatal(err)
 		}
-		if stacks, ok := v["stacks"].([]any); ok {
-			delete(v, "services")
-			for _, s := range stacks {
-				delete(s.(map[string]any), "service")
-			}
-		}
+		change(v)
 		json.NewEncoder(out).Encode(v)
 	}
 	file.Close()
@@ -185,6 +188,19 @@ func TestHistoryFromBeforeServices(t *testing.T) {
 	if err := os.WriteFile(path, old.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return dir
+}
+
+// What was saved before S30 has no services. It is still read, and its joules are the same.
+func TestHistoryFromBeforeServices(t *testing.T) {
+	dir := olderHistory(t, func(v map[string]any) {
+		if stacks, ok := v["stacks"].([]any); ok {
+			delete(v, "services")
+			for _, s := range stacks {
+				delete(s.(map[string]any), "service")
+			}
+		}
+	})
 	span := Span{From: at(0), To: at(5)}
 	past, err := openHistory(t, dir, 1<<20).Between(span.From, span.To)
 	if err != nil {
@@ -198,6 +214,35 @@ func TestHistoryFromBeforeServices(t *testing.T) {
 		want.Processes[i].Service = api.Service{}
 	}
 	sameJSON(t, "processes", got, want)
+}
+
+// What was saved before S48 has no number of samples: the joules are the same, and nothing
+// has a ±, not even together with newer intervals.
+func TestHistoryFromBeforeSampleCount(t *testing.T) {
+	dir := olderHistory(t, func(v map[string]any) {
+		intervals, _ := v["intervals"].([]any)
+		for _, iv := range intervals {
+			stacks := iv.(map[string]any)["stacks"].([]any)
+			for i, s := range stacks {
+				stacks[i] = s.([]any)[:2]
+			}
+		}
+	})
+	span := Span{From: at(0), To: at(6)}
+	past, err := openHistory(t, dir, 1<<20).Between(at(0), at(5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := scriptedRun(6)
+	got, want := Functions(append(past, live[5]), span, api.Filter{}, nil, 0), Functions(live, span, api.Filter{}, nil, 0)
+	if len(past) != 5 || got.Window.Samples != 0 || want.Window.Samples == 0 {
+		t.Fatalf("%d intervals, %d samples, the live answer has %d", len(past), got.Window.Samples, want.Window.Samples)
+	}
+	for i, w := range want.Functions {
+		if g := got.Functions[i]; g.Function != w.Function || !near(g.TotalJ, w.TotalJ) || g.TotalMarginJ != 0 || w.TotalMarginJ == 0 {
+			t.Errorf("row %d: %+v, live %+v", i, g, w)
+		}
+	}
 }
 
 // The summary of a minute names the program's own functions, with what they called.

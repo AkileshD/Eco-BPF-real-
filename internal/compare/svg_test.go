@@ -97,7 +97,7 @@ func TestShadeOf(t *testing.T) {
 		{100, 92, same}, {100, 108, same}, {100, 88, less}, {100, 115, more}, // within 10%, and not
 		{0, 0.5, same}, {1.5, 0.7, same}, {0, 0, same}, // too small to tell
 	} {
-		if got := shadeOf(Energy{tc.before, tc.after}, 1); got != tc.want {
+		if got := shadeOf(Energy{Before: tc.before, After: tc.after}, 1); got != tc.want {
 			t.Errorf("%v -> %v: %s, want %s", tc.before, tc.after, got.meaning, tc.want.meaning)
 		}
 	}

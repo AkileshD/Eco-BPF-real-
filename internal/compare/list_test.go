@@ -43,6 +43,21 @@ func TestWriteList(t *testing.T) {
 	}
 }
 
+// With the numbers of samples, every change has its ±, and what can be chance is not listed.
+func TestWriteListMargins(t *testing.T) {
+	got := list(Compare(counted(naive), counted(optimized), perRequest), 10)
+	for _, want := range []string{
+		"   CHANGE     ±  BEFORE  AFTER  mJ per request, ESTIMATED\n",
+		"    -6.00  2.77   10.00   4.00  runtime.gcBgMarkWorker (Go's garbage collector)\n",
+		"    +1.00  2.79   10.00  11.00  1 other function\n", // the page: less than its ±
+		"A change smaller than its ± can be chance,",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in\n%s", want, got)
+		}
+	}
+}
+
 func TestSummary(t *testing.T) {
 	for _, tc := range []struct {
 		before, after float64
@@ -55,7 +70,7 @@ func TestSummary(t *testing.T) {
 		{100, 100.5, "x: 100.00 W before, 100.50 W after. That is about the same."},
 		{0, 3, "x: 0.00 W before, 3.00 W after."},
 	} {
-		if got := (Diff{Name: "x", Energy: Energy{tc.before, tc.after}}).Summary(); got != tc.want {
+		if got := (Diff{Name: "x", Energy: Energy{Before: tc.before, After: tc.after}}).Summary(); got != tc.want {
 			t.Errorf("got %q, want %q", got, tc.want)
 		}
 	}

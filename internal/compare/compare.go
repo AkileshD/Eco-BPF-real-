@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
+	"github.com/AkileshD/Eco-BPF-real-/internal/chance"
 	"github.com/AkileshD/Eco-BPF-real-/internal/owner"
 )
 
@@ -23,14 +24,31 @@ type Options struct {
 type Energy struct {
 	Before float64 `json:"before"`
 	After  float64 `json:"after"`
+	// Margin is the ± of the change: a smaller change can be chance (package chance). It is 0
+	// if one of the runs is from before 2026-12-26 and has no number of samples.
+	Margin float64 `json:"margin,omitempty"`
+
+	basisBefore, basisAfter chance.Basis
 }
 
 // Change is negative when the thing used less in the second run.
 func (e Energy) Change() float64 { return e.After - e.Before }
 
+// ByChance says whether the change can be chance alone.
+func (e Energy) ByChance() bool { return e.Margin > 0 && math.Abs(e.Change()) < e.Margin }
+
 func (e *Energy) add(x Energy) {
 	e.Before += x.Before
 	e.After += x.After
+	e.basisBefore.Add(x.basisBefore)
+	e.basisAfter.Add(x.basisAfter)
+}
+
+// judge sets the margin. machine is all energy that was split in both runs.
+func (e *Energy) judge(machine Energy) {
+	e.Margin = chance.Change(
+		chance.Margin(e.Before, e.basisBefore, machine.Before, machine.basisBefore),
+		chance.Margin(e.After, e.basisAfter, machine.After, machine.basisAfter))
 }
 
 // Diff is what changed between two runs. `ecobpf compare -json` prints it.
@@ -42,6 +60,8 @@ type Diff struct {
 	// so their changes add up to the change of the whole.
 	Rows []Row `json:"rows"`
 	Tree *Node `json:"-"` // both runs' call trees in one, for the flamegraph
+
+	machine Energy // everything that ran in both runs, compared or not
 }
 
 // Row is a function of the program's own code with all the library code it called, or
@@ -68,11 +88,15 @@ func Compare(before, after Run, opt Options) Diff {
 		d.Name = opt.Comm
 	}
 	d.Tree = &Node{Name: d.Name}
-	oneJoule := Energy{1 / before.Seconds(), 1 / after.Seconds()} // in watts
+	oneJoule := Energy{Before: 1 / before.Seconds(), After: 1 / after.Seconds()} // in watts
 	if d.PerRequest {
 		oneJoule.Before /= opt.RateBefore
 		oneJoule.After /= opt.RateAfter
 	}
+
+	b, a := before.Flame.Window, after.Flame.Window
+	d.machine = Energy{Before: (b.ActiveJ - b.UnattributedJ) * oneJoule.Before, After: (a.ActiveJ - a.UnattributedJ) * oneJoule.After,
+		basisBefore: b.Basis.In(oneJoule.Before), basisAfter: a.Basis.In(oneJoule.After)}
 
 	programs := owner.LearnAll(slices.Concat(before.Flame.Stacks, after.Flame.Stacks))
 	rows := map[Row]*Row{} // the key is a row without its energy
@@ -97,15 +121,16 @@ func Compare(before, after Run, opt Options) Diff {
 		d.Tree.addStack(frames, e)
 	}
 	for _, s := range before.Flame.Stacks {
-		add(s, Energy{Before: s.EnergyJ * oneJoule.Before})
+		add(s, Energy{Before: s.EnergyJ * oneJoule.Before, basisBefore: s.Basis.In(oneJoule.Before)})
 	}
 	for _, s := range after.Flame.Stacks {
-		add(s, Energy{After: s.EnergyJ * oneJoule.After})
+		add(s, Energy{After: s.EnergyJ * oneJoule.After, basisAfter: s.Basis.In(oneJoule.After)})
 	}
 
+	d.Tree.finish(d.machine)
 	d.Energy = d.Tree.Energy
-	d.Tree.sort()
 	for _, r := range rows {
+		r.judge(d.machine)
 		d.Rows = append(d.Rows, *r)
 	}
 	slices.SortFunc(d.Rows, func(a, b Row) int {
@@ -148,11 +173,13 @@ func (n *Node) addStack(frames []string, e Energy) {
 	n.Callees[i].addStack(frames[1:], e)
 }
 
-func (n *Node) sort() {
+// finish sets the margins, and sorts what every function calls.
+func (n *Node) finish(machine Energy) {
+	n.judge(machine)
 	slices.SortFunc(n.Callees, func(a, b *Node) int {
 		return cmp.Or(cmp.Compare(max(b.Before, b.After), max(a.Before, a.After)), cmp.Compare(a.Name, b.Name))
 	})
 	for _, c := range n.Callees {
-		c.sort()
+		c.finish(machine)
 	}
 }

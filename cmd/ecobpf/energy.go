@@ -236,7 +236,7 @@ func printEnergy(w io.Writer, iv energyInterval, o energyOptions) {
 		return
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "rank\t  self J\t total J\t self%\tfunction\tmodule\tpid/comm")
+	fmt.Fprintln(tw, "rank\t  self J\t      ±\t total J\t      ±\t self%\tfunction\tmodule\tpid/comm")
 	for _, r := range iv.Rows[:min(o.n, len(iv.Rows))] {
 		mod := r.Module
 		if strings.HasPrefix(mod, "/") {
@@ -245,8 +245,8 @@ func printEnergy(w io.Writer, iv energyInterval, o energyOptions) {
 		if mod == "" {
 			mod = "-"
 		}
-		fmt.Fprintf(tw, "%4d\t%8.4f\t%8.4f\t%5.1f%%\t%s\t%s\t%d/%s\n",
-			r.Rank, r.SelfJ, r.TotalJ, r.SelfPct, r.Function, mod, r.PID, r.Comm)
+		fmt.Fprintf(tw, "%4d\t%8.4f\t%7.4f\t%8.4f\t%7.4f\t%5.1f%%\t%s\t%s\t%d/%s\n",
+			r.Rank, r.SelfJ, r.SelfMarginJ, r.TotalJ, r.TotalMarginJ, r.SelfPct, r.Function, mod, r.PID, r.Comm)
 	}
 	tw.Flush()
 }

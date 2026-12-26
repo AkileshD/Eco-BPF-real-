@@ -350,15 +350,18 @@ var windowKeys = []string{
 	"window", "window.active_j", "window.filter", "window.filter.comm", "window.filter.pid", "window.filter.service", "window.first_seq",
 	"window.from", "window.idle_j", "window.intervals", "window.invariant_err_uj", "window.invariant_ok",
 	"window.last_seq", "window.node", "window.package_j", "window.seconds", "window.shown_j", "window.to", "window.unattributed_j",
+	"window.samples", "window.variance_j2",
 }
 
 // flowKeys are the keys of /flow when its steps are this deep.
 func flowKeys(depth int) []string {
-	keys := append([]string{"programs", "programs[].comm", "programs[].energy_j", "programs[].more", "programs[].pids", "programs[].service"}, windowKeys...)
+	keys := append([]string{"programs", "programs[].comm", "programs[].energy_j", "programs[].more", "programs[].pids", "programs[].service",
+		"programs[].margin_j", "programs[].samples"}, windowKeys...)
 	steps := "programs[].steps"
 	for range depth {
 		keys = append(keys, steps, steps+"[].name", steps+"[].kind", steps+"[].started_by", steps+"[].energy_j", steps+"[].more",
-			steps+"[].burned", steps+"[].burned[].function", steps+"[].burned[].energy_j")
+			steps+"[].burned", steps+"[].burned[].function", steps+"[].burned[].energy_j",
+			steps+"[].margin_j", steps+"[].samples", steps+"[].burned[].margin_j", steps+"[].burned[].samples")
 		steps += "[].steps"
 	}
 	return append(keys, steps)
@@ -391,29 +394,32 @@ func TestJSONKeysPinned(t *testing.T) {
 		api.PathFunctions: append([]string{
 			"count", "functions", "functions[].comm", "functions[].function", "functions[].module", "functions[].pid",
 			"functions[].rank", "functions[].self_j", "functions[].self_pct", "functions[].self_weight", "functions[].total_j",
-			"functions[].total_pct", "functions[].total_weight", "functions[].cgroup", "functions[].service", "functions[].service_kind",
+			"functions[].total_pct", "functions[].total_weight", "functions[].self_samples", "functions[].total_samples",
+			"functions[].self_margin_j", "functions[].total_margin_j", "functions[].cgroup", "functions[].service", "functions[].service_kind",
 		}, windowKeys...),
 		api.PathProcesses: append([]string{
 			"count", "processes", "processes[].comm", "processes[].energy_j", "processes[].pct", "processes[].pid",
-			"processes[].cgroup", "processes[].service", "processes[].service_kind",
+			"processes[].cgroup", "processes[].service", "processes[].service_kind", "processes[].samples", "processes[].margin_j",
 		}, windowKeys...),
 		api.PathFlame: append([]string{
 			"count", "stacks", "stacks[].comm", "stacks[].energy_j", "stacks[].frames", "stacks[].pid", "stacks[].service",
+			"stacks[].samples", "stacks[].variance_j2",
 		}, windowKeys...),
 		api.PathEndpoints: append([]string{
 			"count", "endpoints", "endpoints[].comm", "endpoints[].endpoint", "endpoints[].energy_j", "endpoints[].handler",
 			"endpoints[].pct", "endpoints[].pid", "endpoints[].rank", "note", "other_j",
-			"endpoints[].cgroup", "endpoints[].service", "endpoints[].service_kind",
+			"endpoints[].cgroup", "endpoints[].service", "endpoints[].service_kind", "endpoints[].samples", "endpoints[].margin_j",
 		}, windowKeys...),
 		api.PathServices: append([]string{
 			"count", "services", "services[].cgroup", "services[].energy_j", "services[].pct", "services[].rank",
-			"services[].service", "services[].service_kind",
+			"services[].service", "services[].service_kind", "services[].samples", "services[].margin_j",
 		}, windowKeys...),
 		api.PathFlow: flowKeys(3),
 		api.PathFunctions + "?points=10": append([]string{
 			"count", "functions", "functions[].comm", "functions[].function", "functions[].module", "functions[].pid",
 			"functions[].rank", "functions[].self_j", "functions[].self_pct", "functions[].self_weight", "functions[].total_j",
-			"functions[].total_pct", "functions[].total_weight", "functions[].cgroup", "functions[].service", "functions[].service_kind",
+			"functions[].total_pct", "functions[].total_weight", "functions[].self_samples", "functions[].total_samples",
+			"functions[].self_margin_j", "functions[].total_margin_j", "functions[].cgroup", "functions[].service", "functions[].service_kind",
 			"functions[].self_curve", "functions[].total_curve", "window.curve", "window.curve.idle_w", "window.curve.package_w",
 			"window.curve.shown_w", "window.curve.times",
 		}, windowKeys...),

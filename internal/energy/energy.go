@@ -46,10 +46,14 @@ type Row struct {
 	PID      uint32  `json:"pid"`
 	Comm     string  `json:"comm"`
 	// SelfWeight and TotalWeight are the sample weights behind SelfJ and TotalJ: CPU
-	// cycles (or ns with the cpu-clock fallback). The eBPF counts map sums weight per
-	// stack, so there is no per-function sample count; the weight is the exact share.
+	// cycles (or ns with the cpu-clock fallback). They are the exact share.
 	SelfWeight  uint64 `json:"self_weight"`
 	TotalWeight uint64 `json:"total_weight"`
+	// The margins are the ± of SelfJ and TotalJ (package chance), from this many samples.
+	SelfSamples  uint64  `json:"self_samples"`
+	TotalSamples uint64  `json:"total_samples"`
+	SelfMarginJ  float64 `json:"self_margin_j"`
+	TotalMarginJ float64 `json:"total_margin_j"`
 }
 
 // Process is one process's estimated energy (all its threads), in joules.
@@ -136,6 +140,9 @@ func Compute(in Input, sym symbol.Symbolizer, comm top.CommFunc, opt Options) Re
 			Function: f.Name, Module: rec.module(f.TGID, f.Name),
 			PID: f.TGID, Comm: commOf(f.TGID),
 			SelfWeight: f.SelfWeight, TotalWeight: f.TotalWeight,
+			SelfSamples: f.SelfBasis.Samples, TotalSamples: f.TotalBasis.Samples,
+			SelfMarginJ:  rep.Margin(f.SelfUJ, f.SelfBasis) / 1e6,
+			TotalMarginJ: rep.Margin(f.TotalUJ, f.TotalBasis) / 1e6,
 		}
 		if shownUJ > 0 {
 			r.SelfPct = 100 * f.SelfUJ / shownUJ

@@ -99,6 +99,10 @@ func heavyWorkload(procs, funcs, stacks int, seed int64) (sampler.Sampler, energ
 		b.Records = append(b.Records, sampler.Record{Sample: attrib.Sample{
 			TGID: uint32(5000 + p), PID: uint32(5000 + p), CgroupID: uint64(p), User: user, Kernel: kernel, Weight: w}})
 	}
+	for i := range b.Records {
+		s := &b.Records[i].Sample
+		s.Count = 1 + s.Weight*198/total // there are more stacks here than samples; each has at least one
+	}
 	b.CPUs = []sampler.CPUStats{
 		{CPU: 0, Samples: 99, Weight: total / 2},
 		{CPU: 1, Samples: 99, Weight: total - total/2},
@@ -134,7 +138,7 @@ func mockWorkload() (sampler.Sampler, energySymbolizer, processes) {
 		4300: {Name: "webapp", Kind: service.Container, Cgroup: "/system.slice/docker-webapp.scope"},
 	}
 	rec := func(tgid uint32, user, kernel []uint64, w uint64) sampler.Record {
-		return sampler.Record{Sample: attrib.Sample{TGID: tgid, PID: tgid, CgroupID: uint64(tgid), User: user, Kernel: kernel, Weight: w}}
+		return sampler.Record{Sample: attrib.Sample{TGID: tgid, PID: tgid, CgroupID: uint64(tgid), User: user, Kernel: kernel, Weight: w, Count: (w + 5_000_000) / 10_000_000}}
 	}
 	// Caller frames are return addresses: a few bytes into the caller.
 	batch := sampler.Batch{

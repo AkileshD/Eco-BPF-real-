@@ -10,38 +10,49 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/internal/owner"
 )
 
-// noise is the smallest change worth showing, as a share of the smaller total. Below it,
-// a function differs from run to run by chance, because the agent samples.
+// noise is the smallest change worth showing, as a share of the smaller total.
 const noise = 0.01
 
 func (d Diff) smallest() float64 { return noise * min(d.Before, d.After) }
 
-// WriteList prints what changed: one sentence, the n biggest changes, and the total
-// they add up to.
+// WriteList prints what changed: one sentence, the n biggest changes that chance can't
+// explain, and the total they add up to.
 func WriteList(w io.Writer, d Diff, n int) {
 	fmt.Fprintf(w, "%s\n\n", d.Summary())
 	unit, size := d.unit()
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
-	line := func(e Energy, what string) {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t  %s\n", signed(e.Change()/size), amount(e.Before/size), amount(e.After/size), what)
-	}
-	fmt.Fprintf(tw, "CHANGE\tBEFORE\tAFTER\t  %s, ESTIMATED\n", unit)
-	rest, others := d.Energy, 0
-	for i, r := range d.Rows {
-		if i >= n || math.Abs(r.Change()) < d.smallest() {
-			others = len(d.Rows) - i
-			break
+	known := d.Margin > 0
+	line := func(change, margin, before, after, what string) {
+		if known {
+			change += "\t" + margin
 		}
-		line(r.Energy, r.describe(d.Name))
-		rest.add(Energy{-r.Before, -r.After})
+		fmt.Fprintf(tw, "%s\t%s\t%s\t  %s\n", change, before, after, what)
 	}
+	row := func(e Energy, what string) {
+		line(signed(e.Change()/size), fmt.Sprintf("%.2f", e.Margin/size), amount(e.Before/size), amount(e.After/size), what)
+	}
+	line("CHANGE", "±", "BEFORE", "AFTER", unit+", ESTIMATED")
+	rest, listed, others := Energy{}, 0, 0
+	for _, r := range d.Rows {
+		if listed >= n || math.Abs(r.Change()) < d.smallest() || r.ByChance() {
+			rest.add(r.Energy)
+			others++
+			continue
+		}
+		row(r.Energy, r.describe(d.Name))
+		listed++
+	}
+	rest.judge(d.machine)
 	if others == 1 {
-		line(rest, "1 other function")
+		row(rest, "1 other function")
 	} else if others > 1 {
-		line(rest, fmt.Sprintf("%d other functions", others))
+		row(rest, fmt.Sprintf("%d other functions", others))
 	}
-	line(d.Energy, "total")
+	row(d.Energy, "total")
 	tw.Flush()
+	if known {
+		fmt.Fprintln(w, "\nA change smaller than its ± can be chance, so those functions are counted with the others.\nA bigger one can still come from the load. Record twice before you believe it.")
+	}
 	fmt.Fprintln(w, "\nA function's energy includes the library code it calls, not your other functions.")
 }
 

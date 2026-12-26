@@ -3,6 +3,7 @@ package export
 import (
 	"math"
 	"math/rand"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
 	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
+	"github.com/AkileshD/Eco-BPF-real-/internal/chance"
 	"github.com/AkileshD/Eco-BPF-real-/internal/endpoint"
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
 	"github.com/AkileshD/Eco-BPF-real-/internal/service"
@@ -156,10 +158,10 @@ func scripted(seq int) Interval { return NewInterval(resultOf(scriptedInput(seq)
 
 func scriptedInput(seq int) (_ int, pkgUJ uint64, idleW float64, samples []attrib.Sample) {
 	samples = []attrib.Sample{
-		{TGID: 42, PID: 42, CgroupID: cgBusy, User: []uint64{aHot + 0x10, aRound + 0x21, aMain + 0x31}, Weight: 700},
-		{TGID: 42, PID: 42, CgroupID: cgBusy, User: []uint64{aWarm + 0x10, aRound + 0x41, aMain + 0x31}, Weight: 300},
-		{TGID: 43, PID: 43, CgroupID: cgWeb, User: []uint64{aHash + 0x80, aHandler + 0x15, aServe + 0x22}, Weight: uint64(100 * seq)},
-		{TGID: 43, PID: 44, CgroupID: cgWeb, User: []uint64{aHandler + 0x40, aServe + 0x22}, Kernel: []uint64{aKern}, Weight: 100},
+		{TGID: 42, PID: 42, CgroupID: cgBusy, User: []uint64{aHot + 0x10, aRound + 0x21, aMain + 0x31}, Weight: 700, Count: 7},
+		{TGID: 42, PID: 42, CgroupID: cgBusy, User: []uint64{aWarm + 0x10, aRound + 0x41, aMain + 0x31}, Weight: 300, Count: 3},
+		{TGID: 43, PID: 43, CgroupID: cgWeb, User: []uint64{aHash + 0x80, aHandler + 0x15, aServe + 0x22}, Weight: uint64(100 * seq), Count: uint64(seq)},
+		{TGID: 43, PID: 44, CgroupID: cgWeb, User: []uint64{aHandler + 0x40, aServe + 0x22}, Kernel: []uint64{aKern}, Weight: 100, Count: 1},
 	}
 	return seq, uint64(10+seq) * 1_000_000, 2, samples
 }
@@ -391,8 +393,8 @@ func TestServicesWindow(t *testing.T) {
 	for seq := 1; seq <= 3; seq++ {
 		n, pkg, idle, samples := scriptedInput(seq)
 		samples = append(samples,
-			attrib.Sample{TGID: 50, CgroupID: cgWeb, User: []uint64{aHot}, Weight: 400}, // a second process of web
-			attrib.Sample{TGID: 60, CgroupID: 99, User: []uint64{aHot}, Weight: 50})
+			attrib.Sample{TGID: 50, CgroupID: cgWeb, User: []uint64{aHot}, Weight: 400, Count: 4}, // a second process of web
+			attrib.Sample{TGID: 60, CgroupID: 99, User: []uint64{aHot}, Weight: 50, Count: 1})
 		meta, res := resultOf(n, pkg, idle, samples)
 		meta.Services = func(id uint64) service.Service {
 			if id == 99 {
@@ -479,7 +481,7 @@ func TestWindowInvariantRandom(t *testing.T) {
 	for seq := 1; seq <= 120; seq++ {
 		var samples []attrib.Sample
 		for i := rng.Intn(40); i > 0; i-- { // sometimes no samples: all unattributed
-			s := attrib.Sample{TGID: uint32(40 + rng.Intn(4)), CgroupID: uint64(6 + rng.Intn(3)), Weight: uint64(rng.Int63n(3_000_000_000 / 99))}
+			s := attrib.Sample{TGID: uint32(40 + rng.Intn(4)), CgroupID: uint64(6 + rng.Intn(3)), Weight: uint64(rng.Int63n(3_000_000_000 / 99)), Count: uint64(1 + rng.Intn(9))}
 			for d := rng.Intn(6); d > 0; d-- {
 				s.User = append(s.User, addrs[rng.Intn(len(addrs))]+uint64(rng.Intn(0x100)))
 			}
@@ -500,6 +502,7 @@ func TestWindowInvariantRandom(t *testing.T) {
 		if !w.InvariantOK {
 			t.Fatalf("window invariant flagged: %+v", w)
 		}
+		checkMargins(t, fr, Flame(part, Last(window), api.Filter{}))
 		var active, self, procs, services, stacks float64
 		for _, iv := range Select(part, Last(window)) {
 			active += iv.ActiveJ
@@ -528,6 +531,33 @@ func TestWindowInvariantRandom(t *testing.T) {
 					trial, w.Intervals, window, name, sum, w.UnattributedJ, active, w.ActiveJ)
 			}
 		}
+	}
+}
+
+// checkMargins works the ± of the first functions out from the stacks they are in.
+func checkMargins(t *testing.T, functions api.FunctionsResponse, flame api.FlameResponse) {
+	t.Helper()
+	w, samples := functions.Window, uint64(0)
+	for i, f := range functions.Functions {
+		samples += f.SelfSamples
+		if i >= 5 {
+			continue
+		}
+		var self, total chance.Basis
+		for _, s := range flame.Stacks {
+			if s.PID == f.PID && slices.Contains(s.Frames, f.Function) {
+				total.Add(s.Basis)
+				if s.Frames[len(s.Frames)-1] == f.Function {
+					self.Add(s.Basis)
+				}
+			}
+		}
+		if f.SelfSamples != self.Samples || f.TotalSamples != total.Samples || !near(f.SelfMarginJ, w.Margin(f.SelfJ, self)) || !near(f.TotalMarginJ, w.Margin(f.TotalJ, total)) {
+			t.Fatalf("%+v, but its stacks have %+v as leaf and %+v in all", f, self, total)
+		}
+	}
+	if samples != w.Samples {
+		t.Fatalf("the functions have %d samples, the window %d", samples, w.Samples)
 	}
 }
 

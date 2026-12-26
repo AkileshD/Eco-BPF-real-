@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
+	"github.com/AkileshD/Eco-BPF-real-/internal/chance"
 	"github.com/AkileshD/Eco-BPF-real-/internal/endpoint"
 	"github.com/AkileshD/Eco-BPF-real-/internal/owner"
 )
@@ -26,8 +27,9 @@ const (
 const Small = 0.005
 
 // Build follows the energy of all stacks. The finder tells requests from the rest, as in
-// /api/v1/endpoints. A step that is too small is only counted in More.
-func Build(stacks []api.Stack, requests endpoint.Finder) []api.FlowProgram {
+// /api/v1/endpoints. margin gives the ± of an energy: the stacks' api.Window has it. A step
+// that is too small is only counted in More.
+func Build(stacks []api.Stack, requests endpoint.Finder, margin Margin) []api.FlowProgram {
 	type key struct{ comm, service string }
 	programs := map[key][]api.Stack{}
 	all := 0.0
@@ -39,14 +41,15 @@ func Build(stacks []api.Stack, requests endpoint.Finder) []api.FlowProgram {
 	out := []api.FlowProgram{}
 	for k, stacks := range programs {
 		root := follow(stacks, requests)
-		p := api.FlowProgram{Comm: k.comm, Service: k.service, EnergyJ: root.joules, PIDs: []uint32{}}
+		p := api.FlowProgram{Comm: k.comm, Service: k.service, PIDs: []uint32{}}
 		for _, s := range stacks {
 			if !slices.Contains(p.PIDs, s.PID) {
 				p.PIDs = append(p.PIDs, s.PID)
 			}
 		}
 		slices.Sort(p.PIDs)
-		listed := root.list(Small * all)
+		listed := root.list(Small*all, margin)
+		p.EnergyJ, p.MarginJ, p.Samples = listed.EnergyJ, listed.MarginJ, listed.Samples
 		p.Steps, p.More = listed.Steps, listed.More
 		out = append(out, p)
 	}
@@ -56,26 +59,41 @@ func Build(stacks []api.Stack, requests endpoint.Finder) []api.FlowProgram {
 	return out
 }
 
+// Margin gives the ± of an energy that comes from these samples.
+type Margin func(joules float64, b chance.Basis) float64
+
+// energy is what stacks add up to.
+type energy struct {
+	joules float64
+	basis  chance.Basis
+}
+
+func (e *energy) add(s api.Stack) {
+	e.joules += s.EnergyJ
+	e.basis.Add(s.Basis)
+}
+
 // step is one stop on the way, while the stacks are added up.
 type step struct {
 	name, kind string
 	startedBy  string
-	joules     float64
-	steps      map[string]*step
-	burned     map[string]float64 // by function
+	energy
+	steps  map[string]*step
+	burned map[string]*energy // by function
 }
 
-// next is the step after s with this key; two names of one method have the same key.
-func (s *step) next(key, name, kind string, joules float64) *step {
+// next adds a stack to the step after s with this key; two names of one method have the same
+// key.
+func (s *step) next(key, name, kind string, of api.Stack) *step {
 	n := s.steps[key]
 	if n == nil {
-		n = &step{name: name, kind: kind, steps: map[string]*step{}, burned: map[string]float64{}}
+		n = &step{name: name, kind: kind, steps: map[string]*step{}, burned: map[string]*energy{}}
 		s.steps[key] = n
 	}
 	if len(name) < len(n.name) { // the method itself, not Go's wrapper around it
 		n.name = name
 	}
-	n.joules += joules
+	n.add(of)
 	return n
 }
 
@@ -91,13 +109,13 @@ func follow(stacks []api.Stack, requests endpoint.Finder) *step {
 		if len(s.Frames) == 0 {
 			continue
 		}
-		root.joules += s.EnergyJ
+		root.add(s)
 		at, frames, startedBy := root, s.Frames, ""
 		if handler, ok := requests.Handler(frames); ok {
-			at = root.next(endpoint.Method(handler), handler, Request, s.EnergyJ)
+			at = root.next(endpoint.Method(handler), handler, Request, s)
 			frames = below(frames, handler)
 		} else if server {
-			at = root.next(Outside, Outside, Outside, s.EnergyJ)
+			at = root.next(Outside, Outside, Outside, s)
 			frames, startedBy = background(program, frames)
 		}
 		start, seen := at, map[string]bool{}
@@ -105,17 +123,21 @@ func follow(stacks []api.Stack, requests endpoint.Finder) *step {
 			name := owner.WrittenIn(f)
 			if program.Own(name) && !seen[name] { // a function that calls itself is one step
 				seen[name] = true
-				at = at.next(name, name, Function, s.EnergyJ)
+				at = at.next(name, name, Function, s)
 			}
 		}
 		switch {
 		case at == start && start.kind != Request:
 			kind := work(program, s.Frames)
-			at = at.next(kind, kind, Other, s.EnergyJ)
+			at = at.next(kind, kind, Other, s)
 		case startedBy != "":
 			start.steps[owner.WrittenIn(frames[0])].startedBy = startedBy
 		}
-		at.burned[s.Frames[len(s.Frames)-1]] += s.EnergyJ
+		leaf := s.Frames[len(s.Frames)-1]
+		if at.burned[leaf] == nil {
+			at.burned[leaf] = &energy{}
+		}
+		at.burned[leaf].add(s)
 	}
 	return root
 }
@@ -155,21 +177,23 @@ func work(p owner.Program, frames []string) string {
 }
 
 // list turns the step into its form for the API.
-func (s *step) list(least float64) api.FlowStep {
-	out := api.FlowStep{Name: s.name, Kind: s.kind, StartedBy: s.startedBy, EnergyJ: s.joules, Steps: []api.FlowStep{}, Burned: []api.Burned{}}
+func (s *step) list(least float64, margin Margin) api.FlowStep {
+	out := api.FlowStep{Name: s.name, Kind: s.kind, StartedBy: s.startedBy, EnergyJ: s.joules, MarginJ: margin(s.joules, s.basis), Samples: s.basis.Samples,
+		Steps: []api.FlowStep{}, Burned: []api.Burned{}}
 	for _, n := range s.steps {
 		if n.joules < least {
 			out.More++
 			continue
 		}
-		out.Steps = append(out.Steps, n.list(least))
+		out.Steps = append(out.Steps, n.list(least, margin))
 	}
 	for _, f := range slices.Sorted(maps.Keys(s.burned)) {
-		if s.burned[f] < least {
+		b := s.burned[f]
+		if b.joules < least {
 			out.More++
 			continue
 		}
-		out.Burned = append(out.Burned, api.Burned{Function: f, EnergyJ: s.burned[f]})
+		out.Burned = append(out.Burned, api.Burned{Function: f, EnergyJ: b.joules, MarginJ: margin(b.joules, b.basis), Samples: b.basis.Samples})
 	}
 	slices.SortFunc(out.Steps, func(a, b api.FlowStep) int {
 		return cmp.Or(cmp.Compare(b.EnergyJ, a.EnergyJ), cmp.Compare(a.Name, b.Name))

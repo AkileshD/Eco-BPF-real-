@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
+	"github.com/AkileshD/Eco-BPF-real-/internal/chance"
 	"github.com/AkileshD/Eco-BPF-real-/internal/endpoint"
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
 	"github.com/AkileshD/Eco-BPF-real-/internal/flow"
@@ -22,6 +23,9 @@ type Interval struct {
 	Start  time.Time
 	Funcs  []Func
 	Stacks []Stack
+
+	Basis          chance.Basis   // of all energy that was split
+	ProcessesBasis []chance.Basis // of each of Processes, in the same order
 }
 
 // Func is one function of one process in one interval.
@@ -31,6 +35,7 @@ type Func struct {
 	SelfJ, TotalJ float64
 	// SelfWeight, TotalWeight are the sample weights (cycles, or ns on cpu-clock).
 	SelfWeight, TotalWeight uint64
+	SelfBasis, TotalBasis   chance.Basis
 }
 
 // Stack is one folded stack of one process in one interval.
@@ -38,6 +43,7 @@ type Stack struct {
 	PID     uint32
 	Frames  []string // root first
 	EnergyJ float64
+	Basis   chance.Basis
 }
 
 // byPID returns the interval's processes by PID.
@@ -79,6 +85,7 @@ func NewInterval(m Meta, res energy.Result) Interval {
 		Start:  m.End.Add(-m.Dt),
 		Funcs:  make([]Func, 0, len(res.Rows)),
 		Stacks: make([]Stack, 0, len(res.Report.Stacks)),
+		Basis:  res.Report.Basis.In(1e-6), // the report is in µJ
 	}
 	for _, p := range res.Processes {
 		pe := api.ProcessEnergy{PID: p.PID, Comm: p.Comm, Service: api.Service(m.Services.Of(p.CgroupID)), EnergyJ: p.EnergyJ}
@@ -87,12 +94,16 @@ func NewInterval(m Meta, res energy.Result) Interval {
 		}
 		iv.Processes = append(iv.Processes, pe)
 	}
-	for _, r := range res.Rows {
+	for _, p := range res.Report.Processes { // without a filter, they are those of res.Processes
+		iv.ProcessesBasis = append(iv.ProcessesBasis, p.Basis.In(1e-6))
+	}
+	for i, r := range res.Rows {
+		f := res.Report.Functions[i] // the same one
 		iv.Funcs = append(iv.Funcs, Func{PID: r.PID, Name: r.Function, Module: r.Module, SelfJ: r.SelfJ, TotalJ: r.TotalJ,
-			SelfWeight: r.SelfWeight, TotalWeight: r.TotalWeight})
+			SelfWeight: r.SelfWeight, TotalWeight: r.TotalWeight, SelfBasis: f.SelfBasis.In(1e-6), TotalBasis: f.TotalBasis.In(1e-6)})
 	}
 	for _, s := range res.Report.Stacks {
-		iv.Stacks = append(iv.Stacks, Stack{PID: s.TGID, Frames: s.Frames, EnergyJ: s.EnergyUJ / 1e6})
+		iv.Stacks = append(iv.Stacks, Stack{PID: s.TGID, Frames: s.Frames, EnergyJ: s.EnergyUJ / 1e6, Basis: s.Basis.In(1e-6)})
 	}
 	return iv
 }
@@ -150,7 +161,10 @@ func windowOf(sel []Interval, span Span, f api.Filter) api.Window {
 	w.FirstSeq, w.LastSeq = sel[0].Seq, sel[len(sel)-1].Seq
 	w.From, w.To = sel[0].Start, sel[len(sel)-1].Time
 	var selfs []float64
+	counted := true
 	for _, iv := range sel {
+		w.Basis.Add(iv.Basis)
+		counted = counted && (iv.Basis.Samples > 0 || iv.ActiveJ <= iv.UnattributedJ)
 		w.PackageJ += iv.PackageJ
 		w.IdleJ += iv.IdleJ
 		w.ActiveJ += iv.ActiveJ
@@ -163,6 +177,9 @@ func windowOf(sel []Interval, span Span, f api.Filter) api.Window {
 		for _, fn := range iv.Funcs {
 			selfs = append(selfs, fn.SelfJ)
 		}
+	}
+	if !counted {
+		w.Basis = chance.Basis{} // a part was saved before S48: then there is no ±
 	}
 	errJ, ok := invariant(selfs, w.UnattributedJ, w.ActiveJ)
 	w.InvariantErrUJ, w.InvariantOK = errJ*1e6, ok
@@ -194,6 +211,7 @@ func Functions(ivs []Interval, span Span, f api.Filter, names []string, n int) a
 		name string
 	}
 	idx := map[key]int{}
+	var self, total []chance.Basis // of each of resp.Functions
 	for _, iv := range sel {
 		procs := iv.byPID()
 		for _, fn := range iv.Funcs {
@@ -207,7 +225,10 @@ func Functions(ivs []Interval, span Span, f api.Filter, names []string, n int) a
 				i = len(resp.Functions)
 				idx[k] = i
 				resp.Functions = append(resp.Functions, api.Function{Function: fn.Name, PID: fn.PID})
+				self, total = append(self, chance.Basis{}), append(total, chance.Basis{})
 			}
+			self[i].Add(fn.SelfBasis)
+			total[i].Add(fn.TotalBasis)
 			r := &resp.Functions[i]
 			r.SelfJ += fn.SelfJ
 			r.TotalJ += fn.TotalJ
@@ -215,6 +236,11 @@ func Functions(ivs []Interval, span Span, f api.Filter, names []string, n int) a
 			r.TotalWeight = addSat(r.TotalWeight, fn.TotalWeight)
 			r.Comm, r.Service, r.Module = p.Comm, p.Service, fn.Module
 		}
+	}
+	for i := range resp.Functions {
+		r := &resp.Functions[i]
+		r.SelfSamples, r.SelfMarginJ = self[i].Samples, resp.Window.Margin(r.SelfJ, self[i])
+		r.TotalSamples, r.TotalMarginJ = total[i].Samples, resp.Window.Margin(r.TotalJ, total[i])
 	}
 	sort.Slice(resp.Functions, func(i, j int) bool {
 		a, b := resp.Functions[i], resp.Functions[j]
@@ -350,8 +376,9 @@ func Processes(ivs []Interval, span Span, f api.Filter, n int) api.ProcessesResp
 	sel := Select(ivs, span)
 	resp := api.ProcessesResponse{Window: windowOf(sel, span, f), Processes: []api.ProcessEnergy{}}
 	idx := map[uint32]int{}
+	var bases []chance.Basis // of each of resp.Processes
 	for _, iv := range sel {
-		for _, p := range iv.Processes {
+		for n, p := range iv.Processes {
 			if !keep(f, p) {
 				continue
 			}
@@ -360,10 +387,16 @@ func Processes(ivs []Interval, span Span, f api.Filter, n int) api.ProcessesResp
 				i = len(resp.Processes)
 				idx[p.PID] = i
 				resp.Processes = append(resp.Processes, api.ProcessEnergy{PID: p.PID})
+				bases = append(bases, chance.Basis{})
 			}
+			bases[i].Add(iv.ProcessesBasis[n])
 			resp.Processes[i].EnergyJ += p.EnergyJ
 			resp.Processes[i].Comm, resp.Processes[i].Service = p.Comm, p.Service
 		}
+	}
+	for i := range resp.Processes {
+		p := &resp.Processes[i]
+		p.Samples, p.MarginJ = bases[i].Samples, resp.Window.Margin(p.EnergyJ, bases[i])
 	}
 	sort.Slice(resp.Processes, func(i, j int) bool {
 		a, b := resp.Processes[i], resp.Processes[j]
@@ -392,8 +425,9 @@ func Services(ivs []Interval, span Span, f api.Filter, n int) api.ServicesRespon
 	resp := api.ServicesResponse{Window: windowOf(sel, span, f), Services: []api.ServiceEnergy{}}
 	type key struct{ name, kind string }
 	idx := map[key]int{}
+	var bases []chance.Basis // of each of resp.Services
 	for _, iv := range sel {
-		for _, p := range iv.Processes {
+		for n, p := range iv.Processes {
 			if !keep(f, p) {
 				continue
 			}
@@ -403,10 +437,16 @@ func Services(ivs []Interval, span Span, f api.Filter, n int) api.ServicesRespon
 				i = len(resp.Services)
 				idx[k] = i
 				resp.Services = append(resp.Services, api.ServiceEnergy{})
+				bases = append(bases, chance.Basis{})
 			}
+			bases[i].Add(iv.ProcessesBasis[n])
 			resp.Services[i].EnergyJ += p.EnergyJ
 			resp.Services[i].Service = p.Service
 		}
+	}
+	for i := range resp.Services {
+		s := &resp.Services[i]
+		s.Samples, s.MarginJ = bases[i].Samples, resp.Window.Margin(s.EnergyJ, bases[i])
 	}
 	sort.Slice(resp.Services, func(i, j int) bool {
 		a, b := resp.Services[i], resp.Services[j]
@@ -456,6 +496,7 @@ func Flame(ivs []Interval, span Span, f api.Filter) api.FlameResponse {
 				resp.Stacks = append(resp.Stacks, api.Stack{PID: s.PID, Frames: s.Frames})
 			}
 			resp.Stacks[i].EnergyJ += s.EnergyJ
+			resp.Stacks[i].Basis.Add(s.Basis)
 			resp.Stacks[i].Comm, resp.Stacks[i].Service = p.Comm, p.Service.Name
 		}
 	}
@@ -476,7 +517,7 @@ func Flame(ivs []Interval, span Span, f api.Filter) api.FlameResponse {
 // Flow follows the energy of a window through every program (package flow).
 func Flow(ivs []Interval, span Span, f api.Filter, find endpoint.Finder) api.FlowResponse {
 	flame := Flame(ivs, span, f)
-	return api.FlowResponse{Window: flame.Window, Programs: flow.Build(flame.Stacks, find)}
+	return api.FlowResponse{Window: flame.Window, Programs: flow.Build(flame.Stacks, find, flame.Window.Margin)}
 }
 
 // Endpoints returns joules per request handler summed over a window: every stored
@@ -490,6 +531,7 @@ func Endpoints(ivs []Interval, span Span, f api.Filter, n int, find endpoint.Fin
 		method string
 	}
 	idx := map[key]int{}
+	var bases []chance.Basis // of each of resp.Endpoints
 	for _, iv := range sel {
 		procs := iv.byPID()
 		for _, s := range iv.Stacks {
@@ -508,7 +550,9 @@ func Endpoints(ivs []Interval, span Span, f api.Filter, n int, find endpoint.Fin
 				i = len(resp.Endpoints)
 				idx[k] = i
 				resp.Endpoints = append(resp.Endpoints, api.EndpointEnergy{Endpoint: endpoint.Label(h), Handler: h, PID: s.PID})
+				bases = append(bases, chance.Basis{})
 			}
+			bases[i].Add(s.Basis)
 			row := &resp.Endpoints[i]
 			row.EnergyJ += s.EnergyJ
 			row.Comm, row.Service = p.Comm, p.Service
@@ -516,6 +560,10 @@ func Endpoints(ivs []Interval, span Span, f api.Filter, n int, find endpoint.Fin
 				row.Endpoint, row.Handler = endpoint.Label(h), h
 			}
 		}
+	}
+	for i := range resp.Endpoints {
+		e := &resp.Endpoints[i]
+		e.Samples, e.MarginJ = bases[i].Samples, resp.Window.Margin(e.EnergyJ, bases[i])
 	}
 	sort.Slice(resp.Endpoints, func(i, j int) bool {
 		a, b := resp.Endpoints[i], resp.Endpoints[j]

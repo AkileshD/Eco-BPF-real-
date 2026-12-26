@@ -1,13 +1,18 @@
 // Package api holds the wire types of EcoBPF's versioned JSON API (/api/v1) and a
-// small read-only client for it. It only needs the standard library, so tools that
-// talk to the agent (the dashboard's tests, On Campus's Staff Room) can import it
-// without pulling in eBPF code.
+// small read-only client for it. It needs no eBPF code, so tools that talk to the agent (the
+// dashboard's tests, On Campus's Staff Room) can import it too.
 //
-// Every per-function, per-process and per-stack number is an estimate.
+// Every per-function, per-process and per-stack number is an estimate. margin_j is its ±:
+// how far chance alone can move it, because the agent only takes samples (package chance).
+// It is 0 if nobody knows how many samples there were, for anything saved before 2026-12-26.
 // Energies are in joules unless a key ends in _uj.
 package api
 
-import "time"
+import (
+	"time"
+
+	"github.com/AkileshD/Eco-BPF-real-/internal/chance"
+)
 
 // Version is the path prefix of every endpoint.
 const Version = "/api/v1"
@@ -66,6 +71,9 @@ type ProcessEnergy struct {
 	Service
 	EnergyJ float64 `json:"energy_j"`
 	Pct     float64 `json:"pct"` // of the shown energy (after filters)
+	// Samples and MarginJ are only there in /processes.
+	Samples uint64  `json:"samples,omitempty"`
+	MarginJ float64 `json:"margin_j,omitempty"`
 }
 
 // Interval is one attributed interval as /intervals returns it.
@@ -130,7 +138,16 @@ type Window struct {
 	InvariantErrUJ float64 `json:"invariant_err_uj"`
 	InvariantOK    bool    `json:"invariant_ok"`
 
+	// All samples of the window, whatever the filter. Margin needs them.
+	chance.Basis
+
 	Curve *Curve `json:"curve,omitempty"` // only with points=
+}
+
+// Margin is the ± of a part of the window's energy, such as a few of its stacks. Samples and
+// variances of stacks add up like their joules.
+func (w Window) Margin(energyJ float64, b chance.Basis) float64 {
+	return chance.Margin(energyJ, b, w.ActiveJ-w.UnattributedJ, w.Basis)
 }
 
 // Curve is the power over a window, to draw it with: one value, in watts, for each part of
@@ -157,9 +174,13 @@ type Function struct {
 	Service
 	// SelfWeight and TotalWeight are the summed sample weights behind SelfJ and
 	// TotalJ, in the unit of the interval's event: CPU cycles, or ns on cpu-clock.
-	// There is no per-function sample count: the eBPF map sums weight per stack.
 	SelfWeight  uint64 `json:"self_weight"`
 	TotalWeight uint64 `json:"total_weight"`
+	// The margins are the ± of SelfJ and TotalJ, from this many samples.
+	SelfSamples  uint64  `json:"self_samples"`
+	TotalSamples uint64  `json:"total_samples"`
+	SelfMarginJ  float64 `json:"self_margin_j"`
+	TotalMarginJ float64 `json:"total_margin_j"`
 
 	// SelfCurve and TotalCurve are in watts, over the parts of Window.Curve. Only with points=.
 	SelfCurve  []float64 `json:"self_curve,omitempty"`
@@ -184,11 +205,12 @@ type ProcessesResponse struct {
 
 // Stack is one folded stack of one process, summed over a window.
 type Stack struct {
-	PID     uint32   `json:"pid"`
-	Comm    string   `json:"comm"`
-	Service string   `json:"service"` // /processes has the rest about it
-	Frames  []string `json:"frames"`  // root first, leaf last; the leaf gets EnergyJ as self
-	EnergyJ float64  `json:"energy_j"`
+	PID          uint32   `json:"pid"`
+	Comm         string   `json:"comm"`
+	Service      string   `json:"service"` // /processes has the rest about it
+	Frames       []string `json:"frames"`  // root first, leaf last; the leaf gets EnergyJ as self
+	EnergyJ      float64  `json:"energy_j"`
+	chance.Basis          // for the ± of any group of stacks: see Window.Margin
 }
 
 // FlameResponse is GET /flame?window=&pid=&comm=&service=. Σ stacks energy_j over all
@@ -212,6 +234,8 @@ type FlowProgram struct {
 	Service string     `json:"service"`
 	PIDs    []uint32   `json:"pids"`
 	EnergyJ float64    `json:"energy_j"`
+	MarginJ float64    `json:"margin_j"`
+	Samples uint64     `json:"samples"`
 	Steps   []FlowStep `json:"steps"` // a server's requests and the work outside them; for other programs, functions
 	More    int        `json:"more"`  // see FlowStep
 }
@@ -224,6 +248,8 @@ type FlowStep struct {
 	Kind      string     `json:"kind"`       // request, outside, function or other
 	StartedBy string     `json:"started_by"` // for own work outside requests: the function that handed it over, or ""
 	EnergyJ   float64    `json:"energy_j"`
+	MarginJ   float64    `json:"margin_j"`
+	Samples   uint64     `json:"samples"`
 	Steps     []FlowStep `json:"steps"`  // by energy descending
 	Burned    []Burned   `json:"burned"` // by energy descending
 	More      int        `json:"more"`   // how many of both are left out, because each has less than 0.5% of all energy
@@ -233,6 +259,8 @@ type FlowStep struct {
 type Burned struct {
 	Function string  `json:"function"`
 	EnergyJ  float64 `json:"energy_j"`
+	MarginJ  float64 `json:"margin_j"`
+	Samples  uint64  `json:"samples"`
 }
 
 // EndpointsResponse is GET /endpoints?window=&pid=&comm=&service=&n=: joules per request
@@ -258,6 +286,8 @@ type EndpointEnergy struct {
 	Service
 	EnergyJ float64 `json:"energy_j"`
 	Pct     float64 `json:"pct"` // of window.shown_j
+	Samples uint64  `json:"samples"`
+	MarginJ float64 `json:"margin_j"`
 }
 
 // ServicesResponse is GET /services?window=&pid=&comm=&service=&n=: joules per container,
@@ -275,6 +305,8 @@ type ServiceEnergy struct {
 	Service
 	EnergyJ float64 `json:"energy_j"`
 	Pct     float64 `json:"pct"` // of window.shown_j
+	Samples uint64  `json:"samples"`
+	MarginJ float64 `json:"margin_j"`
 }
 
 // HealthResponse is GET /health.

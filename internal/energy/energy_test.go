@@ -32,10 +32,10 @@ func testInput() Input {
 	return Input{
 		Start: t0, End: t0.Add(time.Second), PackageUJ: 10_000_000, IdleWatts: 2,
 		Samples: []attrib.Sample{
-			{TGID: 42, User: []uint64{0x1010, 0x3021}, Weight: 60},
-			{TGID: 42, User: []uint64{0x2010, 0x3041}, Weight: 20},
-			{TGID: 42, User: []uint64{0x2010, 0x3041}, Kernel: []uint64{0xffffffff81000000}, Weight: 10},
-			{TGID: 7, User: []uint64{0x5000}, Weight: 10},
+			{TGID: 42, User: []uint64{0x1010, 0x3021}, Weight: 60, Count: 6},
+			{TGID: 42, User: []uint64{0x2010, 0x3041}, Weight: 20, Count: 2},
+			{TGID: 42, User: []uint64{0x2010, 0x3041}, Kernel: []uint64{0xffffffff81000000}, Weight: 10, Count: 1},
+			{TGID: 7, User: []uint64{0x5000}, Weight: 10, Count: 1},
 		},
 	}
 }
@@ -50,18 +50,21 @@ func TestComputeAllProcesses(t *testing.T) {
 	if !res.InvariantOK || !near(res.ShownJ, 8) || res.Functions != 5 || len(res.Rows) != 5 {
 		t.Fatalf("result = %+v", res)
 	}
+	// Ten equal samples of 0.8 J. n of them are ± 1.96·√(n·(1 − n/10) + 1) samples.
+	pm := func(n float64) float64 { return 0.8 * 1.96 * math.Sqrt(n*(1-n/10)+1) }
 	want := []Row{
-		{1, 4.8, 4.8, 60, 60, "main.hot", "/bin/busyloop", 42, "busyloop", 60, 60},
-		{2, 1.6, 2.4, 20, 30, "main.warm", "/bin/busyloop", 42, "busyloop", 20, 30},
-		{3, 0.8, 0.8, 10, 10, "other.fn", "/usr/lib/libother.so", 7, "other", 10, 10}, // tie: lower pid first
-		{4, 0.8, 0.8, 10, 10, "[kernel]", "[kernel]", 42, "busyloop", 10, 10},
-		{5, 0, 7.2, 0, 90, "main.round", "/bin/busyloop", 42, "busyloop", 0, 90},
+		{1, 4.8, 4.8, 60, 60, "main.hot", "/bin/busyloop", 42, "busyloop", 60, 60, 6, 6, pm(6), pm(6)},
+		{2, 1.6, 2.4, 20, 30, "main.warm", "/bin/busyloop", 42, "busyloop", 20, 30, 2, 3, pm(2), pm(3)},
+		{3, 0.8, 0.8, 10, 10, "other.fn", "/usr/lib/libother.so", 7, "other", 10, 10, 1, 1, pm(1), pm(1)}, // tie: lower pid first
+		{4, 0.8, 0.8, 10, 10, "[kernel]", "[kernel]", 42, "busyloop", 10, 10, 1, 1, pm(1), pm(1)},
+		{5, 0, 7.2, 0, 90, "main.round", "/bin/busyloop", 42, "busyloop", 0, 90, 0, 9, pm(0), pm(9)},
 	}
 	for i, w := range want {
 		g := res.Rows[i]
 		if g.Rank != w.Rank || g.Function != w.Function || g.Module != w.Module || g.PID != w.PID || g.Comm != w.Comm ||
 			!near(g.SelfJ, w.SelfJ) || !near(g.TotalJ, w.TotalJ) || !near(g.SelfPct, w.SelfPct) || !near(g.TotalPct, w.TotalPct) ||
-			g.SelfWeight != w.SelfWeight || g.TotalWeight != w.TotalWeight {
+			g.SelfWeight != w.SelfWeight || g.TotalWeight != w.TotalWeight || g.SelfSamples != w.SelfSamples || g.TotalSamples != w.TotalSamples ||
+			!near(g.SelfMarginJ, w.SelfMarginJ) || !near(g.TotalMarginJ, w.TotalMarginJ) {
 			t.Errorf("row %d = %+v, want %+v", i, g, w)
 		}
 	}

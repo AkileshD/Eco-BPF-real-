@@ -370,16 +370,18 @@ type savedStack struct {
 
 // savedInterval is what energy.Compute needs to work the interval out again.
 type savedInterval struct {
-	Seq       uint64      `json:"seq"`
-	Start     time.Time   `json:"start"`
-	End       time.Time   `json:"end"`
-	PackageUJ uint64      `json:"package_uj"`
-	IdleWatts float64     `json:"idle_watts"`
-	Event     string      `json:"event"`
-	Source    string      `json:"source"`
-	CPUs      int         `json:"cpus"`
-	Health    api.Health  `json:"health"`
-	Stacks    [][2]uint64 `json:"stacks"` // number in minute.Stacks, sample weight
+	Seq       uint64     `json:"seq"`
+	Start     time.Time  `json:"start"`
+	End       time.Time  `json:"end"`
+	PackageUJ uint64     `json:"package_uj"`
+	IdleWatts float64    `json:"idle_watts"`
+	Event     string     `json:"event"`
+	Source    string     `json:"source"`
+	CPUs      int        `json:"cpus"`
+	Health    api.Health `json:"health"`
+	// Stacks has three numbers for each stack: which one of minute.Stacks, its sample weight,
+	// and how many samples of equal size that is. Files from before S48 have no third one.
+	Stacks [][3]uint64 `json:"stacks"`
 }
 
 func newMinute() *minute {
@@ -421,7 +423,7 @@ func (m *minute) add(meta Meta, res energy.Result) {
 	iv := savedInterval{
 		Seq: meta.Seq, Start: start, End: meta.End, PackageUJ: uint64(res.Report.PackageUJ), IdleWatts: meta.IdleWatts,
 		Event: meta.Event, Source: meta.Source, CPUs: meta.CPUs, Health: meta.Health,
-		Stacks: make([][2]uint64, 0, len(res.Report.Stacks)),
+		Stacks: make([][3]uint64, 0, len(res.Report.Stacks)),
 	}
 	for _, st := range res.Report.Stacks {
 		s := process[st.TGID]
@@ -437,7 +439,7 @@ func (m *minute) add(meta Meta, res energy.Result) {
 			m.joules = append(m.joules, 0)
 		}
 		m.joules[n] += st.EnergyUJ / 1e6
-		iv.Stacks = append(iv.Stacks, [2]uint64{uint64(n), st.Weight})
+		iv.Stacks = append(iv.Stacks, [3]uint64{uint64(n), st.Weight, st.Basis.Equal(st.EnergyUJ)})
 	}
 	m.Intervals = append(m.Intervals, iv)
 }
@@ -558,7 +560,7 @@ func (m *minute) between(from, to time.Time) []Interval {
 		for i, s := range iv.Stacks {
 			stack := m.Stacks[s[0]]
 			comm[stack.PID] = stack.Comm
-			samples[i] = attrib.Sample{TGID: stack.PID, CgroupID: uint64(stack.Service), User: users[s[0]], Weight: s[1]}
+			samples[i] = attrib.Sample{TGID: stack.PID, CgroupID: uint64(stack.Service), User: users[s[0]], Weight: s[1], Count: s[2]}
 		}
 		res := energy.Compute(energy.Input{
 			Start: iv.Start, End: iv.End, PackageUJ: iv.PackageUJ, IdleWatts: iv.IdleWatts, Samples: samples,

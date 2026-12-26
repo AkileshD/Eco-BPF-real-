@@ -168,7 +168,7 @@ func busyBatch() sampler.Batch {
 	const hot, warm, retRound, retMain = 0x401000, 0x402000, 0x403011, 0x404021
 	cgroups := map[uint32]uint64{42: 1000}
 	rec := func(tgid uint32, user, kern []uint64, w uint64) sampler.Record {
-		return sampler.Record{Sample: attrib.Sample{TGID: tgid, PID: tgid, CgroupID: cgroups[tgid], User: user, Kernel: kern, Weight: w}}
+		return sampler.Record{Sample: attrib.Sample{TGID: tgid, PID: tgid, CgroupID: cgroups[tgid], User: user, Kernel: kern, Weight: w, Count: w / 50}}
 	}
 	return sampler.Batch{
 		Records: []sampler.Record{

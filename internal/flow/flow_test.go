@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
+	"github.com/AkileshD/Eco-BPF-real-/internal/chance"
 	"github.com/AkileshD/Eco-BPF-real-/internal/endpoint"
 	"github.com/AkileshD/Eco-BPF-real-/internal/ghost"
 	"github.com/AkileshD/Eco-BPF-real-/internal/owner"
@@ -17,6 +18,8 @@ const app = "github.com/AkileshD/Eco-BPF-real-/demo/app/"
 func stack(comm string, joules float64, frames ...string) api.Stack {
 	return api.Stack{Comm: comm, EnergyJ: joules, Frames: frames}
 }
+
+func noMargin(float64, chance.Basis) float64 { return 0 }
 
 // serve is how the stacks of net/http's handlers start.
 func serve(frames ...string) []string {
@@ -71,7 +74,7 @@ func TestBuild(t *testing.T) {
 		"chrome":       {"code without names 9 [[unknown] in /opt/chrome 9]"},
 	}
 	order := []string{"oncampus", "busyloop", "chrome", "redis-server"}
-	got := Build(campus, endpoint.Default)
+	got := Build(campus, endpoint.Default, noMargin)
 	if len(got) != len(order) {
 		t.Fatalf("%d programs: %+v", len(got), got)
 	}
@@ -91,10 +94,10 @@ func TestBuild(t *testing.T) {
 	if pids := got[1].PIDs; len(pids) != 2 || pids[0] != 3 || pids[1] != 7 {
 		t.Errorf("pids of busyloop: %v", pids)
 	}
-	if got := Build(nil, endpoint.Default); got == nil || len(got) != 0 {
+	if got := Build(nil, endpoint.Default, noMargin); got == nil || len(got) != 0 {
 		t.Errorf("no stacks: %v", got)
 	}
-	if got := Build([]api.Stack{{Comm: "a", EnergyJ: 1}}, endpoint.Default); len(got) != 1 || len(got[0].Steps) != 0 {
+	if got := Build([]api.Stack{{Comm: "a", EnergyJ: 1}}, endpoint.Default, noMargin); len(got) != 1 || len(got[0].Steps) != 0 {
 		t.Errorf("a stack without frames: %+v", got)
 	}
 }
@@ -102,7 +105,7 @@ func TestBuild(t *testing.T) {
 // Work outside requests is the same here and in `ecobpf ghosts`.
 func TestBuildAgreesWithGhosts(t *testing.T) {
 	outside := map[string]float64{}
-	for _, s := range Build(campus, endpoint.Default)[0].Steps {
+	for _, s := range Build(campus, endpoint.Default, noMargin)[0].Steps {
 		if s.Kind == Outside {
 			for _, n := range s.Steps {
 				if n.Kind == Function {
@@ -142,7 +145,7 @@ func TestBuildKeepsAllEnergy(t *testing.T) {
 			stacks = append(stacks, stack([]string{"a", "b"}[rng.IntN(2)], j, frames...))
 		}
 		sum := 0.0
-		for _, p := range Build(stacks, endpoint.Default) {
+		for _, p := range Build(stacks, endpoint.Default, noMargin) {
 			sum += p.EnergyJ
 			check(t, api.FlowStep{Name: p.Comm, EnergyJ: p.EnergyJ, Steps: p.Steps, More: p.More}, Small*all)
 		}

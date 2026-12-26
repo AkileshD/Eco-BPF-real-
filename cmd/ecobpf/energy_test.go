@@ -98,15 +98,16 @@ func TestEnergyTable(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
-	// busyBatch weights: pid 42 hot 700, warm 250 + 50 (kernel), pid 7 1000; Σ 2000.
+	// busyBatch weights: pid 42 hot 700, warm 250 + 50 (kernel), pid 7 1000; Σ 2000. That is
+	// one sample for every 50, so 0.05 J each. The ±: 1.96·√(14·(1 − 14/40) + 1)·0.05 J = 0.3114 J.
 	for _, want := range []string{
 		"# energy source script, idle 0.00 W (-idle-watts); event cpu-clock @ 99 Hz on 2 CPUs, interval 100ms",
 		"# per-function joules are estimates",
 		"package 2.000 J  idle 0.000 J  active 2.000 J  unattributed 0.000 J  comm busyloop: 1.000 J  functions 5",
-		"rank    self J   total J   self%  function",
-		"   1    0.7000    0.7000   70.0%  main.hot   busyloop  42/busyloop",
-		"   2    0.2500    0.3000   25.0%  main.warm  busyloop  42/busyloop",
-		"   3    0.0500    0.0500    5.0%  [kernel]   [kernel]  42/busyloop",
+		"rank    self J        ±   total J        ±   self%  function",
+		"   1    0.7000   0.3114    0.7000   0.3114   70.0%  main.hot   busyloop  42/busyloop",
+		"   2    0.2500   0.2272    0.3000   0.2420   25.0%  main.warm  busyloop  42/busyloop",
+		"   3    0.0500   0.1377    0.0500   0.1377    5.0%  [kernel]   [kernel]  42/busyloop",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("table lacks %q:\n%s", want, out)
@@ -178,7 +179,8 @@ func TestEnergyJSON(t *testing.T) {
 		t.Errorf("top-level keys:\n got %v\nwant %v", got, wantKeys)
 	}
 	rows := m["rows"].([]any)
-	wantRow := []string{"comm", "function", "module", "pid", "rank", "self_j", "self_pct", "self_weight", "total_j", "total_pct", "total_weight"}
+	wantRow := []string{"comm", "function", "module", "pid", "rank", "self_j", "self_margin_j", "self_pct", "self_samples", "self_weight",
+		"total_j", "total_margin_j", "total_pct", "total_samples", "total_weight"}
 	if got := keys(rows[0].(map[string]any)); strings.Join(got, ",") != strings.Join(wantRow, ",") {
 		t.Errorf("row keys: %v", got)
 	}

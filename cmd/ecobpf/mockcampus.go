@@ -36,7 +36,9 @@ const (
 	campusWatts = 15.6 // with Search on Naive
 	campusIdle  = 3.6
 	campusCPUs  = 8
-	campusPast  = 48 * time.Hour // how much past it makes up: two nights
+	// campusSamples is how many samples a second these CPUs would have: they are not all busy.
+	campusSamples = 74 * campusCPUs
+	campusPast    = 48 * time.Hour // how much past it makes up: two nights
 )
 
 type campusStack struct {
@@ -220,6 +222,10 @@ func (d *campusDay) at(t time.Time) campusSecond {
 				TGID: prog.pid, PID: prog.pid, CgroupID: uint64(st.program), User: st.user, Kernel: st.kernel, Weight: uint64(w * 1e9)}})
 		}
 	}
+	for i := range now.records {
+		s := &now.records[i].Sample
+		s.Count = 1 + uint64(float64(s.Weight)/1e9/(now.watts-campusIdle)*campusSamples)
+	}
 	now.watts *= d.watts / campusWatts
 	return now
 }
@@ -263,7 +269,7 @@ func (d *campusDay) Read() (sampler.Batch, error) {
 	d.now = d.at(time.Now())
 	d.power.SetWatts(d.now.watts)
 	for cpu := range campusCPUs {
-		b.CPUs = append(b.CPUs, sampler.CPUStats{CPU: cpu, Samples: 74, Idle: 25})
+		b.CPUs = append(b.CPUs, sampler.CPUStats{CPU: cpu, Samples: campusSamples / campusCPUs, Idle: 99 - campusSamples/campusCPUs})
 	}
 	return b, nil
 }
@@ -282,6 +288,9 @@ func (d *campusDay) remember(h *export.History, from, to time.Time) error {
 	for t := from.Truncate(step); t.Before(to); t = t.Add(step) {
 		now := d.at(t)
 		b := sampler.Batch{Records: now.records}
+		for i := range b.Records {
+			b.Records[i].Sample.Count *= uint64(step / time.Second)
+		}
 		idle := campusIdle * d.watts / campusWatts
 		res := energy.Compute(energy.Input{Start: t, End: t.Add(step), PackageUJ: uint64(now.watts * step.Seconds() * 1e6),
 			IdleWatts: idle, Samples: b.Samples()}, d.sym, d.who.comm, energy.Options{})

@@ -4,11 +4,13 @@ import (
 	"math"
 	"math/rand/v2"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
+	"github.com/AkileshD/Eco-BPF-real-/internal/chance"
 )
 
 const app = "github.com/AkileshD/Eco-BPF-real-/demo/app/"
@@ -53,10 +55,10 @@ func TestComparePerRequest(t *testing.T) {
 		t.Fatalf("total %+v, per request %v", d.Energy, d.PerRequest)
 	}
 	want := []Row{
-		{"oncampus", app + "search.rankNaive", app + "web.(*Server).search", "", Energy{0.18, 0}},
-		{"oncampus", "runtime.gcBgMarkWorker", "", "Go's garbage collector", Energy{0.01, 0.004}},
-		{"oncampus", app + "search.rankOptimized", app + "web.(*Server).search", "", Energy{0, 0.005}},
-		{"oncampus", app + "web.(*Server).render", "", "", Energy{0.01, 0.011}},
+		{"oncampus", app + "search.rankNaive", app + "web.(*Server).search", "", Energy{Before: 0.18, After: 0}},
+		{"oncampus", "runtime.gcBgMarkWorker", "", "Go's garbage collector", Energy{Before: 0.01, After: 0.004}},
+		{"oncampus", app + "search.rankOptimized", app + "web.(*Server).search", "", Energy{Before: 0, After: 0.005}},
+		{"oncampus", app + "web.(*Server).render", "", "", Energy{Before: 0.01, After: 0.011}},
 	}
 	if len(d.Rows) != len(want) {
 		t.Fatalf("%d rows: %+v", len(d.Rows), d.Rows)
@@ -159,5 +161,41 @@ func TestSaveAndLoad(t *testing.T) {
 	r, err := Load(path)
 	if err != nil || r.Seconds() != 10 || len(r.Flame.Stacks) != 5 || r.Agent.IdleWatts != 3.71 {
 		t.Fatalf("%v %+v", err, r)
+	}
+}
+
+// counted gives every stack one sample for each 0.1 J, as the sampler does when all of them
+// have the same size.
+func counted(r Run) Run {
+	w := &r.Flame.Window
+	r.Flame.Stacks = slices.Clone(r.Flame.Stacks)
+	for i := range r.Flame.Stacks {
+		s := &r.Flame.Stacks[i]
+		s.Basis = chance.Of(s.EnergyJ, uint64(math.Round(10*s.EnergyJ)))
+		w.ActiveJ += s.EnergyJ
+		w.Basis.Add(s.Basis)
+	}
+	return r
+}
+
+// The ± of a change comes from the samples of both runs, in the unit of the comparison.
+func TestCompareMargins(t *testing.T) {
+	d := Compare(counted(naive), counted(optimized), perRequest)
+	// Naive: 900 of 1100 samples of 0.1 J in 500 requests, then none of 2200 in 8000 requests.
+	before := 1.96 * math.Sqrt(900*(1-900.0/1100)+1) * 0.1 / 500
+	after := 1.96 * 0.1 / 8000
+	if r := d.Rows[0]; r.Function != app+"search.rankNaive" || !near(r.Margin, math.Hypot(before, after)) || r.ByChance() {
+		t.Errorf("%+v, want a margin of %v", r, math.Hypot(before, after))
+	}
+	// The page got 1 mJ more expensive for each request. With 50 samples before, that says little.
+	if r := d.Rows[3]; r.Function != app+"web.(*Server).render" || !r.ByChance() {
+		t.Errorf("%+v can be chance", r)
+	}
+	if d.Tree.Margin != d.Margin || d.Margin <= 0 {
+		t.Errorf("the total has the margin %v, the tree %v", d.Margin, d.Tree.Margin)
+	}
+	// A run from before S48 has no number of samples. Then nothing is known about chance.
+	if d := Compare(naive, counted(optimized), perRequest); d.Margin != 0 || d.Rows[0].Margin != 0 || d.Rows[3].ByChance() {
+		t.Errorf("one run without samples: %+v", d.Rows)
 	}
 }

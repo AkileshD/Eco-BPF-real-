@@ -38,17 +38,17 @@ func (s shade) label(name string) string {
 var (
 	gone  = shade{"#5acd6d", "−", "less than half, or gone"}
 	less  = shade{"#98e3a0", "−", "uses less"}
-	same  = shade{"#e7e7e7", "", "about the same (within 10%)"}
+	same  = shade{"#e7e7e7", "", "about the same (within 10%, or by chance)"}
 	more  = shade{"#f98f87", "+", "uses more"}
 	added = shade{"#f05653", "+", "more than double, or new"}
 )
 
-// shadeOf picks a function's color. Changes below the smallest count as none, and so
-// does 10% of the function: two recordings of the same program differ by that much.
+// shadeOf picks a function's color. Changes below the smallest count as none, and so do 10%
+// of the function and everything that can be chance.
 func shadeOf(e Energy, smallest float64) shade {
 	kept := min(e.Before, e.After) / max(e.Before, e.After) // 0 if gone or new
 	switch {
-	case math.Abs(e.Change()) < smallest || kept > 0.9:
+	case math.Abs(e.Change()) < smallest || kept > 0.9 || e.ByChance():
 		return same
 	case e.After < e.Before && kept < 0.5:
 		return gone
@@ -133,8 +133,12 @@ func (p *picture) box(n *Node, x float64, y int, of func(Energy) float64) {
 		return
 	}
 	s := shadeOf(n.Energy, p.diff.smallest())
+	change := signed(n.Change() / p.size)
+	if n.Margin > 0 {
+		change += fmt.Sprintf(" ± %.2f", n.Margin/p.size)
+	}
 	fmt.Fprintf(p, `<g><title>%s&#10;%s before, %s after (%s %s)</title><rect x="%.1f" y="%d" width="%.1f" height="%d" fill="%s"/>`,
-		html.EscapeString(n.Name), amount(n.Before/p.size), amount(n.After/p.size), signed(n.Change()/p.size), p.unit,
+		html.EscapeString(n.Name), amount(n.Before/p.size), amount(n.After/p.size), change, p.unit,
 		x, y, max(width-1, 0.5), svgRow-1, s.color)
 	if label := fit(s.label(owner.Short(n.Name)), width-8); label != "" {
 		fmt.Fprintf(p, `<text x="%.1f" y="%d" font-size="11" font-family="ui-monospace, Menlo, Consolas, monospace" fill="#191919">%s</text>`,
