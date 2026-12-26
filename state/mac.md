@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: nothing
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S19 (2026-12-26, Mac): `ecobpf tui`, a simple live view in the terminal
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: none
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `cmd/ecobpf/`, `internal/tui/` (new), `README.md`
 
 **Next session (Mac):** S19, the simple terminal view. Then S31's Grafana page, S38, S40. The owner's answers of 2026-12-26 are in `state/decisions.md`. S35 (the X-ray) waits for the owner's yes, now that request tags work.
 
