@@ -4,6 +4,8 @@ import (
 	"math"
 	"sort"
 	"strings"
+
+	"github.com/AkileshD/Eco-BPF-real-/internal/chance"
 )
 
 // AttributionModel splits an interval's energy across sampled stacks.
@@ -94,12 +96,15 @@ func Compute(samples []Sample, pkgUJ uint64, idleUJ float64, sym Symbolizer) Rep
 			continue
 		}
 		e := r.ActiveUJ * float64(s.Weight) / sumW
+		b := chance.Of(e, s.Count)
+		r.Basis.Add(b)
 		path := frames(s, sym)
 		leaf := path[len(path)-1]
 
 		f := fn(funcKey{s.TGID, leaf})
 		f.SelfUJ += e
 		f.SelfWeight = addSat(f.SelfWeight, s.Weight)
+		f.SelfBasis.Add(b)
 		seen := make(map[string]struct{}, len(path))
 		for _, name := range path {
 			if _, dup := seen[name]; dup {
@@ -109,6 +114,7 @@ func Compute(samples []Sample, pkgUJ uint64, idleUJ float64, sym Symbolizer) Rep
 			f := fn(funcKey{s.TGID, name})
 			f.TotalUJ += e
 			f.TotalWeight = addSat(f.TotalWeight, s.Weight)
+			f.TotalBasis.Add(b)
 		}
 
 		sk := stackKey{s.TGID, strings.Join(path, "\x00")}
@@ -119,6 +125,7 @@ func Compute(samples []Sample, pkgUJ uint64, idleUJ float64, sym Symbolizer) Rep
 		}
 		st.EnergyUJ += e
 		st.Weight = addSat(st.Weight, s.Weight)
+		st.Basis.Add(b)
 
 		p, ok := procs[s.TGID]
 		if !ok {
@@ -127,6 +134,7 @@ func Compute(samples []Sample, pkgUJ uint64, idleUJ float64, sym Symbolizer) Rep
 		}
 		p.EnergyUJ += e
 		p.Weight = addSat(p.Weight, s.Weight)
+		p.Basis.Add(b)
 		homes[home{s.TGID, s.CgroupID}] = addSat(homes[home{s.TGID, s.CgroupID}], s.Weight)
 
 		c, ok := cgs[s.CgroupID]
@@ -136,6 +144,7 @@ func Compute(samples []Sample, pkgUJ uint64, idleUJ float64, sym Symbolizer) Rep
 		}
 		c.EnergyUJ += e
 		c.Weight = addSat(c.Weight, s.Weight)
+		c.Basis.Add(b)
 	}
 
 	most := map[uint32]uint64{}

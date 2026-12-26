@@ -91,8 +91,8 @@ func TestBuildRecords(t *testing.T) {
 		{PID: 13, TGID: 20, CgroupID: 8, UserStackID: 1, KernStackID: 99},  // 99 cleared already
 		{PID: 14, TGID: 20, CgroupID: 8, UserStackID: 1, KernStackID: -17},
 	}
-	weights := []uint64{1000, 500, 250, 0} // last is zero weight: skipped
-	recs, missing := BuildRecords(keys, weights, lookup)
+	values := []RawValue{{1000, 4}, {500, 2}, {250, 1}, {0, 1}} // the last has no cycles: skipped
+	recs, missing := BuildRecords(keys, values, lookup)
 
 	if missing != 1 {
 		t.Errorf("missing = %d, want 1", missing)
@@ -101,8 +101,8 @@ func TestBuildRecords(t *testing.T) {
 		t.Fatalf("got %d records, want 3", len(recs))
 	}
 	r := recs[0]
-	if r.Sample.TGID != 10 || r.Sample.PID != 11 || r.Sample.CgroupID != 7 || r.Sample.Weight != 1000 {
-		t.Errorf("record 0 ids/weight wrong: %+v", r.Sample)
+	if r.Sample.TGID != 10 || r.Sample.PID != 11 || r.Sample.CgroupID != 7 || r.Sample.Weight != 1000 || r.Sample.Count != 4 {
+		t.Errorf("record 0 ids/weight/count wrong: %+v", r.Sample)
 	}
 	if !reflect.DeepEqual(r.Sample.User, table[1]) || !reflect.DeepEqual(r.Sample.Kernel, table[2]) {
 		t.Errorf("record 0 stacks = %v / %v", r.Sample.User, r.Sample.Kernel)

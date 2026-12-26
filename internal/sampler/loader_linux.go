@@ -156,12 +156,12 @@ func (s *linuxSampler) Close() error {
 // Read drains the counts map, resolves its stack ids, clears the stack table and
 // returns per-CPU counter differences since the previous Read.
 func (s *linuxSampler) Read() (Batch, error) {
-	keys, weights, err := s.drainCounts()
+	keys, values, err := s.drainCounts()
 	if err != nil {
 		return Batch{}, err
 	}
 	var b Batch
-	b.Records, b.MissingStacks = BuildRecords(keys, weights, s.lookupStack)
+	b.Records, b.MissingStacks = BuildRecords(keys, values, s.lookupStack)
 	// Clear after resolving. A sample that lands between drainCounts and here can lose
 	// its stack; it then shows up in the next Read's MissingStacks.
 	if err := clearMap(s.objs.Stacks); err != nil {
@@ -173,10 +173,10 @@ func (s *linuxSampler) Read() (Batch, error) {
 
 // drainCounts reads and deletes every entry of the counts map. Keys are listed first,
 // then each is looked up and deleted in one step, so concurrent adds are not lost.
-func (s *linuxSampler) drainCounts() ([]RawKey, []uint64, error) {
+func (s *linuxSampler) drainCounts() ([]RawKey, []RawValue, error) {
 	var listed []bpf.SamplerSampleKey
 	var next bpf.SamplerSampleKey
-	var v uint64
+	var v bpf.SamplerSampleValue
 	it := s.objs.Counts.Iterate()
 	for it.Next(&next, &v) {
 		listed = append(listed, next)
@@ -185,7 +185,7 @@ func (s *linuxSampler) drainCounts() ([]RawKey, []uint64, error) {
 		return nil, nil, fmt.Errorf("sampler: list counts: %w", err)
 	}
 	keys := make([]RawKey, 0, len(listed))
-	weights := make([]uint64, 0, len(listed))
+	values := make([]RawValue, 0, len(listed))
 	for _, k := range listed {
 		err := s.objs.Counts.LookupAndDelete(&k, &v)
 		if errors.Is(err, ebpf.ErrNotSupported) { // hash LookupAndDelete needs 5.14+
@@ -203,9 +203,9 @@ func (s *linuxSampler) drainCounts() ([]RawKey, []uint64, error) {
 			PID: k.Pid, TGID: k.Tgid, CgroupID: k.CgroupId,
 			UserStackID: k.UserStackId, KernStackID: k.KernStackId,
 		})
-		weights = append(weights, v)
+		values = append(values, RawValue{Cycles: v.Cycles, Samples: v.Samples})
 	}
-	return keys, weights, nil
+	return keys, values, nil
 }
 
 func (s *linuxSampler) lookupStack(id int32) ([]uint64, bool) {

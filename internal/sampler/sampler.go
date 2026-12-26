@@ -122,13 +122,19 @@ type RawKey struct {
 	UserStackID, KernStackID int32
 }
 
+// RawValue mirrors the eBPF struct sample_value: what one key has added up.
+type RawValue struct {
+	Cycles  uint64 // summed sample_period
+	Samples uint64
+}
+
 // StackLookup returns the frames stored under a stack id, or ok=false if it is gone.
 type StackLookup func(id int32) (frames []uint64, ok bool)
 
-// BuildRecords turns drained (key, weight) pairs into Records, resolving stack ids with
-// lookup. Negative ids mean "no stack" and give nil frames. Zero-weight entries are
+// BuildRecords turns drained keys and values into Records, resolving stack ids with
+// lookup. Negative ids mean "no stack" and give nil frames. Entries without cycles are
 // skipped. It returns how many non-negative ids were missing from the stack table.
-func BuildRecords(keys []RawKey, weights []uint64, lookup StackLookup) ([]Record, int) {
+func BuildRecords(keys []RawKey, values []RawValue, lookup StackLookup) ([]Record, int) {
 	recs := make([]Record, 0, len(keys))
 	missing := 0
 	resolve := func(id int32) []uint64 {
@@ -143,7 +149,7 @@ func BuildRecords(keys []RawKey, weights []uint64, lookup StackLookup) ([]Record
 		return frames
 	}
 	for i, k := range keys {
-		if weights[i] == 0 {
+		if values[i].Cycles == 0 {
 			continue
 		}
 		recs = append(recs, Record{
@@ -151,7 +157,8 @@ func BuildRecords(keys []RawKey, weights []uint64, lookup StackLookup) ([]Record
 				TGID: k.TGID, PID: k.PID, CgroupID: k.CgroupID,
 				User:   resolve(k.UserStackID),
 				Kernel: resolve(k.KernStackID),
-				Weight: weights[i],
+				Weight: values[i].Cycles,
+				Count:  values[i].Samples,
 			},
 			UserStackID: k.UserStackID,
 			KernStackID: k.KernStackID,

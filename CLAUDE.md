@@ -40,17 +40,19 @@ Final-year project + paper. The December 2026 review is done. Next review: 2027-
 
 ## Data contracts
 ```c
-// eBPF map key (counts: HASH key -> u64 cycles; stacks: STACK_TRACE)
+// eBPF maps (counts: HASH sample_key -> sample_value; stacks: STACK_TRACE)
 struct sample_key { __u32 pid; __u32 tgid; __u64 cgroup_id; __s32 user_stack_id; __s32 kern_stack_id; };
+struct sample_value { __u64 cycles; __u64 samples; }; // cycles split the energy, samples only give the ±
 ```
 ```go
 type EnergySource interface { ReadUJ() (uint64, error); MaxRangeUJ() uint64; Name() string } // sysfs + mock
-type Sample struct { TGID, PID uint32; CgroupID uint64; User, Kernel []uint64; Weight uint64 }
+type Sample struct { TGID, PID uint32; CgroupID uint64; User, Kernel []uint64; Weight, Count uint64 } // cycles, samples
 type Interval struct { Start, End time.Time; EnergyUJ uint64 /* delta, wrap-fixed */; Samples []Sample }
 // attrib.Attribute(iv Interval, idleW float64, sym Symbolizer) Report   <- PURE function, heavily tested
 ```
 Attribution: `E_active = max(0, E_pkg − P_idle·Δt)`; `E(stack) = E_active · w(stack) / Σw`; roll up to function self (leaf) and total (inclusive), then to process and cgroup.
 **Invariant (must be tested):** Σ self energy over all functions = E_active (±1e-9 relative).
+**The ±** (`internal/chance`) says how far chance can move a number, because the agent only takes samples. It never changes the split. It does not cover that some cycles cost more than others, or that the load changes.
 
 ## Built to scale and extend (applies to every session)
 EcoBPF must grow from one laptop to a fleet, and new ideas must plug in without rewrites.
@@ -70,6 +72,7 @@ internal/bpf/        sampler.bpf.c, vmlinux.h, bpf2go generated files (committed
 internal/sampler/    loader (linux build tag) + stub (other OSes)
 internal/symbol/     ELF symtab + Go pclntab, cached per binary
 internal/attrib/     attribution engine (pure)
+internal/chance/     the ± of a number, from its samples (pure)
 internal/export/     table, JSON API, (later) Prometheus
 demo/app/            On Campus: demo college portal (Go, SQLite, server-rendered HTML; Staff Room inside)
 demo/loadgen/        load generator (fake students + teacher; CLI and Staff Room)

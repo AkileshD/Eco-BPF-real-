@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/AkileshD/Eco-BPF-real-/internal/chance"
 )
 
 // names is a test Symbolizer, the same for every process: the function at key K owns
@@ -257,6 +259,7 @@ func TestInvariantRandom(t *testing.T) {
 				PID:      uint32(rng.Intn(20)),
 				CgroupID: uint64(rng.Intn(3)),
 				Weight:   uint64(rng.Int63n(1e8)),
+				Count:    uint64(1 + rng.Intn(4)),
 			}
 			s.User = randStack(rng, rng.Intn(12), 0x1000)
 			if rng.Intn(3) == 0 {
@@ -271,8 +274,47 @@ func TestInvariantRandom(t *testing.T) {
 		idle := rng.Float64() * 30e6     // up to 30 J
 		r := Compute(samples, pkg, idle, nil)
 		checkInvariant(t, r)
+		checkBasis(t, r, samples)
 		if t.Failed() {
 			t.Fatalf("seed iteration %d failed", i)
+		}
+	}
+}
+
+// checkBasis checks that every sample counts once at every level, and that all the energy
+// together has no ± but the one sample that Margin always adds.
+func checkBasis(t *testing.T, r Report, samples []Sample) {
+	t.Helper()
+	var all uint64
+	for _, s := range samples {
+		if s.Weight > 0 {
+			all += s.Count
+		}
+	}
+	var self, stacks, processes, cgroups chance.Basis
+	for _, f := range r.Functions {
+		self.Add(f.SelfBasis)
+		if f.TotalBasis.Samples < f.SelfBasis.Samples || f.TotalBasis.Samples > all {
+			t.Errorf("%s: %+v itself, %+v in all", f.Name, f.SelfBasis, f.TotalBasis)
+		}
+	}
+	for _, s := range r.Stacks {
+		stacks.Add(s.Basis)
+	}
+	for _, p := range r.Processes {
+		processes.Add(p.Basis)
+	}
+	for _, c := range r.Cgroups {
+		cgroups.Add(c.Basis)
+	}
+	for _, b := range []chance.Basis{r.Basis, self, stacks, processes, cgroups} {
+		if b.Samples != all || math.Abs(b.Variance-r.Basis.Variance) > 1e-9*r.Basis.Variance {
+			t.Errorf("%+v, want %d samples and the variance %v", b, all, r.Basis.Variance)
+		}
+	}
+	if r.Basis.Samples > 0 {
+		if got, want := r.Margin(r.ActiveUJ, r.Basis), 1.96*math.Sqrt(r.Basis.Variance/float64(all)); math.Abs(got-want) > 1e-6*want {
+			t.Errorf("everything together is ± %v, want %v", got, want)
 		}
 	}
 }

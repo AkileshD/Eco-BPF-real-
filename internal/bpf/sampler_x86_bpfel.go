@@ -31,6 +31,12 @@ type SamplerSampleKey struct {
 	KernStackId int32
 }
 
+type SamplerSampleValue struct {
+	_       structs.HostLayout
+	Cycles  uint64
+	Samples uint64
+}
+
 // Names of all BPF objects in the ELF.
 //
 // Used for safe lookups in a Collection or CollectionSpec.

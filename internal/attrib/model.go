@@ -3,10 +3,12 @@ package attrib
 import (
 	"fmt"
 	"time"
+
+	"github.com/AkileshD/Eco-BPF-real-/internal/chance"
 )
 
 // Sample is one aggregated eBPF map entry: a (thread, cgroup, user stack, kernel stack)
-// key and the summed cycle weight seen for it during the interval.
+// key and what was seen of it during the interval.
 //
 // Stacks hold raw instruction addresses, innermost frame first (index 0 is the leaf),
 // which is the order bpf_get_stackid writes them in.
@@ -15,8 +17,11 @@ type Sample struct {
 	CgroupID  uint64
 	User      []uint64
 	Kernel    []uint64
-	// Weight is the summed ctx->sample_period (cycles) for this key. Never a sample count.
+	// Weight is the summed ctx->sample_period (cycles) for this key. It alone splits the energy.
 	Weight uint64
+	// Count is how many samples that was. It says how sure the split is (package chance). 0 if
+	// it is not known.
+	Count uint64
 }
 
 // Interval is one attribution window: the package energy used between Start and End
@@ -69,10 +74,19 @@ type Report struct {
 
 	TotalWeight uint64 // Σ sample weight (cycles); saturates at MaxUint64
 
+	// Basis says what the split comes from: all samples. Every part below has its own, and
+	// both together give its ± (Margin).
+	Basis chance.Basis
+
 	Functions []FunctionEnergy // sorted by SelfUJ, then TotalUJ, descending
 	Stacks    []StackEnergy    // folded stacks, sorted by EnergyUJ descending
 	Processes []ProcessEnergy  // sorted by EnergyUJ descending
 	Cgroups   []CgroupEnergy   // sorted by EnergyUJ descending
+}
+
+// Margin is the ± of a part of the energy that was split, in µJ.
+func (r Report) Margin(energyUJ float64, b chance.Basis) float64 {
+	return chance.Margin(energyUJ, b, r.ActiveUJ-r.UnattributedUJ, r.Basis)
 }
 
 // FunctionEnergy is the estimated energy of one function in one process.
@@ -86,6 +100,7 @@ type FunctionEnergy struct {
 	TotalUJ float64
 	// SelfWeight and TotalWeight are the matching cycle weights.
 	SelfWeight, TotalWeight uint64
+	SelfBasis, TotalBasis   chance.Basis
 }
 
 // StackEnergy is one folded stack of one process: the energy of every sample whose
@@ -97,6 +112,7 @@ type StackEnergy struct {
 	Frames   []string
 	EnergyUJ float64
 	Weight   uint64
+	Basis    chance.Basis
 }
 
 // ProcessEnergy is the estimated energy of one process (all its threads).
@@ -105,6 +121,7 @@ type ProcessEnergy struct {
 	CgroupID uint64 // where it ran; the one with the most weight if it was moved meanwhile
 	EnergyUJ float64
 	Weight   uint64
+	Basis    chance.Basis
 }
 
 // CgroupEnergy is the estimated energy of one cgroup.
@@ -112,4 +129,5 @@ type CgroupEnergy struct {
 	CgroupID uint64
 	EnergyUJ float64
 	Weight   uint64
+	Basis    chance.Basis
 }

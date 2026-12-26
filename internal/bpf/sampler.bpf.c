@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: GPL-2.0
 //
 // EcoBPF sampler. Runs on every sample of a per-CPU perf event (CPU cycles, or
-// cpu-clock as a fallback) and adds the event's sample_period to a counter keyed by
-// (thread, process, cgroup, user stack, kernel stack). Userspace reads and clears the
-// counters once per attribution interval.
+// cpu-clock as a fallback) and adds the event's sample_period, and one sample, to the
+// counters of its key: (thread, process, cgroup, user stack, kernel stack). Userspace
+// reads and clears them once per attribution interval.
 //
 // Build: `go generate ./internal/bpf` (bpf2go, Linux + clang only). See gen.go.
 
@@ -35,6 +35,13 @@ struct sample_key {
 	__s32 kern_stack_id;  // id in `stacks`, or a negative errno
 };
 
+// What a key adds up. The cycles split the energy; the number of samples says how sure
+// that split is (internal/chance).
+struct sample_value {
+	__u64 cycles;   // summed sample_period (cycles, or ns for cpu-clock)
+	__u64 samples;  // how many samples that was
+};
+
 // Per-CPU running totals. Userspace takes the difference between two reads.
 struct cpu_stats {
 	__u64 samples;       // non-idle samples counted
@@ -48,7 +55,7 @@ struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
 	__uint(max_entries, MAX_KEYS);
 	__type(key, struct sample_key);
-	__type(value, __u64); // summed sample_period (cycles, or ns for cpu-clock)
+	__type(value, struct sample_value);
 } counts SEC(".maps");
 
 struct {
@@ -87,24 +94,25 @@ int on_sample(struct bpf_perf_event_data *ctx)
 	if (key.kern_stack_id == -EEXIST || key.user_stack_id == -EEXIST)
 		st->stack_errors++;
 
-	// Weight is the number of events this sample stands for (locked decision 2).
-	__u64 w = ctx->sample_period;
-	__u64 *v = bpf_map_lookup_elem(&counts, &key);
-	if (v) {
-		__sync_fetch_and_add(v, w);
-	} else if (bpf_map_update_elem(&counts, &key, &w, BPF_NOEXIST) != 0) {
+	// sample_period is the number of events this sample stands for (locked decision 2).
+	struct sample_value one = { .cycles = ctx->sample_period, .samples = 1 };
+	struct sample_value *v = bpf_map_lookup_elem(&counts, &key);
+	if (!v && bpf_map_update_elem(&counts, &key, &one, BPF_NOEXIST) != 0) {
 		// Another CPU may have inserted the same key just now; try to add once more.
 		v = bpf_map_lookup_elem(&counts, &key);
 		if (!v) {
 			st->dropped++;
 			return 0;
 		}
-		__sync_fetch_and_add(v, w);
+	}
+	if (v) {
+		__sync_fetch_and_add(&v->cycles, one.cycles);
+		__sync_fetch_and_add(&v->samples, one.samples);
 	}
 	// The perf program runs in NMI context, one at a time per CPU, so plain
 	// increments on this CPU's slot are safe.
 	st->samples++;
-	st->weight += w;
+	st->weight += one.cycles;
 	return 0;
 }
 
