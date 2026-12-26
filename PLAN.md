@@ -74,7 +74,7 @@ Added on 2026-12-23: the owner wants these built before February 13 too. Each is
 | S36 | U | Mac | Idea 13 | Fingerprints: learn the normal pattern from S28's history and flag odd changes | A stand-in for a hidden miner (`busyloop` under another name) is flagged, a normal change of traffic is not, and false alarms are counted over at least 3 days of recordings | — |
 | S37 | K | **Victus** | Idea 16 | Git blame: a script builds each commit in a range, runs the same load 5 times and compares the functions with S20's diff | In a range of 10 commits it names the one with a planted wasteful change, from committed logs | — |
 | S38 | K | **Victus** | Idea 4 | Pull request check: a GitHub workflow with the Victus as its runner, for our own branches only, because this repo is public. **Ask first** | A planted wasteful change fails and the function is named; a docs change passes; a pull request from a fork never runs | — |
-| S39 | U | Mac | Idea 4 | Lab mode: a sandbox that builds and races a patched copy of On Campus, without root and without internet access | A patch that never ends or tries to reach the internet is stopped; a good one returns joules per request | new |
+| S39 | U | Mac (done) | Idea 4 | Lab mode: a sandbox that builds and races a patched copy of On Campus, without root and without internet access | A patch that never ends or tries to reach the internet is stopped; a good one returns joules per request | V24 |
 | S40 | U | Mac | Idea 4 | Advisor, second half: it suggests a fix, builds it in lab mode and re-runs the race, in the terminal. Local Ollama by default, and it shows what it sends first (kept decisions). **Ask first:** the model and any dependency | For one wasteful version it shows joules per request before and after its fix, also when the fix does not help | new |
 | S41 | K | **Victus** | Idea 17 | Follow the joules (needs S27's OK): charge Postgres's energy to the app function that sent the query | With two functions that send different queries, the split matches what each costs alone, within a stated error | — |
 | S42 | K | **Victus** | Idea 18 | Sleep breakers (needs S27's OK): which functions wake an idle CPU, times a cost per wake-up fitted on the Victus | A test program with a 1 ms timer comes out on top; its estimate is compared with RAPL's package energy with and without it | — |
@@ -91,7 +91,7 @@ Added on 2026-12-23: the owner wants these built before February 13 too. Each is
 
 **If time runs short** (proposal): cut from S44 upwards before touching S14–S25. There, cut S21 first, then S24 together with S25, because a prediction nobody checked is not worth showing.
 
-**Waiting for the owner:** a public download (S17) and image (S32), the TUI library (S19), S27's answer, the interfaces in S30 and S31, the runner in S38, the model in S40, a second machine for S45 and the go for S46.
+**Waiting for the owner:** a public download (S17) and image (S32), the TUI library (S19), S27's answer, the runner in S38, the model in S40, a second machine for S45 and the go for S46. The interfaces in S30 and S31 got a yes on 2026-12-26; S31's Grafana page is UI and waits.
 
 **Not on the road:** ideas 1, 8, 10, 14, 22 and 24–28 stay in the list below. The Advisor session in the table above is dashboard work, so it waits for the same go as S46.
 
