@@ -33,6 +33,8 @@ type Query struct {
 	Service  string
 	N        int // ignored by /flame
 
+	BySite bool // only for /requests: one row for each host
+
 	// Only for /functions:
 	Functions []string // full names; none = all
 	Points    int      // with curves of at most this many points
@@ -58,6 +60,9 @@ func (q Query) values() url.Values {
 	}
 	if q.N > 0 {
 		v.Set("n", strconv.Itoa(q.N))
+	}
+	if q.BySite {
+		v.Set("by", "site")
 	}
 	for _, name := range q.Functions {
 		v.Add("function", name)
@@ -107,6 +112,12 @@ func (c *Client) Endpoints(ctx context.Context, q Query) (EndpointsResponse, err
 func (c *Client) Services(ctx context.Context, q Query) (ServicesResponse, error) {
 	var r ServicesResponse
 	return r, c.get(ctx, PathServices, q.values(), &r)
+}
+
+// Requests returns joules per page of every Go web server summed over a window.
+func (c *Client) Requests(ctx context.Context, q Query) (RequestsResponse, error) {
+	var r RequestsResponse
+	return r, c.get(ctx, PathRequests, q.values(), &r)
 }
 
 // History returns the summaries of the minutes saved in a window (DefaultHistory if none

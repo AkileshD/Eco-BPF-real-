@@ -9,7 +9,8 @@ ExecStart=/usr/local/bin/ecobpf serve -config /etc/ecobpf/config.json
 Restart=on-failure
 RestartSec=5
 # The agent runs as root (eBPF, RAPL, other users' programs), but it only reads. The one
-# folder it can write to is /var/lib/ecobpf, for the history.
+# folder it can write to is /var/lib/ecobpf, for the history. Only with "requests" does it put
+# a probe into other programs, those with a Go web server; the probe only reads too.
 StateDirectory=ecobpf
 StateDirectoryMode=0700
 NoNewPrivileges=yes

@@ -378,7 +378,12 @@ func TestJSONKeysPinned(t *testing.T) {
 		h.Export(resultOf(scriptedInput(seq)))
 	}
 	h.Close()
-	srv := httptest.NewServer(NewServer(ring, h, testInfo, nil))
+	for _, iv := range requestedRun() {
+		ring.Push(iv)
+	}
+	info := testInfo
+	info.Requests = true
+	srv := httptest.NewServer(NewServer(ring, h, info, nil))
 	defer srv.Close()
 	cases := map[string][]string{
 		api.PathIntervals: {
@@ -414,6 +419,13 @@ func TestJSONKeysPinned(t *testing.T) {
 			"count", "services", "services[].cgroup", "services[].energy_j", "services[].pct", "services[].rank",
 			"services[].service", "services[].service_kind", "services[].samples", "services[].margin_j",
 		}, windowKeys...),
+		api.PathRequests: append([]string{
+			"servers", "servers[].cgroup", "servers[].comm", "servers[].count", "servers[].energy_j", "servers[].margin_j",
+			"servers[].more_j", "servers[].pages", "servers[].pages[].energy_j", "servers[].pages[].host", "servers[].pages[].margin_j",
+			"servers[].pages[].method", "servers[].pages[].path", "servers[].pages[].pct", "servers[].pages[].requests",
+			"servers[].pages[].samples", "servers[].pid", "servers[].requests", "servers[].rest_j", "servers[].samples",
+			"servers[].service", "servers[].service_kind",
+		}, windowKeys...),
 		api.PathFlow: flowKeys(3),
 		api.PathFunctions + "?points=10": append([]string{
 			"count", "functions", "functions[].comm", "functions[].function", "functions[].module", "functions[].pid",
@@ -426,7 +438,7 @@ func TestJSONKeysPinned(t *testing.T) {
 		api.PathHealth: {
 			"cpus", "event", "freq_hz", "held", "history", "history.last_error", "history.limit_bytes", "history.minutes",
 			"history.oldest", "history.used_bytes", "idle_source", "idle_watts", "interval_ms", "keep", "last_error",
-			"last_interval", "last_seq", "node", "sampler", "sampler.cpu_samples", "sampler.dropped", "sampler.idle",
+			"last_interval", "last_seq", "node", "requests", "sampler", "sampler.cpu_samples", "sampler.dropped", "sampler.idle",
 			"sampler.missing_stacks", "sampler.stack_errors", "skipped", "source", "status", "version",
 		},
 		api.PathHistory + "?from=2026-12-04T10:00:00Z&to=2026-12-04T11:00:00Z": {

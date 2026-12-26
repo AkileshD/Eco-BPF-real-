@@ -22,6 +22,7 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
 	"github.com/AkileshD/Eco-BPF-real-/internal/calibrate"
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
+	"github.com/AkileshD/Eco-BPF-real-/internal/gohttp"
 	"github.com/AkileshD/Eco-BPF-real-/internal/rapl"
 	"github.com/AkileshD/Eco-BPF-real-/internal/sampler"
 	"github.com/AkileshD/Eco-BPF-real-/internal/service"
@@ -165,6 +166,8 @@ type energyInterval struct {
 	IdleWatts  float64   `json:"idle_watts"`
 	health
 	energy.Result
+
+	requests []gohttp.Request // what the samples' tags mean
 }
 
 // idleWatts picks the idle baseline: the -idle-watts flag, else the calibration file
@@ -197,11 +200,13 @@ func openEnergySampler(o pipelineFlags, stderr io.Writer) (sampler.Sampler, ener
 		FreqHz: o.freq,
 		Event:  o.event,
 		Warn:   func(msg string) { fmt.Fprintf(stderr, "warn: %s\n", msg) },
+
+		Requests: o.requests,
 	})
 	if errors.Is(err, sampler.ErrUnsupported) && o.sf.mockWatts > 0 {
 		fmt.Fprintln(stderr, "note: no eBPF sampler here; -mock-watts uses a built-in fake workload (made-up stacks)")
 		if o.workload == workloadCampus {
-			d, err := newCampusDay(time.Now(), o.sf.mockWatts)
+			d, err := newCampusDay(time.Now(), o.sf.mockWatts, o.requests)
 			if err != nil {
 				return nil, nil, processes{}, err
 			}

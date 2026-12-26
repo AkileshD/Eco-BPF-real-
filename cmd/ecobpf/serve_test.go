@@ -185,7 +185,7 @@ func TestServeEndToEnd(t *testing.T) {
 		t.Errorf("exit %d: %s", code, r.stderr)
 	}
 	for _, want := range []string{
-		"# serving http://127.0.0.1:", "# dashboard http://127.0.0.1:", "/api/v1/ (intervals, functions, processes, services, flow, flame, endpoints, health, history, programs, spikes, odd)",
+		"# serving http://127.0.0.1:", "# dashboard http://127.0.0.1:", "/api/v1/ (intervals, functions, processes, services, requests, flow, flame, endpoints, health, history, programs, spikes, odd)",
 		"# energy source script, idle 0.00 W (-idle-watts); event cpu-clock @ 99 Hz on 2 CPUs, interval 100ms, keep 3",
 		"# per-function joules are estimates",
 	} {

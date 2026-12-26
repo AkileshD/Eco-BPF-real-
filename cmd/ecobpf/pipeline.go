@@ -24,6 +24,7 @@ type pipelineFlags struct {
 	idleWatts float64 // < 0: not given
 	calib     string  // calibration file; "" = calibrate.DefaultPath
 	workload  string  // fake workload with -mock-watts where eBPF is missing
+	requests  bool    // tell the requests of web servers apart; only serve has a flag for it
 }
 
 func (p *pipelineFlags) register(fl *flag.FlagSet) {
@@ -136,6 +137,6 @@ func (p *pipeline) next(opt energy.Options) (energyInterval, error) {
 	}
 	return energyInterval{
 		Time: r.At, IntervalMS: r.Dt.Milliseconds(), Event: p.s.Event().String(), CPUs: len(p.s.CPUs()),
-		Source: p.source, IdleWatts: p.idleWatts, health: h, Result: res,
+		Source: p.source, IdleWatts: p.idleWatts, health: h, Result: res, requests: b.Requests,
 	}, nil
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"regexp"
 	"strings"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
 	"github.com/AkileshD/Eco-BPF-real-/internal/export"
+	"github.com/AkileshD/Eco-BPF-real-/internal/gohttp"
 	"github.com/AkileshD/Eco-BPF-real-/internal/rapl"
 	"github.com/AkileshD/Eco-BPF-real-/internal/sampler"
 	"github.com/AkileshD/Eco-BPF-real-/internal/service"
@@ -30,6 +32,8 @@ type campusDay struct {
 	now    campusSecond // what runs until the next Read
 	sym    *symbol.Static
 	who    processes
+
+	requests bool // serve -requests
 }
 
 const (
@@ -47,6 +51,35 @@ type campusStack struct {
 	when    func(time.Time) float64 // how much of it runs then; nil = as much as the day's visitors
 	user    []uint64                // leaf first
 	kernel  []uint64
+	pages   []campusShare
+}
+
+// campusShare is how much of a stack runs for one page.
+type campusShare struct {
+	tag  uint32 // 0 = for no page, else 2 + its number in campusPages
+	part float64
+}
+
+// campusPages are the requests to its two web servers, and how many there are in a second.
+// Caddy passes those of the college's site on and has a second site with files.
+var campusPages = []struct {
+	program            int
+	method, host, path string
+	perSecond          uint64
+	frames             *regexp.Regexp // in the stacks that run for it
+}{
+	{0, "GET", "campus.example", "/", 9, regexp.MustCompile(`noticeBoard`)},
+	{0, "GET", "campus.example", "/search", 6, regexp.MustCompile(`\.search`)},
+	{0, "POST", "campus.example", "/attendance/checkin", 4, regexp.MustCompile(`checkIn`)},
+	{0, "POST", "campus.example", "/login", 2, regexp.MustCompile(`login`)},
+	{0, "GET", "campus.example", "/reports/college", 1, regexp.MustCompile(`collegeReport`)},
+	{1, "GET", "campus.example", "/", 9, regexp.MustCompile(`reverseproxy|encode`)},
+	{1, "GET", "campus.example", "/search", 6, regexp.MustCompile(`reverseproxy|encode`)},
+	{1, "POST", "campus.example", "/attendance/checkin", 4, regexp.MustCompile(`reverseproxy|encode`)},
+	{1, "POST", "campus.example", "/login", 2, regexp.MustCompile(`reverseproxy|encode`)},
+	{1, "GET", "campus.example", "/reports/college", 1, regexp.MustCompile(`reverseproxy|encode`)},
+	{1, "GET", "docs.campus.example", "/timetable/{id}", 5, regexp.MustCompile(`fileserver|encode`)},
+	{1, "GET", "docs.campus.example", "/handbook.pdf", 2, regexp.MustCompile(`fileserver`)},
 }
 
 var campusPrograms = []struct {
@@ -151,9 +184,28 @@ func between(hour, minute, length int) func(time.Time) float64 {
 	}
 }
 
-// newCampusDay starts the day. watts is -mock-watts.
-func newCampusDay(began time.Time, watts float64) (*campusDay, error) {
-	d := &campusDay{began: began, watts: watts}
+// sharesOf splits a stack among the pages it runs for, by how often they are asked for.
+func (d *campusDay) sharesOf(program int, frames string) []campusShare {
+	var shares []campusShare
+	var all float64
+	for i, p := range campusPages {
+		if d.requests && p.program == program && p.frames.MatchString(frames) {
+			shares = append(shares, campusShare{uint32(2 + i), float64(p.perSecond)})
+			all += float64(p.perSecond)
+		}
+	}
+	if shares == nil {
+		return []campusShare{{0, 1}}
+	}
+	for i := range shares {
+		shares[i].part /= all
+	}
+	return shares
+}
+
+// newCampusDay starts the day. watts is -mock-watts, requests is -requests.
+func newCampusDay(began time.Time, watts float64, requests bool) (*campusDay, error) {
+	d := &campusDay{began: began, watts: watts, requests: requests}
 	const app = "github.com/AkileshD/Eco-BPF-real-/demo/app/"
 	replace := strings.NewReplacer("@", app,
 		"web|", "runtime.goexit|net/http.(*Server).Serve.gowrap3|net/http.(*conn).serve|net/http.serverHandler.ServeHTTP|net/http.(*ServeMux).ServeHTTP|net/http.HandlerFunc.ServeHTTP|",
@@ -165,7 +217,7 @@ func newCampusDay(began time.Time, watts float64) (*campusDay, error) {
 	numbers := map[function]uint64{} // their addresses
 	var syms []symbol.StaticSym
 	for _, s := range campusFrames(d) {
-		c := campusStack{program: s.program, watts: s.watts, when: s.when}
+		c := campusStack{program: s.program, watts: s.watts, when: s.when, pages: d.sharesOf(s.program, s.frames)}
 		for _, f := range strings.Split(replace.Replace(s.frames), "|") {
 			if f == attrib.KernelFrame {
 				c.kernel = []uint64{0xffffffff81000100}
@@ -218,8 +270,10 @@ func (d *campusDay) at(t time.Time) campusSecond {
 		if w := st.watts * runs; w > 0 {
 			now.watts += w
 			prog := campusPrograms[st.program]
-			now.records = append(now.records, sampler.Record{Sample: attrib.Sample{
-				TGID: prog.pid, PID: prog.pid, CgroupID: uint64(st.program), User: st.user, Kernel: st.kernel, Weight: uint64(w * 1e9)}})
+			for _, p := range st.pages {
+				now.records = append(now.records, sampler.Record{Sample: attrib.Sample{TGID: prog.pid, PID: prog.pid, CgroupID: uint64(st.program),
+					User: st.user, Kernel: st.kernel, Weight: uint64(w * p.part * 1e9), Tag: p.tag}})
+			}
 		}
 	}
 	for i := range now.records {
@@ -270,6 +324,12 @@ func (d *campusDay) Read() (sampler.Batch, error) {
 	d.power.SetWatts(d.now.watts)
 	for cpu := range campusCPUs {
 		b.CPUs = append(b.CPUs, sampler.CPUStats{CPU: cpu, Samples: campusSamples / campusCPUs, Idle: 99 - campusSamples/campusCPUs})
+	}
+	for i, p := range campusPages {
+		if d.requests {
+			b.Requests = append(b.Requests, gohttp.Request{TGID: campusPrograms[p.program].pid, Tag: uint32(2 + i),
+				Method: p.method, Host: p.host, Path: p.path, Count: p.perSecond})
+		}
 	}
 	return b, nil
 }

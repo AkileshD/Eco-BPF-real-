@@ -19,7 +19,7 @@ import (
 // far more, a night with a program that nobody knows, a report that takes a lot of power.
 func TestCampusDay(t *testing.T) {
 	began := time.Date(2027, 2, 13, 15, 0, 0, 0, time.Local)
-	d, err := newCampusDay(began, campusWatts)
+	d, err := newCampusDay(began, campusWatts, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestDashboardPages(t *testing.T) {
 	// A past with last night's new program in it and a night before. serve makes up a longer
 	// one only if there is none.
 	began, dir := time.Now(), t.TempDir()
-	d, err := newCampusDay(began, campusWatts)
+	d, err := newCampusDay(began, campusWatts, false)
 	if err != nil {
 		t.Fatal(err)
 	}

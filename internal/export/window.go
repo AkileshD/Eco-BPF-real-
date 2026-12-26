@@ -12,6 +12,7 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/internal/endpoint"
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
 	"github.com/AkileshD/Eco-BPF-real-/internal/flow"
+	"github.com/AkileshD/Eco-BPF-real-/internal/gohttp"
 	"github.com/AkileshD/Eco-BPF-real-/internal/service"
 )
 
@@ -23,6 +24,8 @@ type Interval struct {
 	Start  time.Time
 	Funcs  []Func
 	Stacks []Stack
+
+	Requests []Request // which page a web server's energy was for
 
 	Basis          chance.Basis   // of all energy that was split
 	ProcessesBasis []chance.Basis // of each of Processes, in the same order
@@ -42,6 +45,13 @@ type Func struct {
 type Stack struct {
 	PID     uint32
 	Frames  []string // root first
+	EnergyJ float64
+	Basis   chance.Basis
+}
+
+// Request is one kind of request to one web server in one interval.
+type Request struct {
+	gohttp.Request
 	EnergyJ float64
 	Basis   chance.Basis
 }
@@ -67,6 +77,7 @@ type Meta struct {
 	Health    api.Health
 	Services  service.Namer           // says which service a cgroup is; may be nil
 	File      func(pid uint32) string // says which file a process runs; may be nil
+	Requests  []gohttp.Request        // what the samples' tags mean
 }
 
 // NewInterval builds the kept form of one interval. res must come from
@@ -105,6 +116,7 @@ func NewInterval(m Meta, res energy.Result) Interval {
 	for _, s := range res.Report.Stacks {
 		iv.Stacks = append(iv.Stacks, Stack{PID: s.TGID, Frames: s.Frames, EnergyJ: s.EnergyUJ / 1e6, Basis: s.Basis.In(1e-6)})
 	}
+	iv.Requests = requestsOf(m.Requests, res.Report.Requests)
 	return iv
 }
 

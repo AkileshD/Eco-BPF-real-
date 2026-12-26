@@ -30,6 +30,9 @@ func (n names) requests(records []Record, began []gohttp.Request) []gohttp.Reque
 	type key struct{ tgid, tag uint32 }
 	out := map[key]gohttp.Request{}
 	for _, r := range began {
+		if old, ok := n[r.Tag]; ok { // the same strings: keep them in memory once
+			r.Method, r.Host, r.Path = old.Method, old.Host, old.Path
+		}
 		out[key{r.TGID, r.Tag}] = r
 		r.Count = 0
 		n[r.Tag] = r

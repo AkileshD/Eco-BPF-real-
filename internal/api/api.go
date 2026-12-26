@@ -25,6 +25,7 @@ const (
 	PathFlame     = Version + "/flame"
 	PathEndpoints = Version + "/endpoints"
 	PathServices  = Version + "/services"
+	PathRequests  = Version + "/requests"
 	PathHealth    = Version + "/health"
 	PathHistory   = Version + "/history"
 	PathPrograms  = Version + "/programs"
@@ -309,6 +310,43 @@ type ServiceEnergy struct {
 	MarginJ float64 `json:"margin_j"`
 }
 
+// RequestsResponse is GET /requests?window=&pid=&comm=&service=&n=&by=: joules per page of
+// every Go web server that had a request (serve -requests). by=site sums them per host. Only
+// what the agent has in memory: the history on disk doesn't know requests.
+type RequestsResponse struct {
+	Window  Window         `json:"window"`
+	Servers []ServerEnergy `json:"servers"` // by energy descending
+}
+
+// ServerEnergy is one web server over a window. Its pages, more_j and rest_j add up to its
+// energy_j.
+type ServerEnergy struct {
+	PID  uint32 `json:"pid"`
+	Comm string `json:"comm"`
+	Service
+	EnergyJ  float64      `json:"energy_j"` // of the whole process
+	Samples  uint64       `json:"samples"`
+	MarginJ  float64      `json:"margin_j"`
+	Requests uint64       `json:"requests"` // that began in the window
+	Count    int          `json:"count"`    // pages before the n cut
+	Pages    []PageEnergy `json:"pages"`    // by energy descending
+	MoreJ    float64      `json:"more_j"`   // of pages that are not in the list: cut by n, or too many to tell apart
+	RestJ    float64      `json:"rest_j"`   // for no page in particular, such as garbage collection
+}
+
+// PageEnergy is one kind of request: its method, its host and its path, in which {id} stands
+// for a number or a secret. With by=site, only the host is given.
+type PageEnergy struct {
+	Method   string  `json:"method,omitempty"`
+	Host     string  `json:"host"`
+	Path     string  `json:"path,omitempty"`
+	Requests uint64  `json:"requests"`
+	EnergyJ  float64 `json:"energy_j"`
+	Pct      float64 `json:"pct"` // of the server's energy_j
+	Samples  uint64  `json:"samples"`
+	MarginJ  float64 `json:"margin_j"`
+}
+
 // HealthResponse is GET /health.
 type HealthResponse struct {
 	Status     string  `json:"status"` // "ok", or "waiting" before the first interval
@@ -323,6 +361,7 @@ type HealthResponse struct {
 	IntervalMS int64   `json:"interval_ms"` // configured
 	Keep       int     `json:"keep"`        // ring buffer capacity (intervals)
 	Held       int     `json:"held"`        // intervals in the ring now
+	Requests   bool    `json:"requests"`    // tells requests apart (serve -requests)
 
 	LastSeq      uint64     `json:"last_seq"`
 	LastInterval *time.Time `json:"last_interval"` // null before the first interval
