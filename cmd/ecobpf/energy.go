@@ -193,32 +193,36 @@ func idleWatts(flagW float64, calib string, warn warner) (float64, string) {
 	return 0, "none"
 }
 
-// openEnergySampler opens the eBPF sampler and the host symbolizer. With -mock-watts
-// on a system without eBPF (the Mac), it uses a built-in fake workload instead.
+// openEnergySampler opens the eBPF sampler and the host symbolizer. With -mock-workload, or
+// with -mock-watts on a system without eBPF (the Mac), it uses a made-up workload instead.
 func openEnergySampler(o pipelineFlags, stderr io.Writer) (sampler.Sampler, energySymbolizer, processes, error) {
-	s, err := openSampler(sampler.Config{
-		FreqHz: o.freq,
-		Event:  o.event,
-		Warn:   func(msg string) { fmt.Fprintf(stderr, "warn: %s\n", msg) },
+	if o.workload == "" {
+		s, err := openSampler(sampler.Config{
+			FreqHz: o.freq,
+			Event:  o.event,
+			Warn:   func(msg string) { fmt.Fprintf(stderr, "warn: %s\n", msg) },
 
-		Requests: o.requests,
-	})
-	if errors.Is(err, sampler.ErrUnsupported) && o.sf.mockWatts > 0 {
-		fmt.Fprintln(stderr, "note: no eBPF sampler here; -mock-watts uses a built-in fake workload (made-up stacks)")
-		if o.workload == workloadCampus {
-			d, err := newCampusDay(time.Now(), o.sf.mockWatts, o.requests)
-			if err != nil {
-				return nil, nil, processes{}, err
-			}
-			return d, d.sym, d.who, nil
+			Requests: o.requests,
+		})
+		if err == nil {
+			return s, openEnergySymbolizer(), processes{top.ProcComm(procFS), top.ProcFile(procFS), service.New(procFS).Service}, nil
 		}
-		s, sym, who := mockWorkloadOf(o.workload)
-		return s, sym, who, nil
+		if !errors.Is(err, sampler.ErrUnsupported) || o.sf.mockWatts <= 0 {
+			return nil, nil, processes{}, err
+		}
+		fmt.Fprintln(stderr, "note: no eBPF sampler here; -mock-watts uses a built-in fake workload (made-up stacks)")
+	} else {
+		fmt.Fprintf(stderr, "note: a fake workload (-mock-workload %s), so this says nothing about this machine\n", o.workload)
 	}
-	if err != nil {
-		return nil, nil, processes{}, err
+	if o.workload == workloadCampus {
+		d, err := newCampusDay(time.Now(), o.sf.mockWatts, o.requests)
+		if err != nil {
+			return nil, nil, processes{}, err
+		}
+		return d, d.sym, d.who, nil
 	}
-	return s, openEnergySymbolizer(), processes{top.ProcComm(procFS), top.ProcFile(procFS), service.New(procFS).Service}, nil
+	s, sym, who := mockWorkloadOf(o.workload)
+	return s, sym, who, nil
 }
 
 // printEnergy writes one interval as a table.

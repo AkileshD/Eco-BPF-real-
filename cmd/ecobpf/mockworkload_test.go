@@ -116,6 +116,7 @@ func BenchmarkHeavyRefresh(b *testing.B) {
 
 func TestMockWorkloadFlag(t *testing.T) {
 	energyEnv(t, nil, nil) // no eBPF: -mock-watts uses the fake workload
+	checkCLI(t, cliCase{"made-up work, real watts", []string{"energy", "-mock-workload", "heavy"}, 2, "", "needs -mock-watts"})
 	checkCLI(t, cliCase{"unknown workload", []string{"energy", "-mock-watts", "15", "-mock-workload", "huge"}, 2, "", "want small, heavy or campus"})
 	checkCLI(t, cliCase{"heavy", []string{"energy", "-interval", "100ms", "-mock-watts", "15", "-idle-watts", "5", "-mock-workload", "heavy", "-count", "1", "-n", "3"},
 		0, "svc", "fake workload"})

@@ -144,6 +144,16 @@ topk(10, sum by (node, service) (rate(ecobpf_service_joules_total[5m])))    # th
 
 Prometheus keeps everything it ever saw a name for, so the page names only the 50 services, programs, functions and endpoints that use the most (`-metrics-top`). It picks them once a minute. The rest is in the row `[other]`, so the sums are still complete.
 
+### A page for Grafana
+
+[deploy/grafana.json](deploy/grafana.json) is a ready page for [Grafana](https://grafana.com): the power of every machine, and the services, functions and request handlers that use the most energy.
+
+![Two machines on one page: their power over time, and lists of the services, functions and request handlers that use the most energy](docs/screenshots/s31/grafana.png)
+
+_Two made-up machines with mock watts._
+
+In Grafana, choose Dashboards, New, Import, and give it the file. Then pick your Prometheus at the top left. Drag over a spike in the first graph, and the lists show who used the energy in that time. Behind each machine's name is RAPL for real watts or MOCK for made-up ones. It was tried with Grafana 13.4 and Prometheus 3.
+
 ## On Kubernetes
 
 [deploy/kubernetes.yaml](deploy/kubernetes.yaml) runs the agent on every node. The image is not published yet, so build it and give it to your nodes:

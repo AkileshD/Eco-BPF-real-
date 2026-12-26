@@ -10,9 +10,9 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
 )
 
-// Mock workloads for -mock-workload (with -mock-watts, where there is no eBPF).
+// Mock workloads for -mock-workload.
 const (
-	workloadSmall  = "small"  // 2 processes, 8 functions: the default
+	workloadSmall  = "small"  // 2 processes, 8 functions: the default where there is no eBPF
 	workloadHeavy  = "heavy"  // 40 processes, ~1,500 functions, 5,000 stacks: dashboard stress
 	workloadCampus = "campus" // a college server with a past of two days: see campusDay
 )

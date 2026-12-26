@@ -32,7 +32,7 @@ func (p *pipelineFlags) register(fl *flag.FlagSet) {
 	fl.IntVar(&p.freq, "freq", sampler.DefaultFreqHz, "samples per second per CPU")
 	fl.StringVar(&p.eventName, "event", "auto", "perf event: auto (cycles, fall back to cpu-clock), cycles or cpu-clock")
 	fl.Float64Var(&p.idleWatts, "idle-watts", -1, "idle power in watts (default: from the calibration file, see ecobpf calibrate)")
-	fl.StringVar(&p.workload, "mock-workload", workloadSmall, "fake workload when -mock-watts runs without eBPF: small, heavy or campus\n(heavy: 40 processes, ~1,500 functions, 5,000 stacks, for dashboard stress tests)\n(campus: a made-up college server that fills every page of the dashboard; use it with\n-mock-watts 15.6 -idle-watts 3.6, and with -history for a made-up past of two days)")
+	fl.StringVar(&p.workload, "mock-workload", "", "with -mock-watts: a made-up workload instead of this machine's: small, heavy or campus\n(small: the default where there is no eBPF, as on a Mac)\n(heavy: 40 processes, ~1,500 functions, 5,000 stacks, for dashboard stress tests)\n(campus: a made-up college server that fills every page of the dashboard; use it with\n-mock-watts 15.6 -idle-watts 3.6, and with -history for a made-up past of two days)")
 	fl.StringVar(&p.calib, "calibration", "", "calibration file to read the idle baseline from\n(default $XDG_CONFIG_HOME or ~/.config, then ecobpf/calibration.json)")
 }
 
@@ -43,8 +43,11 @@ func (p *pipelineFlags) validate() error {
 	if p.freq < 1 {
 		return errors.New("-freq must be >= 1")
 	}
-	if w := p.workload; w != workloadSmall && w != workloadHeavy && w != workloadCampus {
+	switch w := p.workload; {
+	case w != "" && w != workloadSmall && w != workloadHeavy && w != workloadCampus:
 		return fmt.Errorf("-mock-workload %q: want %s, %s or %s", w, workloadSmall, workloadHeavy, workloadCampus)
+	case w != "" && p.sf.mockWatts <= 0:
+		return errors.New("-mock-workload needs -mock-watts: made-up work has no real joules")
 	}
 	var err error
 	p.event, err = sampler.ParseEvent(p.eventName)
