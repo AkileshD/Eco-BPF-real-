@@ -870,6 +870,7 @@ done
 } >>"$OUT/summary.md"
 echo
 cat "$OUT/summary.md"
+[ ${#MW[@]} -gt 0 ] || printf '\nThis run counts only once it is pushed (VICTUS.md, "MANDATORY"): write its rows under\n"Victus results" in state/victus.md, then commit and push that file and\n%s\n' "$OUT"
 fails=0
 for t in "${ORDER[@]}"; do [ "${RES[$t]}" = FAIL ] && fails=$((fails + 1)); done
 exit $((fails > 0))
