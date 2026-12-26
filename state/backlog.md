@@ -64,3 +64,4 @@ Both machines append here: one line per item, `- (from <session>) <what>. Plugs 
 - (from S37) `scripts/blame.py` knows only On Campus. Two flags, one with the command that builds and starts a version and one with the load, would make it work for any server.
 - (from S47) Names for people ("On Campus", "Optimized") come only from On Campus's `status.json`. In other servers, requests are named after their Go handler. A small name file per server could plug into `web/static/words.js`.
 - (from S47) On tablets (768 px), a few long names of small functions are cut off in the first picture. Turning it by 90 degrees, as on phones, could help.
+- (S48, Mac) `compare` could also use how much a function varies from second to second within each recording. That would cover the changing load, not only the chance of sampling. It needs each function's joules per interval in the recording.

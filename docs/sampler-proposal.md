@@ -40,6 +40,8 @@ struct sample_value { // today only the cycles
 
 **1. Sample count.** Small numbers move by chance. Four busy CPUs give about 4,000 samples in 10 s. A function with 10% of them has 400, so chance alone moves its joules by about 5%. We can't show that today, because the map keeps only the summed cycles. S20 met the problem: two recordings of the same version differ by up to 10% for one function. Cost: one addition per sample.
 
+_Built in S48 (`internal/chance`). In the cloud, 14 and 6 of 180 values of work that never changes were outside their ±, where chance predicts 9. A real server varies more than its ±, because its requests differ from second to second._
+
 **2. Request tags.** Every request to a Go web server passes through one function, `net/http.serverHandler.ServeHTTP`. A probe there reads the method, host and path and remembers them for that goroutine; a second probe marks the end of the answer. Every sample then looks up its goroutine, or the one that started it. That covers Caddy and any other Go `net/http` server, with HTTP/1 and HTTP/2. Switch: `serve -requests`.
 - **Risk: EcoBPF would no longer only watch.** A probe is a breakpoint that the kernel writes into the running server's code and removes when the agent stops. At a function's start that is safe for Go. The usual probe for a function's end can crash Go programs [1], so we would never use it.
 - **Risk: Go's inner data moves between versions.** The agent needs a small table of positions per Go version. For a version it doesn't know, it shows no tags rather than wrong ones.

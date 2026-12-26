@@ -2,11 +2,11 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S48, the sample count and the ± (part 1 of `docs/sampler-proposal.md`)
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: —
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/bpf/`, `internal/sampler/`, `internal/attrib/`, `internal/export/`, `internal/flow/`, `internal/api/`, `cmd/ecobpf/`, `web/`, `CLAUDE.md` (data contract)
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: —
 
-**Next session (Mac):** S48, the sample count and the ± (part 1 of `docs/sampler-proposal.md`). Then S34, S19, S31's Grafana page, S38, S40. The owner's answers of 2026-12-26 are in `state/decisions.md`.
+**Next session (Mac):** S34, request tags (part 2 of `docs/sampler-proposal.md`). Then S19, S31's Grafana page, S38, S40. The owner's answers of 2026-12-26 are in `state/decisions.md`. `ci/probe` is a scratch branch for cloud tests: delete it when S34 is done.
 
 **Notes for the Victus (2026-12-23):** your next sessions are S14 and S15 (PLAN.md → "Road to 2027-02-19"). 13 sessions there run on the Victus before 2027-02-13, about two a week.
 1. **Before the next reboot,** copy V16's raw data out of `/tmp`: `bl*.json`, `bl*.perf`, `p2.json`, `p2.turbo`, `p2.err`. V16 saves only the summaries of P1 and P2 in `victus/results/`.
@@ -25,6 +25,8 @@
 14. **V28 (new, from S36), start it early:** it has to record for 3 days next to everything else: `sudo bin/ecobpf install` with this version, then use the laptop as usual. After that, `ecobpf odd` and a hidden busyloop (30 minutes). The task file has the commands.
 15. **V29 (new, from S37): this is S37 itself**, so its result belongs in the paper. `sudo env "PATH=$PATH" scripts/victus.sh V29` (about 17 minutes, leave the laptop alone), then a real range from this repo's history.
 16. **V30 (new, from S47):** the new dashboard on real joules: `sudo env "PATH=$PATH" scripts/victus.sh V30` (about 2 minutes), then look at it in a browser and on the projector (11 steps in the task file). It replaces V10, V13, steps 2 to 5 and 7 of V15 and the `#processes` step of V14, because those pages are gone.
+17. **V31 (new, from S48):** is the ± right? `sudo scripts/victus.sh V31` (about 2.5 minutes). The kernel part changed too (it also counts samples), so run V4, V5 and P4 of V16 again: the task file says how.
+18. **Every run counts only when its results are in `victus/results/`, committed and pushed** (VICTUS.md, "MANDATORY" at the top).
 
 The tasks themselves: `scripts/victus.sh` does V1–V9, V11, V12 and V14 in one go (VICTUS.md §0 and §4). V30 (instead of V10 and V13) and V15 need a browser. V16 (every number the paper needs, 5 repetitions each) runs after V3, V5, V6, V9, V12 and V14 pass. It changes no code; the paper is changed to match the numbers, never the reverse.
 
@@ -359,6 +361,13 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - **The font** is IBM Plex Sans (SIL Open Font License), a new file in the binary. The owner was told that the pick covers it.
   - **For S47:** build from the screens on the canvas. The scripts that drew them are only in a temporary folder on the Mac and may be gone after a restart.
   - On Campus's student pages stay a plain college site on purpose: it is the patient, not the tool. The Staff Room gets the picked look.
+- **S48 (2026-12-26, Mac):** Every per-function number has a ± now (`4.2 ± 0.3 W`), in the API, the terminal and on the dashboard.
+  - The kernel part counts samples next to cycles (`sample_value`). `internal/chance` turns that into the ±: when the same work is recorded 20 times, about 19 values are off by no more than it. The split of the energy has not changed.
+  - Checked with work that never changes (`busyloop -spread`, 30 looks of 2 s, cloud, mock watts): 14 of 180 values outside their ± on Ubuntu 22.04, 6 of 180 on 24.04. Chance predicts 9. A simulation in `chance_test.go` says the same for 200 to 6,000 samples and for samples of uneven weight.
+  - **Finding for the paper:** a real server varies more than that. Between two 3-second looks at On Campus under the same load, 13% and 24% of the functions with 10 samples or more differed by more than their ±, because the requests differ. Two recordings of 20 s differed in 0 of 30 and in 3 of 26 functions.
+  - `compare` lists only changes bigger than their ±, and the dashboard says "No single part changed by more than chance can explain" when that is so. Recordings and history from before today have no sample counts, so they show no ±.
+  - `serve`'s answers name the numbers `self_samples`, `total_samples`, `self_margin_j`, `total_margin_j` (functions) and `samples`, `margin_j` (everything else).
+  - Not checked: real cycles, where samples have uneven weight (V31).
 - **S47 (2026-12-26, Mac):** The new dashboard, mockup A "Energy flows into code", and the Staff Room in the same look. Pictures (mock watts): `docs/screenshots/s47/`.
   - **Pages:** Now, What if, Function, Outside requests, History, Compare (two times, two versions, commits), Programs, Stacks, Functions, How sure, Present. Where everything from the old tabs went: PLAN.md → "Dashboard direction".
   - **How it is built:** plain JavaScript, no framework. Every page is a function from data to a picture (`web/static/page-*.js`), `view.js` changes only what differs on the screen, and `app.js` is the only file that asks the agent. So node can draw every page in a test (`web/pages_test.js`).

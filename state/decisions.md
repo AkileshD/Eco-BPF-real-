@@ -2,6 +2,9 @@
 
 Both machines add decisions here: one bullet per decision, `- YYYY-MM-DD (<session>, <machine>): ...`, inserted right under this header. Git merges this file with the `union` driver (`.gitattributes`), so two machines adding at the same time never conflict; after a pull, re-sort if two new bullets landed in the wrong order. Locked decisions are in CLAUDE.md and need the owner's OK to change.
 
+- 2026-12-26 (S48, Mac): **The ± covers the chance of sampling and nothing else.** It does not cover that some cycles cost more than others, or that the load changes. Every text about it says so, because a small ± must not look like a proof.
+- 2026-12-26 (S48, Mac): **The ± is worked out from the energy of each map entry, not from the number of samples alone.** In frequency mode a sample from a busy core stands for more cycles than one from an idle core. The formula is in `internal/chance`, with a simulation as its test.
+- 2026-12-26 (S48, Mac): **`compare` and the dashboard name only changes that are bigger than their ±.** The rest is counted together, so nothing is lost from the total.
 - 2026-12-26 (owner): **The sampler learns two new things:** how many samples each stack has (a ± for every number, S48), and which request a sample served (S34). The X-ray is asked again once tags work. Query to caller, cache misses and wake-ups: not now.
 - 2026-12-26 (owner): **No downloads without a clear yes,** with what it is, where from, how big, and how to remove it. Nothing may hog memory or fill the disk. The font of S47 stays out.
 - 2026-12-26 (owner): **On the Victus, a run counts only when its results are committed and pushed** (VICTUS.md, "MANDATORY").

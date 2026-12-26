@@ -4,6 +4,7 @@ EcoBPF is a privileged Linux agent that **estimates** the energy (joules) used b
 It samples stacks with eBPF on the hardware CPU-cycles event and splits RAPL package energy across those stacks by cycle share.
 
 Every per-function number is an estimate, not a measurement.
+Each one has a ±, for example `4.2 ± 0.3 W`. The agent only takes samples, and the ± says how far chance can move the number. A longer time makes it smaller.
 
 > Status (2026-12-26): everything below works and is tested in CI on Linux, with made-up ("mock") watts. No result from real RAPL and PMU hardware (the Victus) is in this repository yet: `sudo scripts/victus.sh`. Plan: `PLAN.md`; shared state: `STATE.md`; each machine's log: `state/`.
 
@@ -121,20 +122,22 @@ ecobpf record after.json
 ecobpf compare -comm oncampus -svg diff.svg before.json after.json
 ```
 
-On Campus's search, Naive against Optimized (cloud, mock watts, `-rps 395,4381`, the smaller changes left out here):
+On Campus's search, Naive against Optimized (cloud, mock watts, `-rps 509,6011`, some smaller changes left out here):
 
 ```
-oncampus: 49.33 mJ per request before, 3.85 mJ per request after. That is 92% less.
+oncampus: 37.60 mJ per request before, 2.76 mJ per request after. That is 93% less.
 
-  CHANGE  BEFORE  AFTER  mJ per request, ESTIMATED
-  -19.26   19.26      -  search.Tokenize, called by search.rankNaive
-  -18.35   18.35      -  search.rankNaive, called by web.(*Server).search
-   -5.87    6.31   0.45  runtime.gcBgMarkWorker (Go's garbage collector)
-   +0.20       -   0.20  search.rankOptimized, called by web.(*Server).search
+  CHANGE     ±  BEFORE  AFTER  mJ per request, ESTIMATED
+  -13.39  0.45   13.39      -  search.Tokenize, called by search.rankNaive
+  -13.31  0.45   13.31      -  search.rankNaive, called by web.(*Server).search
+   -5.33  0.33    5.66   0.33  runtime.gcBgMarkWorker (Go's garbage collector)
    ...
-  -45.48   49.33   3.85  total
+   +0.16  0.02       -   0.16  search.rankOptimized, called by web.(*Server).search
+   -0.18  0.22    2.19   2.01  26 other functions
+  -34.84  0.19   37.60   2.76  total
 ```
 
+- If you record the same work 20 times, about 19 of the values are off by no more than their ±. Changes that can be chance are counted in "other functions". A bigger change can still come from other requests, so record twice before you believe it.
 - The lines add up to the total. A line is a function of your own code with the library code it calls, or work of the Go runtime.
 - If the two runs did not serve the same load, add `-rps BEFORE,AFTER`, the requests per second your load generator printed. EcoBPF does not count requests.
 - `diff.svg` holds both runs as flamegraphs with the same scale: green uses less, red uses more, grey is about the same.
@@ -306,6 +309,7 @@ Under `sudo`, `~` is usually root's home.
 | `internal/symbol/` | Address to function name (ELF, Go pclntab) |
 | `internal/doctor/` | Hardware and permission checks behind `ecobpf doctor` |
 | `internal/attrib/` | Pure attribution engine |
+| `internal/chance/` | The ± of a number: how far chance can move it, from its samples |
 | `internal/energy/` | One interval: RAPL delta + samples → joules per function (shared by `energy` and `serve`) |
 | `internal/endpoint/` | Joules per endpoint: the request handler frame in each sampled stack (Go net/http; Caddy by module) |
 | `internal/owner/` | Which of the program's own functions a stack belongs to, by its function names |
@@ -323,7 +327,7 @@ Under `sudo`, `~` is usually root's home.
 | `internal/config/` | Config file: one JSON section per command, keys are flag names |
 | `internal/api/` | `/api/v1` wire types and a read-only Go client (standard library only) |
 | `deploy/` | The container image, and the agent on Kubernetes |
-| `demo/` | On Campus demo app (with the Staff Room), load generator, busyloop (a known 70/30 split) |
+| `demo/` | On Campus demo app (with the Staff Room), load generator, busyloop (a known 70/30 split, or `-spread`: work that never changes, to check the ±) |
 | `web/` | Dashboard |
 | `scripts/` | `doctor.sh` (doctor plus machine context), `debugfiles.sh` (function names of installed programs), `blame.py` (which commit made On Campus use more energy), `victus.sh` (one-shot hardware run of the Victus tasks) |
 | `state/`, `victus/` | Two-machine handoff: each machine's log, decisions, backlog; Victus task files and raw results |
