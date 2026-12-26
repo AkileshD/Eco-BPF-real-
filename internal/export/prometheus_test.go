@@ -86,7 +86,7 @@ func TestMetrics(t *testing.T) {
 	for _, s := range Services(scriptedRun(4), last, api.Filter{}, 0).Services {
 		want[fmt.Sprintf(`ecobpf_service_joules_total{%s,service="%s",service_kind="%s"}`, marks, s.Name, s.Kind)] = s.EnergyJ
 	}
-	for _, f := range Functions(scriptedRun(4), last, api.Filter{}, 0).Functions {
+	for _, f := range Functions(scriptedRun(4), last, api.Filter{}, "", 0).Functions {
 		want[fmt.Sprintf(`ecobpf_function_self_joules_total{%s,function="%s",comm="%s",service="%s"}`, marks, f.Function, f.Comm, f.Service.Name)] = f.SelfJ
 	}
 	want[`ecobpf_program_joules_total{`+marks+`,comm="webapp",service="web"}`] = want[`ecobpf_service_joules_total{`+marks+`,service="web",service_kind="container"}`]

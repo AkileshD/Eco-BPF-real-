@@ -87,6 +87,13 @@ func (GoHTTP) Handler(frames []string) (string, bool) {
 	return frames[anchor], true
 }
 
+// Serving reports whether a function is net/http's loop over new connections or over the
+// requests of one. What runs in there outside a handler, such as picking a certificate,
+// is still part of answering somebody.
+func Serving(function string) bool {
+	return function == "net/http.(*Server).Serve" || function == "net/http.(*conn).serve"
+}
+
 // Method is the key two names of one method share. Go makes a wrapper p.(*T).M for every
 // method p.T.M, and a sample can end in the wrapper, so both names turn up.
 func Method(handler string) string {

@@ -23,6 +23,9 @@ const (
 	PathHealth    = Version + "/health"
 	PathHistory   = Version + "/history"
 	PathPrograms  = Version + "/programs"
+	PathFlow      = Version + "/flow"
+	PathSpikes    = Version + "/spikes"
+	PathOdd       = Version + "/odd"
 )
 
 // Query defaults.
@@ -35,6 +38,8 @@ const (
 	DefaultN = 100
 	// DefaultHistory is the window of /history and /programs when the request gives none.
 	DefaultHistory = 24 * time.Hour
+	// MaxPoints is the most points a curve can have (points=).
+	MaxPoints = 2000
 )
 
 // Health is sampler health for one interval, summed over CPUs.
@@ -124,6 +129,18 @@ type Window struct {
 	// over the window, in µJ. InvariantOK is false when it is outside 1e-9 relative.
 	InvariantErrUJ float64 `json:"invariant_err_uj"`
 	InvariantOK    bool    `json:"invariant_ok"`
+
+	Curve *Curve `json:"curve,omitempty"` // only with points=
+}
+
+// Curve is the power over a window, to draw it with: one value, in watts, for each part of
+// the window. There are about as many parts as points= asks for, all equally long except for
+// the first and the last one.
+type Curve struct {
+	Times   []time.Time `json:"times"` // when each part ends
+	Package []float64   `json:"package_w"`
+	Idle    []float64   `json:"idle_w"`
+	Shown   []float64   `json:"shown_w"` // the processes that pass the filter
 }
 
 // Function is one function of one process, summed over a window.
@@ -143,10 +160,15 @@ type Function struct {
 	// There is no per-function sample count: the eBPF map sums weight per stack.
 	SelfWeight  uint64 `json:"self_weight"`
 	TotalWeight uint64 `json:"total_weight"`
+
+	// SelfCurve and TotalCurve are in watts, over the parts of Window.Curve. Only with points=.
+	SelfCurve  []float64 `json:"self_curve,omitempty"`
+	TotalCurve []float64 `json:"total_curve,omitempty"`
 }
 
-// FunctionsResponse is GET /functions?window=&pid=&comm=&service=&n=. Here and in the next
-// four, from= and to= (RFC 3339 times) ask for a time in the past instead of window=.
+// FunctionsResponse is GET /functions?window=&pid=&comm=&service=&function=&points=&n=. Here
+// and in the next five, from= and to= (RFC 3339 times) ask for a time in the past instead of
+// window=. function= is a full name; with points=, everything comes with a curve.
 type FunctionsResponse struct {
 	Window    Window     `json:"window"`
 	Count     int        `json:"count"`     // functions before the n cut
@@ -175,6 +197,42 @@ type FlameResponse struct {
 	Window Window  `json:"window"`
 	Count  int     `json:"count"`
 	Stacks []Stack `json:"stacks"` // by energy descending
+}
+
+// FlowResponse is GET /flow?window=&pid=&comm=&service=: the way of the energy through every
+// program (S47). Σ programs energy_j = window.shown_j.
+type FlowResponse struct {
+	Window   Window        `json:"window"`
+	Programs []FlowProgram `json:"programs"` // by energy descending
+}
+
+// FlowProgram is every process with one name in one service.
+type FlowProgram struct {
+	Comm    string     `json:"comm"`
+	Service string     `json:"service"`
+	PIDs    []uint32   `json:"pids"`
+	EnergyJ float64    `json:"energy_j"`
+	Steps   []FlowStep `json:"steps"` // a server's requests and the work outside them; for other programs, functions
+	More    int        `json:"more"`  // see FlowStep
+}
+
+// FlowStep is one stop on the way: a request, one of the program's own functions, or work
+// without any own code. Its energy went on to Steps, or was used in Burned: in the function
+// itself and in library code that it called.
+type FlowStep struct {
+	Name      string     `json:"name"`       // of a function in full; in words for the kinds outside and other
+	Kind      string     `json:"kind"`       // request, outside, function or other
+	StartedBy string     `json:"started_by"` // for own work outside requests: the function that handed it over, or ""
+	EnergyJ   float64    `json:"energy_j"`
+	Steps     []FlowStep `json:"steps"`  // by energy descending
+	Burned    []Burned   `json:"burned"` // by energy descending
+	More      int        `json:"more"`   // how many of both are left out, because each has less than 0.5% of all energy
+}
+
+// Burned is the energy that a function itself used on this way.
+type Burned struct {
+	Function string  `json:"function"`
+	EnergyJ  float64 `json:"energy_j"`
 }
 
 // EndpointsResponse is GET /endpoints?window=&pid=&comm=&service=&n=: joules per request
@@ -284,8 +342,8 @@ type HistoryFunction struct {
 	EnergyJ  float64 `json:"energy_j"`
 }
 
-// ProgramsResponse is GET /programs?window=, or ?from=&to=: every program that used the CPU
-// in that time (S36). It sums up the saved minutes that start in it.
+// ProgramsResponse is GET /programs?window=&points=, or ?from=&to=: every program that used
+// the CPU in that time (S36). It sums up the saved minutes that start in it.
 type ProgramsResponse struct {
 	Node       string    `json:"node"`
 	From       time.Time `json:"from"`
@@ -294,6 +352,8 @@ type ProgramsResponse struct {
 	PackageJ   float64   `json:"package_j"`  // used in them, idle included
 	Programs   []Program `json:"programs"`   // by energy descending
 	Unreadable int       `json:"unreadable"` // saved minutes that could not be read
+
+	Curve *Curve `json:"curve,omitempty"` // only with points=
 }
 
 // Program is every process with one name that runs one file.
@@ -305,6 +365,8 @@ type Program struct {
 	EnergyJ  float64   `json:"energy_j"` // an estimate
 	First    time.Time `json:"first"`    // when the first of these minutes started
 	Last     time.Time `json:"last"`     // when the last one ended
+
+	Curve []float64 `json:"curve,omitempty"` // in watts, over the parts of the response's curve
 }
 
 // Error is the body of every non-200 answer.

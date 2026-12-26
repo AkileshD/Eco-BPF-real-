@@ -46,13 +46,6 @@ type Candidate struct {
 	Status    string  `json:"status"`
 }
 
-// serving reports whether a function is net/http's loop over new connections or over the
-// requests of one. What runs in there outside a handler, such as picking a certificate,
-// is still part of answering somebody.
-func serving(function string) bool {
-	return function == "net/http.(*Server).Serve" || function == "net/http.(*conn).serve"
-}
-
 // Find splits the energy of every program in the stacks. The finder tells requests from
 // the rest, as in /api/v1/endpoints: the energy outside requests is that answer's other_j.
 func Find(stacks []api.Stack, requests endpoint.Finder) []Program {
@@ -71,7 +64,7 @@ func Find(stacks []api.Stack, requests endpoint.Finder) []Program {
 			p.RequestsJ += s.EnergyJ
 			continue
 		}
-		if slices.ContainsFunc(s.Frames, serving) {
+		if slices.ContainsFunc(s.Frames, endpoint.Serving) {
 			parts[[2]string{s.Comm, owner.HTTP}] += s.EnergyJ
 			continue
 		}

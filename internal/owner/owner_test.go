@@ -122,7 +122,7 @@ func TestWrittenIn(t *testing.T) {
 		"search.Tokenize.func1": "search.Tokenize", "a.F.func2.3": "a.F", "a.F.func2.gowrap1": "a.F", "a.(*T).M-fm": "a.(*T).M",
 		"a.F.deferwrap1": "a.F", "a.F-range1": "a.F", "web.init.func2": "web.init.func2", "main.func1x": "main.func1x", "[kernel]": "[kernel]",
 	} {
-		if got := writtenIn(in); got != want {
+		if got := WrittenIn(in); got != want {
 			t.Errorf("%s: %s, want %s", in, got, want)
 		}
 	}

@@ -272,7 +272,7 @@ func firstSeq(s []Interval) any {
 
 func TestFunctionsWindow(t *testing.T) {
 	ivs := scriptedRun(5)
-	r := Functions(ivs, Last(2*time.Second), api.Filter{}, 0) // seq 4 and 5
+	r := Functions(ivs, Last(2*time.Second), api.Filter{}, "", 0) // seq 4 and 5
 	w := r.Window
 	if w.Intervals != 2 || w.FirstSeq != 4 || w.LastSeq != 5 || !w.From.Equal(t0.Add(3*time.Second)) || !w.To.Equal(t0.Add(5*time.Second)) || w.Seconds != 2 {
 		t.Errorf("window: %+v", w)
@@ -317,7 +317,7 @@ func TestFunctionsWindow(t *testing.T) {
 	}
 
 	// n cut keeps Count; filters change rows and percentages, not the split.
-	r = Functions(ivs, Last(2*time.Second), api.Filter{Comm: "webapp"}, 2)
+	r = Functions(ivs, Last(2*time.Second), api.Filter{Comm: "webapp"}, "", 2)
 	if r.Count != 4 || len(r.Functions) != 2 || r.Functions[0].PID != 43 || r.Window.Filter.Comm != "webapp" {
 		t.Errorf("webapp: count %d rows %+v", r.Count, r.Functions)
 	}
@@ -325,20 +325,20 @@ func TestFunctionsWindow(t *testing.T) {
 		t.Errorf("webapp window: %+v", r.Window)
 	}
 	var pct float64
-	for _, f := range Functions(ivs, Last(2*time.Second), api.Filter{PID: 43}, 0).Functions {
+	for _, f := range Functions(ivs, Last(2*time.Second), api.Filter{PID: 43}, "", 0).Functions {
 		pct += f.SelfPct
 	}
 	if !near(pct, 100) {
 		t.Errorf("pid 43 self%% sums to %v", pct)
 	}
-	if r := Functions(ivs, Last(time.Hour), api.Filter{PID: 7}, 0); r.Count != 0 || len(r.Functions) != 0 || r.Window.ShownJ != 0 || r.Window.Intervals != 5 {
+	if r := Functions(ivs, Last(time.Hour), api.Filter{PID: 7}, "", 0); r.Count != 0 || len(r.Functions) != 0 || r.Window.ShownJ != 0 || r.Window.Intervals != 5 {
 		t.Errorf("unknown pid: %+v", r)
 	}
 }
 
 func TestEmptyWindow(t *testing.T) {
 	for name, w := range map[string]api.Window{
-		"functions": Functions(nil, Last(time.Second), api.Filter{}, 10).Window,
+		"functions": Functions(nil, Last(time.Second), api.Filter{}, "", 10).Window,
 		"processes": Processes(nil, Last(time.Second), api.Filter{}, 10).Window,
 		"flame":     Flame(nil, Last(time.Second), api.Filter{}).Window,
 		"services":  Services(nil, Last(time.Second), api.Filter{}, 10).Window,
@@ -347,7 +347,7 @@ func TestEmptyWindow(t *testing.T) {
 			t.Errorf("%s: %+v", name, w)
 		}
 	}
-	if r := Functions(nil, Last(time.Second), api.Filter{}, 10); r.Functions == nil {
+	if r := Functions(nil, Last(time.Second), api.Filter{}, "", 10); r.Functions == nil {
 		t.Error("functions is nil (would be JSON null)")
 	}
 	if r := Processes(nil, Last(time.Second), api.Filter{}, 10); r.Processes == nil {
@@ -442,7 +442,7 @@ func TestServicesWindow(t *testing.T) {
 			t.Errorf("stack: %+v", s)
 		}
 	}
-	for _, f := range Functions(ivs, Last(time.Hour), web, 0).Functions {
+	for _, f := range Functions(ivs, Last(time.Hour), web, "", 0).Functions {
 		functions += f.SelfJ
 	}
 	if !near(stacks, sum["web"]) || !near(functions, sum["web"]) {
@@ -460,7 +460,7 @@ func TestFlameWindow(t *testing.T) {
 	if top.PID != 42 || top.Comm != "busyloop" || strings.Join(top.Frames, ";") != "main.main;main.round;main.hot" {
 		t.Errorf("top stack: %+v", top)
 	}
-	hot := Functions(ivs, Last(time.Hour), api.Filter{}, 0).Functions[0]
+	hot := Functions(ivs, Last(time.Hour), api.Filter{}, "", 0).Functions[0]
 	if !near(top.EnergyJ, hot.SelfJ) {
 		t.Errorf("hot stack %v J, main.hot self %v J", top.EnergyJ, hot.SelfJ)
 	}
@@ -495,7 +495,7 @@ func TestWindowInvariantRandom(t *testing.T) {
 		end := 1 + rng.Intn(len(ivs))
 		window := time.Duration(1+rng.Intn(150)) * time.Second
 		part := ivs[:end]
-		fr := Functions(part, Last(window), api.Filter{}, 0)
+		fr := Functions(part, Last(window), api.Filter{}, "", 0)
 		w := fr.Window
 		if !w.InvariantOK {
 			t.Fatalf("window invariant flagged: %+v", w)

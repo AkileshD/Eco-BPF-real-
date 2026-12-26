@@ -135,7 +135,7 @@ func TestHistoryReplaysTheSame(t *testing.T) {
 			t.Fatalf("%v to %v: %d intervals, want %d", span.From, span.To, len(past), len(want))
 		}
 		f := []api.Filter{{}, {PID: 41}, {Service: "web"}}[rng.Intn(3)]
-		sameJSON(t, "functions", Functions(past, span, f, 0), Functions(live, span, f, 0))
+		sameJSON(t, "functions", Functions(past, span, f, "", 0), Functions(live, span, f, "", 0))
 		sameJSON(t, "processes", Processes(past, span, f, 0), Processes(live, span, f, 0))
 		sameJSON(t, "services", Services(past, span, f, 0), Services(live, span, f, 0))
 		sameJSON(t, "flame", Flame(past, span, f), Flame(live, span, f))
@@ -239,7 +239,7 @@ func TestHistoryMinutes(t *testing.T) {
 		t.Fatalf("%d minutes, %d unreadable", len(minutes), unreadable)
 	}
 	m := minutes[0]
-	want := Functions(scriptedRun(60), Last(time.Hour), api.Filter{}, 0)
+	want := Functions(scriptedRun(60), Last(time.Hour), api.Filter{}, "", 0)
 	if !m.From.Equal(at(0)) || !m.To.Equal(at(60)) || m.Seconds != 60 || !near(m.PackageJ, want.Window.PackageJ) || !near(m.ActiveJ, want.Window.ActiveJ) || !near(m.PeakWatts, 70) {
 		t.Errorf("summary %+v, want %+v", m, want.Window)
 	}
@@ -290,7 +290,7 @@ func TestHistoryPrograms(t *testing.T) {
 	minute(4, nil, map[uint32]float64{1: 3})
 
 	h = openHistory(t, dir, 1<<20) // after a restart
-	got := h.Programs(at(0), at(240))
+	got := h.Programs(at(0), at(240), 0)
 	want := []api.Program{
 		{Comm: "app", File: "/tmp/app", Services: []string{"web"}, Seconds: 60, EnergyJ: 40, First: at(120), Last: at(180)},
 		{Comm: "app", File: "/srv/app", Services: []string{"batch", "web"}, Seconds: 120, EnergyJ: 25, First: at(0), Last: at(120)},
@@ -304,7 +304,7 @@ func TestHistoryPrograms(t *testing.T) {
 
 	// A minute belongs to the time it starts in, so none counts twice.
 	border := at(90)
-	if a, b := h.Programs(at(0), border), h.Programs(border, at(240)); a.Seconds != 120 || b.Seconds != 120 {
+	if a, b := h.Programs(at(0), border, 0), h.Programs(border, at(240), 0); a.Seconds != 120 || b.Seconds != 120 {
 		t.Errorf("%v s before the border and %v s after it", a.Seconds, b.Seconds)
 	}
 
@@ -317,10 +317,10 @@ func TestHistoryPrograms(t *testing.T) {
 		t.Fatal(err)
 	}
 	h = openHistory(t, dir, 1<<20)
-	if got := h.Programs(at(0), at(999)); got.Seconds != 240 || got.Unreadable != 1 || len(got.Programs) != 5 {
+	if got := h.Programs(at(0), at(999), 0); got.Seconds != 240 || got.Unreadable != 1 || len(got.Programs) != 5 {
 		t.Errorf("with an old and a broken file: %v s, %d unreadable, %d programs", got.Seconds, got.Unreadable, len(got.Programs))
 	}
-	if got := h.Programs(at(-50), at(-10)); got.Programs == nil || len(got.Programs) != 0 {
+	if got := h.Programs(at(-50), at(-10), 0); got.Programs == nil || len(got.Programs) != 0 {
 		t.Errorf("before the start: %+v", got)
 	}
 }
@@ -509,7 +509,7 @@ func TestFromTo(t *testing.T) {
 		span := Span{From: at(tc[0]), To: at(tc[1])}
 		var functions api.FunctionsResponse
 		get(t, srv, api.PathFunctions+query(tc[0], tc[1])+"&n=0", 200, &functions)
-		want := Functions(live, span, api.Filter{}, 0)
+		want := Functions(live, span, api.Filter{}, "", 0)
 		want.Window.Node = info.Node
 		sameJSON(t, "functions", functions, want)
 		if functions.Window.Seconds != tc[1]-tc[0] || functions.Window.Intervals == 0 {

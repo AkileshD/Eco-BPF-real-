@@ -1,6 +1,7 @@
 package export
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
 	"github.com/AkileshD/Eco-BPF-real-/internal/endpoint"
+	"github.com/AkileshD/Eco-BPF-real-/internal/fingerprint"
+	"github.com/AkileshD/Eco-BPF-real-/internal/spike"
 )
 
 // Info is the agent's fixed configuration, shown by /health.
@@ -58,6 +61,9 @@ func NewServer(ring *Ring[Interval], history *History, info Info, status func() 
 	s.mux.HandleFunc("GET "+api.PathHealth, s.health)
 	s.mux.HandleFunc("GET "+api.PathHistory, s.minutes)
 	s.mux.HandleFunc("GET "+api.PathPrograms, s.programs)
+	s.mux.HandleFunc("GET "+api.PathFlow, s.flow)
+	s.mux.HandleFunc("GET "+api.PathSpikes, s.spikes)
+	s.mux.HandleFunc("GET "+api.PathOdd, s.odd)
 	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no such endpoint: "+r.URL.Path)
 	})
@@ -108,8 +114,24 @@ func (s *Server) pastIntervals(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) functions(w http.ResponseWriter, r *http.Request) {
+	points, err := parsePoints(r.URL.Query())
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if q, ivs, ok := s.ask(w, r, true); ok {
-		resp := Functions(ivs, q.span, q.filter, q.n)
+		resp := Functions(ivs, q.span, q.filter, r.URL.Query().Get("function"), q.n)
+		if points > 0 {
+			Curves(&resp, ivs, q.span, q.filter, points)
+		}
+		resp.Window.Node = s.info.Node
+		writeJSON(w, resp)
+	}
+}
+
+func (s *Server) flow(w http.ResponseWriter, r *http.Request) {
+	if q, ivs, ok := s.ask(w, r, false); ok {
+		resp := Flow(ivs, q.span, q.filter, endpoint.Default)
 		resp.Window.Node = s.info.Node
 		writeJSON(w, resp)
 	}
@@ -216,10 +238,42 @@ func (s *Server) minutes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) programs(w http.ResponseWriter, r *http.Request) {
+	points, err := parsePoints(r.URL.Query())
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if span, ok := s.past(w, r); ok {
-		resp := s.history.Programs(span.From, span.To)
+		resp := s.history.Programs(span.From, span.To, points)
 		resp.Node = s.info.Node
 		writeJSON(w, resp)
+	}
+}
+
+// spikes is /spikes: the minutes of /history that used far more than usual (S28).
+func (s *Server) spikes(w http.ResponseWriter, r *http.Request) {
+	n, err := strconv.Atoi(cmp.Or(r.URL.Query().Get("n"), strconv.Itoa(api.DefaultN)))
+	if err != nil || n < 1 {
+		writeError(w, http.StatusBadRequest, "n: want a positive integer")
+		return
+	}
+	if span, ok := s.past(w, r); ok {
+		minutes, _ := s.history.Minutes(span.From, span.To)
+		writeJSON(w, spike.Find(minutes, n))
+	}
+}
+
+// odd is /odd: the programs that ran in that time and hardly ever in what was saved before
+// it (S36). With nothing saved before, learned_seconds is 0 and nothing is odd.
+func (s *Server) odd(w http.ResponseWriter, r *http.Request) {
+	if span, ok := s.past(w, r); ok {
+		before := s.history.Programs(time.Time{}, span.From, 0)
+		var now api.ProgramsResponse
+		if before.Seconds > 0 {
+			now = s.history.Programs(span.From, span.To, 0)
+		}
+		now.From, now.To = span.From, span.To
+		writeJSON(w, fingerprint.Find(before, now, fingerprint.DefaultRules))
 	}
 }
 
@@ -280,6 +334,19 @@ func parseQuery(v url.Values, withN bool) (query, error) {
 		q.n = n
 	}
 	return q, nil
+}
+
+// parsePoints reads points: how many values a curve may have; 0 = no curve.
+func parsePoints(v url.Values) (int, error) {
+	s := v.Get("points")
+	if s == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 1 || n > api.MaxPoints {
+		return 0, fmt.Errorf("points: want 1 to %d (got %q)", api.MaxPoints, s)
+	}
+	return n, nil
 }
 
 // parseSpan reads window (a Go duration such as 30s or 5m, or "all"), or from and to

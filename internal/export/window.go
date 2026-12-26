@@ -9,6 +9,7 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
 	"github.com/AkileshD/Eco-BPF-real-/internal/endpoint"
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
+	"github.com/AkileshD/Eco-BPF-real-/internal/flow"
 	"github.com/AkileshD/Eco-BPF-real-/internal/service"
 )
 
@@ -181,9 +182,10 @@ func invariant(selfs []float64, unattributedJ, activeJ float64) (diffJ float64, 
 }
 
 // Functions sums self and total joules per (pid, function) over the window and
-// returns them by self, then total, descending; n > 0 keeps the first n rows.
+// returns them by self, then total, descending; n > 0 keeps the first n rows, and name
+// keeps only the functions with that name.
 // Percentages are of the window's shown energy. Comm, service and module are the newest seen.
-func Functions(ivs []Interval, span Span, f api.Filter, n int) api.FunctionsResponse {
+func Functions(ivs []Interval, span Span, f api.Filter, name string, n int) api.FunctionsResponse {
 	sel := Select(ivs, span)
 	resp := api.FunctionsResponse{Window: windowOf(sel, span, f), Functions: []api.Function{}}
 	type key struct {
@@ -195,7 +197,7 @@ func Functions(ivs []Interval, span Span, f api.Filter, n int) api.FunctionsResp
 		procs := iv.byPID()
 		for _, fn := range iv.Funcs {
 			p := procs[fn.PID]
-			if !keep(f, p) {
+			if !keep(f, p) || name != "" && fn.Name != name {
 				continue
 			}
 			k := key{fn.PID, fn.Name}
@@ -239,6 +241,98 @@ func Functions(ivs []Interval, span Span, f api.Filter, n int) api.FunctionsResp
 		}
 	}
 	return resp
+}
+
+// Curves adds the power over time to an answer of Functions for the same time and filter:
+// about points values for the machine and for every function in it.
+func Curves(resp *api.FunctionsResponse, ivs []Interval, span Span, f api.Filter, points int) {
+	type key struct {
+		pid  uint32
+		name string
+	}
+	rows := make(map[key]*api.Function, len(resp.Functions))
+	for i := range resp.Functions {
+		r := &resp.Functions[i]
+		rows[key{r.PID, r.Function}] = r
+	}
+	sel := Select(ivs, span)
+	var c curve
+	for _, iv := range sel {
+		i := c.part(int(iv.Seq), partSize(len(sel), points), iv.Time, iv.Time.Sub(iv.Start).Seconds())
+		c.add(&c.Package, i, iv.PackageJ)
+		c.add(&c.Idle, i, iv.IdleJ)
+		for _, p := range iv.Processes {
+			if keep(f, p) {
+				c.add(&c.Shown, i, p.EnergyJ)
+			}
+		}
+		for _, fn := range iv.Funcs {
+			if r := rows[key{fn.PID, fn.Name}]; r != nil {
+				c.add(&r.SelfCurve, i, fn.SelfJ)
+				c.add(&r.TotalCurve, i, fn.TotalJ)
+			}
+		}
+	}
+	for i := range resp.Functions {
+		c.watts(&resp.Functions[i].SelfCurve)
+		c.watts(&resp.Functions[i].TotalCurve)
+	}
+	resp.Window.Curve = c.finish()
+}
+
+// curve collects joules for the parts of an api.Curve and then turns them into watts.
+type curve struct {
+	api.Curve
+	seconds []float64 // of each part
+	group   int       // of the part being filled
+}
+
+// partSize is how many of n intervals go into one part of a curve with about points parts.
+// There can be one part more, because the first and the last one can be shorter.
+func partSize(n, points int) int { return (n + points - 1) / points }
+
+// part returns the part that the interval with this number belongs to, and adds its time.
+// Parts go by the number and not by the position in the window: then a curve that is drawn
+// every second moves, but keeps its shape.
+func (c *curve) part(number, size int, end time.Time, seconds float64) int {
+	if group := number / size; len(c.seconds) == 0 || group != c.group {
+		c.group = group
+		c.seconds, c.Times = append(c.seconds, 0), append(c.Times, end)
+	}
+	i := len(c.seconds) - 1
+	c.seconds[i] += seconds
+	c.Times[i] = end
+	return i
+}
+
+// add adds joules to one part of a line. Parts without any stay 0.
+func (c *curve) add(line *[]float64, part int, joules float64) {
+	for len(*line) <= part {
+		*line = append(*line, 0)
+	}
+	(*line)[part] += joules
+}
+
+// watts turns the joules of a line into watts and fills it up to the end.
+func (c *curve) watts(line *[]float64) {
+	for i, s := range c.seconds {
+		c.add(line, i, 0)
+		if s > 0 {
+			(*line)[i] /= s
+		}
+	}
+}
+
+func (c *curve) finish() *api.Curve {
+	if c.Times == nil {
+		c.Times = []time.Time{}
+	}
+	for _, line := range []*[]float64{&c.Package, &c.Idle, &c.Shown} {
+		if c.watts(line); *line == nil {
+			*line = []float64{}
+		}
+	}
+	return &c.Curve
 }
 
 // addSat adds two weights, saturating at MaxUint64 like attrib does.
@@ -376,6 +470,12 @@ func Flame(ivs []Interval, span Span, f api.Filter) api.FlameResponse {
 	})
 	resp.Count = len(resp.Stacks)
 	return resp
+}
+
+// Flow follows the energy of a window through every program (package flow).
+func Flow(ivs []Interval, span Span, f api.Filter, find endpoint.Finder) api.FlowResponse {
+	flame := Flame(ivs, span, f)
+	return api.FlowResponse{Window: flame.Window, Programs: flow.Build(flame.Stacks, find)}
 }
 
 // Endpoints returns joules per request handler summed over a window: every stored

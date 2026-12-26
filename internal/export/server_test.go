@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -93,8 +94,8 @@ func TestFunctionsEndpoint(t *testing.T) {
 	if r.Window.Intervals != 10 || r.Window.FirstSeq != 21 || r.Window.Seconds != 10 || r.Count != 8 || len(r.Functions) != 8 {
 		t.Fatalf("default: %+v", r.Window)
 	}
-	want := Functions(ring.Snapshot(), Last(10*time.Second), api.Filter{}, api.DefaultN)
-	if r.Functions[0] != want.Functions[0] || !near(r.Window.ActiveJ, want.Window.ActiveJ) || !r.Window.InvariantOK {
+	want := Functions(ring.Snapshot(), Last(10*time.Second), api.Filter{}, "", api.DefaultN)
+	if !reflect.DeepEqual(r.Functions[0], want.Functions[0]) || !near(r.Window.ActiveJ, want.Window.ActiveJ) || !r.Window.InvariantOK {
 		t.Errorf("served %+v, direct %+v", r.Functions[0], want.Functions[0])
 	}
 	get(t, srv, api.PathFunctions+"?window=3s&pid=43&n=2", 200, &r)
@@ -351,6 +352,18 @@ var windowKeys = []string{
 	"window.last_seq", "window.node", "window.package_j", "window.seconds", "window.shown_j", "window.to", "window.unattributed_j",
 }
 
+// flowKeys are the keys of /flow when its steps are this deep.
+func flowKeys(depth int) []string {
+	keys := append([]string{"programs", "programs[].comm", "programs[].energy_j", "programs[].more", "programs[].pids", "programs[].service"}, windowKeys...)
+	steps := "programs[].steps"
+	for range depth {
+		keys = append(keys, steps, steps+"[].name", steps+"[].kind", steps+"[].started_by", steps+"[].energy_j", steps+"[].more",
+			steps+"[].burned", steps+"[].burned[].function", steps+"[].burned[].energy_j")
+		steps += "[].steps"
+	}
+	return append(keys, steps)
+}
+
 // TestJSONKeysPinned pins every key of every endpoint. A failure here means the
 // /api/v1 contract changed: add a new key on purpose (and update the dashboard),
 // never rename or drop one inside v1.
@@ -395,6 +408,14 @@ func TestJSONKeysPinned(t *testing.T) {
 		api.PathServices: append([]string{
 			"count", "services", "services[].cgroup", "services[].energy_j", "services[].pct", "services[].rank",
 			"services[].service", "services[].service_kind",
+		}, windowKeys...),
+		api.PathFlow: flowKeys(3),
+		api.PathFunctions + "?points=10": append([]string{
+			"count", "functions", "functions[].comm", "functions[].function", "functions[].module", "functions[].pid",
+			"functions[].rank", "functions[].self_j", "functions[].self_pct", "functions[].self_weight", "functions[].total_j",
+			"functions[].total_pct", "functions[].total_weight", "functions[].cgroup", "functions[].service", "functions[].service_kind",
+			"functions[].self_curve", "functions[].total_curve", "window.curve", "window.curve.idle_w", "window.curve.package_w",
+			"window.curve.shown_w", "window.curve.times",
 		}, windowKeys...),
 		api.PathHealth: {
 			"cpus", "event", "freq_hz", "held", "history", "history.last_error", "history.limit_bytes", "history.minutes",
@@ -442,7 +463,7 @@ func TestConcurrentReads(t *testing.T) {
 		}
 	}()
 	paths := []string{
-		api.PathIntervals + "?since=3", api.PathFunctions + "?window=5s", api.PathProcesses,
+		api.PathIntervals + "?since=3", api.PathFlow, api.PathFunctions + "?window=5s&points=3", api.PathProcesses,
 		api.PathFlame + "?window=all", api.PathEndpoints, api.PathServices, api.PathHealth,
 	}
 	for g := 0; g < 6; g++ {

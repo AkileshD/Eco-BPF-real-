@@ -35,6 +35,10 @@ import (
 //
 // A crash loses at most the minute that was not on disk yet.
 type History struct {
+	// NoSync does not wait until a minute is on the disk. It is for made-up minutes, which
+	// come thousands at a time and are no loss in a crash.
+	NoSync bool
+
 	dir   string
 	limit int64
 
@@ -138,7 +142,7 @@ func (h *History) write(start time.Time, data []byte) error {
 		return err
 	}
 	draft := filepath.Join(h.dir, historyDraft)
-	if err := writeSynced(draft, data); err != nil {
+	if err := writeFile(draft, data, !h.NoSync); err != nil {
 		os.Remove(draft)
 		return err
 	}
@@ -205,14 +209,16 @@ func (h *History) Minutes(from, to time.Time) (minutes []api.HistoryMinute, unre
 }
 
 // Programs returns every program that ran in a time span, out of the saved minutes that
-// start in it, so two spans in a row never count a minute twice.
-func (h *History) Programs(from, to time.Time) api.ProgramsResponse {
+// start in it, so two spans in a row never count a minute twice. With points > 0, each comes
+// with its power over time, in about that many values.
+func (h *History) Programs(from, to time.Time, points int) api.ProgramsResponse {
 	h.mu.Lock()
 	files := h.overlapping(from, to)
 	h.mu.Unlock()
 	r := api.ProgramsResponse{From: from, To: to, Programs: []api.Program{}}
 	type key struct{ comm, file string }
 	programs := map[key]*api.Program{}
+	var c curve
 	for _, f := range files {
 		if f.start.Before(from) {
 			continue
@@ -231,6 +237,14 @@ func (h *History) Programs(from, to time.Time) api.ProgramsResponse {
 		}
 		r.Seconds += s.Seconds
 		r.PackageJ += s.PackageJ
+		part := 0
+		if points > 0 {
+			minutes := max(1, int(to.Sub(from)/time.Minute))
+			part = c.part(int(s.From.Unix()/60), partSize(minutes, points), s.To, s.Seconds)
+			c.add(&c.Package, part, s.PackageJ)
+			c.add(&c.Idle, part, s.PackageJ-s.ActiveJ)
+			c.add(&c.Shown, part, s.ActiveJ)
+		}
 		for _, p := range s.Programs {
 			k := key{p.Comm, p.File}
 			sum := programs[k]
@@ -240,6 +254,9 @@ func (h *History) Programs(from, to time.Time) api.ProgramsResponse {
 			}
 			sum.Seconds += s.Seconds
 			sum.EnergyJ += p.EnergyJ
+			if points > 0 {
+				c.add(&sum.Curve, part, p.EnergyJ)
+			}
 			sum.Last = s.To
 			for _, name := range p.Services {
 				if !slices.Contains(sum.Services, name) {
@@ -248,7 +265,13 @@ func (h *History) Programs(from, to time.Time) api.ProgramsResponse {
 			}
 		}
 	}
+	if points > 0 {
+		r.Curve = c.finish()
+	}
 	for _, p := range programs {
+		if points > 0 {
+			c.watts(&p.Curve)
+		}
 		slices.Sort(p.Services)
 		r.Programs = append(r.Programs, *p)
 	}
@@ -551,12 +574,15 @@ func (m *minute) between(from, to time.Time) []Interval {
 // onDisk is the room a file takes: file systems hand it out in blocks of 4 KiB.
 func onDisk(size int64) int64 { return (size + 4095) &^ 4095 }
 
-// writeSynced writes a file and waits until it is on the disk.
-func writeSynced(path string, data []byte) error {
+// writeFile writes a file and, with sync, waits until it is on the disk.
+func writeFile(path string, data []byte, sync bool) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
 	_, err = f.Write(data)
-	return errors.Join(err, f.Sync(), f.Close())
+	if sync {
+		err = errors.Join(err, f.Sync())
+	}
+	return errors.Join(err, f.Close())
 }

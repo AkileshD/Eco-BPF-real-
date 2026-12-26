@@ -75,7 +75,7 @@ func (p Program) Own(function string) bool {
 // function its goroutine or thread started with, such as Go's garbage collector.
 func (p Program) Of(frames []string) (function, caller string, own bool) {
 	for i := len(frames) - 1; i >= 0; i-- {
-		f := writtenIn(frames[i])
+		f := WrittenIn(frames[i])
 		switch {
 		case !p.Own(f) || f == function:
 		case function == "":
@@ -89,7 +89,7 @@ func (p Program) Of(frames []string) (function, caller string, own bool) {
 	}
 	for _, f := range frames {
 		if f != "runtime.goexit" && !strings.Contains(f, ".gowrap") { // Go's own start of a goroutine
-			return writtenIn(f), "", false
+			return WrittenIn(f), "", false
 		}
 	}
 	return "[unknown]", "", false
@@ -105,7 +105,7 @@ func (p Program) Background(frames []string) (function, startedBy string, own bo
 		if !p.Own(f) {
 			continue
 		}
-		in := writtenIn(f)
+		in := WrittenIn(f)
 		switch {
 		case seen[in]: // the same function again, or a nameless part of it
 		case in != f: // a pool of workers hands work over too, so the last one counts
@@ -149,10 +149,10 @@ func Kind(function string) string {
 	return Library
 }
 
-// writtenIn is the function that a Go function without a name is written in:
+// WrittenIn is the function that a Go function without a name is written in:
 // "search.Tokenize.func1" is part of search.Tokenize. One that belongs to a variable of
 // the package ("web.init.func2") keeps its name.
-func writtenIn(function string) string {
+func WrittenIn(function string) string {
 	for {
 		cut := nameless.FindStringIndex(function)
 		if cut == nil || strings.HasSuffix(function[:cut[0]], ".init") {
