@@ -2,11 +2,11 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S19 (2026-12-26, Mac): `ecobpf tui`, a simple live view in the terminal
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S31 (2026-12-26, Mac), second part: the Grafana page for several servers
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `cmd/ecobpf/`, `internal/tui/` (new), `README.md`
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `deploy/grafana.json` (new), `internal/export/grafana_test.go` (new), `cmd/ecobpf/` (mock workloads), `README.md`, `docs/screenshots/s31/` (new)
 
-**Next session (Mac):** S19, the simple terminal view. Then S31's Grafana page, S38, S40. The owner's answers of 2026-12-26 are in `state/decisions.md`. S35 (the X-ray) waits for the owner's yes, now that request tags work.
+**Next session (Mac):** S31's Grafana page, then S38, S40. The owner's answers of 2026-12-26 are in `state/decisions.md`. S35 (the X-ray) waits for the owner's yes, now that request tags work. `ci/probe` is a scratch branch for cloud tests: delete it when S38 is done.
 
 **Notes for the Victus (2026-12-23):** your next sessions are S14 and S15 (PLAN.md → "Road to 2027-02-19"). 13 sessions there run on the Victus before 2027-02-13, about two a week.
 1. **Before the next reboot,** copy V16's raw data out of `/tmp`: `bl*.json`, `bl*.perf`, `p2.json`, `p2.turbo`, `p2.err`. V16 saves only the summaries of P1 and P2 in `victus/results/`.
@@ -387,3 +387,9 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - **The kernel's verifier** refused the loop over the path four times. It splits its check at every branch, and newer kernels also at a value that can only be 0 or -1. So `clean_path` has no branches and computes with 0 and 1.
   - `ecobpf serve -mock-watts 15 -mock-workload campus -requests` has made-up pages for the Mac. The dashboard shows no pages yet: that needs a mockup and the owner's yes (backlog).
   - Not checked: real joules, real cycles, and the cost on a real processor (V32). S35, the X-ray, can start when the owner says yes.
+- **S19 (2026-12-26, Mac):** `ecobpf tui`: the watts of a running agent and its top functions, live in the terminal (`cmd/ecobpf/tui.go`, `internal/tui/`).
+  - **By hand, as the owner picked:** `golang.org/x/sys` (already in go.mod) for the keyboard and the window size, and a few escape codes. `frame.go` makes the picture from what the agent said, and has no other input, so its tests compare text. `terminal.go` is the terminal, `tui.go` asks the agent every second.
+  - **"Done when", checked in the cloud over a real SSH connection at 80×24 (mock watts):** it refreshes every second, always says ESTIMATED, says when the agent stops and goes on when it is back, and the terminal has the same settings afterwards. When the connection breaks, no `ecobpf tui` stays behind.
+  - `q` quits, space pauses. In a small window the graph, the bars and the programs go first. Without a UTF-8 locale it draws with plain letters, and `NO_COLOR=1` turns the color off.
+  - **Names from other programs can no longer send commands to a terminal** (`symbol.Printable`): any program can call itself anything, escape codes too. That holds for every command, because the agent cleans the names when it reads them.
+  - It shows functions only. Services and pages have the same kind of rows and could come later (backlog).

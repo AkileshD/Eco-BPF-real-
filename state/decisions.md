@@ -2,6 +2,7 @@
 
 Both machines add decisions here: one bullet per decision, `- YYYY-MM-DD (<session>, <machine>): ...`, inserted right under this header. Git merges this file with the `union` driver (`.gitattributes`), so two machines adding at the same time never conflict; after a pull, re-sort if two new bullets landed in the wrong order. Locked decisions are in CLAUDE.md and need the owner's OK to change.
 
+- 2026-12-26 (S19, Mac): **What the terminal can't print is replaced when the agent reads a name,** not in each command. A program can call itself anything, and a terminal acts on escape codes.
 - 2026-12-26 (S34, Mac): **Requests are told apart only with `serve -requests`.** It puts a probe into other running programs and keeps the hosts and paths that people ask for in memory. A tool that only watches must not do that unasked.
 - 2026-12-26 (S34, Mac): **One probe per request, at its start, and none at its end.** The next request of a goroutine replaces the last one, so the end isn't needed. The usual probe for a function's end can crash Go programs and is never used.
 - 2026-12-26 (S34, Mac): **Work that a handler starts in the background counts for no page.** It can go on after the answer, when the connection already serves the next page, and would then land on the wrong one. It is in the line "for no page in particular", and `ecobpf ghosts` names it.
