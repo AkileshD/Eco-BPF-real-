@@ -431,8 +431,8 @@ func (b *Binary) Vaddr(off uint64) (uint64, bool) {
 	return 0, false
 }
 
-// Entry returns where the code of a Go function starts in the file.
-func (b *Binary) Entry(name string) (off uint64, ok bool) {
+// Code returns where the machine code of a Go function is in the file.
+func (b *Binary) Code(name string) (off, size uint64, ok bool) {
 	t := &b.golang
 	for i, addr := range t.addr {
 		if t.names[t.name[i]:t.name[i+1]] != name {
@@ -440,11 +440,11 @@ func (b *Binary) Entry(name string) (off uint64, ok bool) {
 		}
 		for _, s := range b.loads {
 			if addr >= s.vaddr && addr < s.vaddr+s.filesz {
-				return addr - s.vaddr + s.off, true
+				return addr - s.vaddr + s.off, uint64(t.size[i]), true
 			}
 		}
 	}
-	return 0, false
+	return 0, 0, false
 }
 
 // Func returns the name of the function that contains the ELF virtual address vaddr.

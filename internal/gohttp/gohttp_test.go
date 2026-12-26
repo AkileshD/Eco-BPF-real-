@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"debug/dwarf"
 	"debug/elf"
+	"encoding/binary"
 	"errors"
 	"net/http"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"unsafe"
 )
@@ -109,6 +111,18 @@ func TestLayout(t *testing.T) {
 	}
 	if s, err := Inspect(bytes.NewReader(build(t, server, "-buildmode=pie"))); err != nil || s.TLS != -8 || s.Entry == 0 {
 		t.Errorf("PIE: %+v, %v", s, err)
+	}
+
+	// A compiler that merges ServeHTTP into its caller leaves no call to it.
+	calls := 0
+	for i := f.Section(".text").Offset; i < f.Section(".text").Offset+f.Section(".text").Size-5; i++ {
+		if data[i] == 0xe8 && i+5+uint64(int64(int32(binary.LittleEndian.Uint32(data[i+1:])))) == entry {
+			data[i] = 0x90
+			calls++
+		}
+	}
+	if _, err := Inspect(bytes.NewReader(data)); calls == 0 || err == nil || !strings.Contains(err.Error(), "PGO") {
+		t.Errorf("without its %d calls: %v", calls, err)
 	}
 }
 

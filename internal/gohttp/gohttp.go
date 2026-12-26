@@ -9,6 +9,7 @@ package gohttp
 import (
 	"debug/buildinfo"
 	"debug/elf"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -108,11 +109,14 @@ func Inspect(r io.ReaderAt) (Server, error) {
 	}
 	s := Server{GoVersion: info.GoVersion}
 	var ok bool
-	if s.Entry, ok = bin.Entry(ServeHTTP); !ok {
+	if s.Entry, _, ok = bin.Code(ServeHTTP); !ok {
 		return Server{}, ErrNotServer
 	}
 	if s.Layout, err = LayoutOf(info.GoVersion); err != nil {
 		return Server{}, err
+	}
+	if off, size, ok := bin.Code("net/http.(*conn).serve"); !ok || !calls(r, off, size, s.Entry) {
+		return Server{}, errors.New("it was built with a profile (PGO), which merged " + ServeHTTP + " into its caller, so it can't be watched")
 	}
 	f, err := elf.NewFile(r)
 	if err != nil {
@@ -120,6 +124,22 @@ func Inspect(r io.ReaderAt) (Server, error) {
 	}
 	s.TLS, err = tlsOffset(f)
 	return s, err
+}
+
+// calls says whether the code at off calls the function at entry. On x86 a call is the byte
+// e8 and the distance from the next instruction to the function.
+func calls(r io.ReaderAt, off, size, entry uint64) bool {
+	code := make([]byte, size)
+	if _, err := r.ReadAt(code, int64(off)); err != nil {
+		return false
+	}
+	for i := 0; i+5 <= len(code); i++ {
+		distance := int32(binary.LittleEndian.Uint32(code[i+1:]))
+		if code[i] == 0xe8 && off+uint64(i)+5+uint64(int64(distance)) == entry {
+			return true
+		}
+	}
+	return false
 }
 
 // tlsOffset finds where a thread keeps the pointer to its goroutine. A thread's own variables

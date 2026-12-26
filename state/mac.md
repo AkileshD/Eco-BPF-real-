@@ -2,11 +2,11 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S34 (2026-12-26, Mac): energy per site and page
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: nothing
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/bpf/`, `internal/sampler/`, `internal/gohttp/`, `internal/symbol/`, `internal/attrib/`, `internal/export/`, `internal/api/`, `cmd/ecobpf/`, `scripts/victus.sh`, `scripts/victus_check*`, `victus/tasks/V32-requests.md`, `CLAUDE.md`, `README.md`, `docs/sampler-proposal.md`
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: none
 
-**Next session (Mac):** S34, request tags (part 2 of `docs/sampler-proposal.md`). Then S19, S31's Grafana page, S38, S40. The owner's answers of 2026-12-26 are in `state/decisions.md`. `ci/probe` is a scratch branch for cloud tests: delete it when S34 is done.
+**Next session (Mac):** S19, the simple terminal view. Then S31's Grafana page, S38, S40. The owner's answers of 2026-12-26 are in `state/decisions.md`. S35 (the X-ray) waits for the owner's yes, now that request tags work.
 
 **Notes for the Victus (2026-12-23):** your next sessions are S14 and S15 (PLAN.md → "Road to 2027-02-19"). 13 sessions there run on the Victus before 2027-02-13, about two a week.
 1. **Before the next reboot,** copy V16's raw data out of `/tmp`: `bl*.json`, `bl*.perf`, `p2.json`, `p2.turbo`, `p2.err`. V16 saves only the summaries of P1 and P2 in `victus/results/`.
@@ -26,7 +26,8 @@
 15. **V29 (new, from S37): this is S37 itself**, so its result belongs in the paper. `sudo env "PATH=$PATH" scripts/victus.sh V29` (about 17 minutes, leave the laptop alone), then a real range from this repo's history.
 16. **V30 (new, from S47):** the new dashboard on real joules: `sudo env "PATH=$PATH" scripts/victus.sh V30` (about 2 minutes), then look at it in a browser and on the projector (11 steps in the task file). It replaces V10, V13, steps 2 to 5 and 7 of V15 and the `#processes` step of V14, because those pages are gone.
 17. **V31 (new, from S48):** is the ± right? `sudo scripts/victus.sh V31` (about 2.5 minutes). The kernel part changed too (it also counts samples), so run V4, V5 and P4 of V16 again: the task file says how.
-18. **Every run counts only when its results are in `victus/results/`, committed and pushed** (VICTUS.md, "MANDATORY" at the top).
+18. **V32 (new, from S34):** energy per site and page of a real Caddy: `sudo scripts/victus.sh V32` (about 2 minutes, needs `caddy`). It also says what a probe costs per request, which the paper needs. The kernel part has a new field in its key: V4 and V5 again, once for V31 and V32.
+19. **Every run counts only when its results are in `victus/results/`, committed and pushed** (VICTUS.md, "MANDATORY" at the top).
 
 The tasks themselves: `scripts/victus.sh` does V1–V9, V11, V12 and V14 in one go (VICTUS.md §0 and §4). V30 (instead of V10 and V13) and V15 need a browser. V16 (every number the paper needs, 5 repetitions each) runs after V3, V5, V6, V9, V12 and V14 pass. It changes no code; the paper is changed to match the numbers, never the reverse.
 
@@ -378,3 +379,11 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - **In the cloud** (Ubuntu 22.04 and 24.04, real functions, mock watts): V30 ran through and every page could be drawn. The slowest answer took 35 ms, the biggest had 0.5 MB. Real data also showed sentences that read wrong ("1 minutes", a program called "?", empty pages); they are fixed.
   - **Different from the mockup:** IBM Plex Sans is not in the binary yet, because the owner has to say yes to the file first. Until then the computer's own sans-serif is used. A race in the Staff Room is one run per version, so its page says that one run can't rule out chance.
   - **Not checked:** real watts, a projector, other people's eyes → V30.
+- **S34 (2026-12-26, Mac):** Energy per site and page of Go web servers such as Caddy, without a change to the server: `serve -requests`, `ecobpf requests [-sites]`, `/api/v1/requests`.
+  - **How:** one probe at the start of `net/http.serverHandler.ServeHTTP` notes which request a goroutine works on. A sample finds its goroutine through the thread's memory and gets the request's `tag`. `internal/gohttp` knows where Go 1.17 to 1.27 keep these things, `internal/sampler/requests*.go` finds the servers and sets the probes. The split of the energy has not changed.
+  - **"Done when" (cloud, mock watts):** two sites behind the same Caddy have rows of their own (6.9% and 0.7% of its energy), and all rows add up to Caddy's total. 16 to 18% of Caddy's energy belongs to no page.
+  - **Checked in the cloud** with Caddy 2.6.2 and 2.11.9, kernels 7.0 and 6.8, and servers built by ten Go versions from 1.17 to 1.27: 500 requests over HTTP/1.1 and 500 over HTTP/2 were counted exactly once, and a page has 1.01 to 1.19 times the energy of its handler. Before Go 1.21, helpers of an HTTP/2 connection count for no page.
+  - **What a probe costs:** 4.2 µs per request on one cloud machine (Intel, kernel 7.0) and 15 µs on another (AMD, kernel 6.8), of which our own program takes 2 to 6 µs. That is more than the 1.4 µs in `docs/sampler-proposal.md`.
+  - **The kernel's verifier** refused the loop over the path four times. It splits its check at every branch, and newer kernels also at a value that can only be 0 or -1. So `clean_path` has no branches and computes with 0 and 1.
+  - `ecobpf serve -mock-watts 15 -mock-workload campus -requests` has made-up pages for the Mac. The dashboard shows no pages yet: that needs a mockup and the owner's yes (backlog).
+  - Not checked: real joules, real cycles, and the cost on a real processor (V32). S35, the X-ray, can start when the owner says yes.

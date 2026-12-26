@@ -226,6 +226,43 @@ class CheckTest(unittest.TestCase):
         self.assertResult(vc.cmd_caddy(self.caddy(functions=unnamed)), "FAIL", "only 70.0%")
         self.assertResult(vc.cmd_caddy(self.caddy(intervals={"intervals": [{"seq": 7, "invariant_ok": False}]})), "FAIL", "[7]")
 
+    def requested(self, **change):
+        """A results folder for V32 as a good run leaves it, with some files changed."""
+        page = lambda m, h, p, j: {"method": m, "host": h, "path": p, "energy_j": j, "pct": 10 * j, "requests": 5}
+        server = lambda comm, pid, *pages: {"comm": comm, "pid": pid, "energy_j": 10.0, "more_j": 0, "rest_j": 1.0, "pages": list(pages)}
+        site = lambda pid, *hosts: {"pid": pid, "energy_j": 10.0, "more_j": 0, "rest_j": 1.0, "pages": [{"host": h, "energy_j": j} for h, j in hosts]}
+        files = {
+            "requests": {"servers": [server("oncampus", 1, page("GET", "a", "/search", 7.0), page("GET", "a", "/", 2.0)),
+                                     server("caddy", 2, page("GET", "b", "/timetable/{id}", 6.0), page("GET", "a", "/search", 3.0))]},
+            "sites": {"servers": [site(1, ("a", 9.0)), site(2, ("docs.localhost:8081", 6.0), ("shop.localhost:8081", 2.0), ("127.0.0.1:8081", 1.0))]},
+            "count": {"servers": [{"pages": [{"path": "/one/{id}/a", "requests": 500}, {"path": "/two/{id}/b", "requests": 500}]}]},
+            "endpoints": {"endpoints": [{"handler": "github.com/x/web.(*Server).search", "energy_j": 6.8, "samples": 400},
+                                        {"handler": "github.com/x/web.(*Server).noticeBoard", "energy_j": 0.1, "samples": 6}]},
+        }
+        files.update(change)
+        for name, data in files.items():
+            self.f.put("v32-%s.json" % name, json.dumps(data))
+        self.f.put("v32-caddy-version.txt", "v2.11.9 h1:abc=\n")
+        self.f.put("v32-http2.txt", "2\n2\n")
+        self.f.put("v32-cost.txt", "plain 40000 ns per request\n-requests 42000 ns per request\nplain 41000 ns\n-requests 43000 ns\nplain 90000 ns\n-requests 91000 ns\n")
+        return self.f.dir
+
+    def test_requests(self):
+        good = vc.cmd_requests(self.requested())
+        self.assertResult(good, "PASS", "caddy: GET b/timetable/{id} 60.0%, GET a/search 30.0%; for no page 10.0%")
+        self.assertResult(good, "PASS", "Caddy's sites: docs.localhost:8081 60.0%, shop.localhost:8081 20.0%, 127.0.0.1:8081 10.0%")
+        self.assertResult(good, "PASS", "page : handler GET /search 1.03")
+        mixed = json.loads(vc.read(self.f.dir + "/v32-sites.json").replace("shop.localhost", "docs.localhost"))
+        self.assertResult(vc.cmd_requests(self.requested(sites=mixed)), "FAIL", "no energy for Caddy's site shop.localhost:8081")
+        self.assertResult(good, "PASS", "a probe costs about 2.0 µs per request (Caddy: 41.0 µs without, 43.0 µs with)")
+        self.assertResult(vc.cmd_requests(self.requested(requests={"servers": []})), "FAIL", "a server is missing")
+        self.assertResult(vc.cmd_requests(self.requested(sites={"servers": []})), "FAIL", "oncampus: the sites add up to 0.0000 J")
+        self.assertResult(vc.cmd_requests(self.requested(count={"servers": [{"pages": [{"path": "/one/{id}/a", "requests": 499}]}]})), "FAIL", "499 requests for /one/{id}/a")
+        other = {"endpoints": [{"handler": "github.com/x/web.(*Server).search", "energy_j": 3.0, "samples": 400}]}
+        self.assertResult(vc.cmd_requests(self.requested(endpoints=other)), "FAIL", "2.33 times")
+        bad = json.loads(vc.read(self.f.dir + "/v32-requests.json").replace("/timetable/{id}", "/timetable/101"))
+        self.assertResult(vc.cmd_requests(self.requested(requests=bad)), "FAIL", "numbers are left in")
+
     def installed(self, **change):
         """A results folder for V18 as a good run leaves it, with some files changed."""
         files = {

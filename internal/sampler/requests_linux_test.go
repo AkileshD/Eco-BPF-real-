@@ -3,6 +3,7 @@
 package sampler
 
 import (
+	"cmp"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -20,6 +21,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cilium/ebpf"
+	"golang.org/x/sys/unix"
+
+	"github.com/AkileshD/Eco-BPF-real-/internal/gohttp"
 )
 
 // testServer has a page that computes, one that sends a lot, and one that does nothing.
@@ -54,7 +60,7 @@ func main() {
 `
 
 // TestPrivilegedRequests runs a real server and checks that the samples know their request.
-// $ECOBPF_TEST_TOOLCHAIN builds that server with another Go version (like GOTOOLCHAIN).
+// $ECOBPF_TEST_GO is the go command to build that server with, to test another Go version.
 func TestPrivilegedRequests(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("needs root")
@@ -68,12 +74,9 @@ func TestPrivilegedRequests(t *testing.T) {
 		return p
 	}
 	write("main.go", []byte(testServer))
-	build := exec.Command("go", "build", "-ldflags=-s -w", "-o", "server", "main.go")
+	build := exec.Command(cmp.Or(os.Getenv("ECOBPF_TEST_GO"), "go"), "build", "-ldflags=-s -w", "-o", "server", "main.go")
 	build.Dir = dir
-	build.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off", "CGO_ENABLED=0")
-	if v := os.Getenv("ECOBPF_TEST_TOOLCHAIN"); v != "" {
-		build.Env = append(build.Env, "GOTOOLCHAIN="+v)
-	}
+	build.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off", "GOTOOLCHAIN=local", "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
@@ -136,6 +139,10 @@ func TestPrivilegedRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The kernel can say how long a program takes. That is without the trap that starts it.
+	if stats, err := ebpf.EnableStats(unix.BPF_STATS_RUN_TIME); err == nil {
+		defer stats.Close()
+	}
 	const n = 60
 	protocol := ""
 	for i := range n {
@@ -149,6 +156,10 @@ func TestPrivilegedRequests(t *testing.T) {
 	}
 	if protocol != "HTTP/2.0" || len(warnings) > 1 { // cpu-clock is asked for, so nothing else should warn
 		t.Errorf("protocol %s, warnings %q", protocol, warnings)
+	}
+
+	if st, err := s.(*linuxSampler).loaded.Programs["on_request"].Stats(); err == nil && st.RunCount > 0 {
+		t.Logf("on_request takes %v for each of %d requests", st.Runtime/time.Duration(st.RunCount), st.RunCount)
 	}
 
 	names := map[uint32]string{}
@@ -181,6 +192,16 @@ func TestPrivilegedRequests(t *testing.T) {
 	// 60 times 8 ms are 480 ms of work. The downloads are far more than an empty page.
 	if w := weight[marks] / 1e6; w < 380 || w > 620 {
 		t.Errorf("%.0f ms of samples for the page that computes, want about 480", w)
+	}
+	// HTTP/2 sends in helper goroutines. Before Go 1.21, nothing says who started them.
+	exe, err := os.Open(filepath.Join(dir, "server"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer exe.Close()
+	if info, err := gohttp.Inspect(exe); err != nil || info.Layout.Parent == 0 {
+		t.Logf("%s: helper goroutines have no request (%v)", info.GoVersion, err)
+		return
 	}
 	if weight[download] < 3*weight[nothing] {
 		t.Errorf("the downloads got %.0f ms, the empty page %.0f ms", weight[download]/1e6, weight[nothing]/1e6)

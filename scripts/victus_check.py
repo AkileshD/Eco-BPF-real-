@@ -481,6 +481,66 @@ def cmd_caddy(out):
     return v
 
 
+# ---- V32: energy per site and page ----
+
+# On Campus's request handlers, and the page each is for.
+HANDLERS = {"search": "GET /search", "noticeBoard": "GET /", "login": "POST /login", "collegeReport": "GET /reports/college",
+            "checkIn": "POST /attendance/checkin", "courseReport": "GET /reports/course/{id}", "notice": "GET /notices/{id}"}
+
+
+def cmd_requests(out):
+    v = Verdict()
+    pages, sites, count, eps = (load("%s/v32-%s.json" % (out, n)) or {} for n in ("requests", "sites", "count", "endpoints"))
+    servers = {s.get("comm"): s for s in pages.get("servers", [])}
+    v.note(read(out + "/v32-caddy-version.txt").split(" ")[0].strip() or "version unknown")
+    for s in (servers.get(comm) for comm in ("caddy", "oncampus")):
+        if not v.need(s, "a server is missing: did it get requests, and a probe? (see v32-serve.txt)"):
+            return v
+        for name, r in (("pages", s), ("sites", next((o for o in sites.get("servers", []) if o.get("pid") == s.get("pid")), {}))):
+            tot = sum(p.get("energy_j", 0) for p in r.get("pages", [])) + r.get("more_j", 0) + r.get("rest_j", 0)
+            v.need(near(tot, s["energy_j"]), "%s: the %s add up to %.4f J, not %.4f J" % (s["comm"], name, tot, s["energy_j"]))
+        top = ["%s %s%s %.1f%%" % (p.get("method"), p.get("host"), p.get("path"), p.get("pct", 0)) for p in s["pages"][:4]]
+        v.note("%s: %s; for no page %.1f%%" % (s["comm"], ", ".join(top), 100 * s["rest_j"] / s["energy_j"]))
+        # /count/1001 must have become /count/{id}: nobody's number or key may be kept.
+        bad = [p["path"] for p in s["pages"] if any(part.isdigit() or len(re.sub(r"\D", "", part)) > 2 for part in p["path"].split("/")) or "?" in p["path"]]
+        v.need(not bad, "%s: numbers are left in %s" % (s["comm"], bad[:3]))
+
+    # Function names can't tell two sites apart that use the same part of Caddy.
+    hosts = {p.get("host"): p.get("energy_j", 0) for s in sites.get("servers", []) if s.get("pid") == servers["caddy"]["pid"] for p in s.get("pages", [])}
+    for host in ("127.0.0.1:8081", "shop.localhost:8081", "docs.localhost:8081"):
+        v.need(hosts.get(host, 0) > 0, "no energy for Caddy's site %s" % host)
+    v.note("Caddy's sites: " + ", ".join("%s %.1f%%" % (h, 100 * j / servers["caddy"]["energy_j"]) for h, j in sorted(hosts.items(), key=lambda r: -r[1])))
+
+    asked = {p.get("path"): p.get("requests") for s in count.get("servers", []) for p in s.get("pages", [])}
+    for path, how in (("/one/{id}/a", "HTTP/1.1"), ("/two/{id}/b", "HTTP/2")):
+        v.need(asked.get(path) == 500, "%s requests for %s counted, 500 were made (%s)" % (asked.get(path), path, how))
+    v.need(set(read(out + "/v32-http2.txt").split()) == {"2"}, "curl did not use HTTP/2 (see v32-http2.txt)")
+
+    # A page is its handler and what is around it: reading the request, writing the answer.
+    byname = {}
+    for p in servers["oncampus"]["pages"]:
+        byname[p["method"] + " " + p["path"]] = byname.get(p["method"] + " " + p["path"], 0) + p["energy_j"]
+    compared = []
+    for e in eps.get("endpoints", []):
+        page = HANDLERS.get(e.get("handler", "").rsplit(".", 1)[-1])
+        if page and e.get("samples", 0) >= 100:
+            ratio = byname.get(page, 0) / e["energy_j"]
+            compared.append("%s %.2f" % (page, ratio))
+            v.need(0.97 <= ratio <= 1.35, "%s has %.2f times the energy of its handler" % (page, ratio))
+    v.need(compared, "no handler of On Campus has 100 samples to compare with")
+    v.note("page : handler " + ", ".join(compared))
+
+    cost = {}
+    for l in read(out + "/v32-cost.txt").splitlines():
+        cost.setdefault(l.split()[0], []).append(int(l.split()[1]))
+    if v.need(len(cost) == 2, "the cost of a probe is missing (v32-cost.txt)"):
+        plain, probe = (statistics.median(cost[k]) / 1000 for k in ("plain", "-requests"))
+        v.note("a probe costs about %.1f µs per request (Caddy: %.1f µs without, %.1f µs with)" % (probe - plain, plain, probe))
+        if probe - plain > 10:
+            v.check("that is a lot: is something else running?")
+    return v
+
+
 # ---- V23: Redis and Postgres ----
 
 def cmd_names(out):
@@ -998,6 +1058,7 @@ COMMANDS = {
     "ghosts": cmd_ghosts, "served": cmd_served, "cheaper": cmd_cheaper, "predictions": cmd_predictions,
     "predicted": cmd_predicted, "whatif-table": cmd_whatif_table, "whatif": cmd_whatif, "names": cmd_names,
     "lab": cmd_lab, "services": cmd_services, "metrics": cmd_metrics, "blame": cmd_blame, "dashboard": cmd_dashboard, "chance": cmd_chance,
+    "requests": cmd_requests,
 }
 
 

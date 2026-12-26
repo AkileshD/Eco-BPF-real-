@@ -61,6 +61,38 @@ It lists systemd services, Docker and Podman containers, and Kubernetes pods by 
 
 In the API, `/services` has these rows, and `/functions`, `/processes` and `/endpoints` name the service of each of theirs. `service=NAME` shows only one. Every answer also names the machine (`node`): by its host name, or as `serve -node NAME` says.
 
+## Energy per site and page
+
+Caddy, or any other web server written in Go, can answer for several sites. This splits its energy among them, without a change to the server:
+
+```sh
+sudo ecobpf serve -requests    # or: sudo ecobpf install -requests
+ecobpf requests                # each page of each server
+ecobpf requests -comm caddy -sites
+```
+
+```
+caddy (pid 3115, hosted-compute-agent.service) used 68.8 J in 10 s above idle, for 44283 requests. ESTIMATED per page:
+      J     ±     %  requests  mJ each
+  52.33  2.44  76.1     34755      1.5  GET docs.localhost:8081/timetable/{id}
+   5.12  0.94   7.4      8778      0.6  GET shop.localhost:8081/
+   0.18  0.20   0.3       154      1.2  GET 127.0.0.1:8081/attendance
+   0.13  0.17   0.2       264      0.5  GET 127.0.0.1:8081/search
+   0.18        0.3                     4 more pages (-n 8)
+  10.87        15.8                     for no page in particular, such as garbage collection
+```
+
+This is a cloud machine with **mock watts**, so the shares mean something and the joules don't. `shop.localhost` and `127.0.0.1` run through the same functions of Caddy, so the list of functions can't tell them apart.
+
+A page is a method, a host and a path. Numbers in a path become `{id}`, so `/timetable/101` and `/timetable/102` are one page. So do parts with more than 32 characters, which are often keys. This happens before anything leaves the kernel; query strings, headers and bodies are never read.
+
+Know this before you switch it on:
+- **It puts a probe into every running program with Go's `net/http`**: the kernel stops the program for a moment at the start of each request. On two cloud machines that cost 4 and 15 µs per request, so 1,000 requests a second take 0.4 to 1.5% of one core. The probes are gone when the agent stops.
+- Whoever can open the API can see which hosts and paths are asked for.
+- One request alone has no number. It works for a page that is asked for again and again.
+- What belongs to no page is in a line of its own: garbage collection, and work that a handler starts in the background. `ecobpf ghosts` names that work.
+- It works for Go 1.17 to 1.27, over HTTP/1.1 and HTTP/2. HTTP/3 is not covered. For another Go version, and for the few servers whose compiler merged the watched function into its caller (it can when it gets a profile, "PGO"), `serve` prints a warning and shows no pages for that program. Servers in other languages, such as nginx, are not split.
+
 ## Several servers: Prometheus
 
 Every agent has a page for [Prometheus](https://prometheus.io) at `/metrics`: joules per service, program, function and request handler, as counters. One Prometheus that reads all your servers shows them side by side. Every row says which machine it is from (`node`) and whether the watts are real (`source` is `package-0`, or `mock`).

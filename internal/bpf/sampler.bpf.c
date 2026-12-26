@@ -269,24 +269,29 @@ static __always_inline __u64 is_equal(__u64 a, __u64 b) { return is_less(a ^ b, 
 static __always_inline __u64 pick(__u64 yes, __u64 a, __u64 b) { return yes * a + (1 - yes) * b; }
 
 // read_string copies a Go string, which is an address and a length, into size bytes; size is
-// a power of 2. The last one stays 0. If the string is longer, a * ends it.
-static __always_inline void read_string(char *to, __u32 size, __u64 at)
+// a power of 2. The last one stays 0. If the string is longer, a * ends it. It returns how
+// many bytes it has copied.
+static __always_inline __u64 read_string(char *to, __u32 size, __u64 at)
 {
 	__u64 length = read_word(at + 8), longer = is_less(size - 1, length);
 	__u64 n = pick(longer, size - 1, length) & (size - 1); // the & is for the verifier
 	bpf_probe_read_user(to, n, (void *)read_word(at));
 	to[size - 2] = pick(longer, '*', to[size - 2]);
+	return n;
 }
 
 // clean_path cuts out the parts of a path that name one person, order or secret. A part
 // becomes ID if it has only digits, at least 3 digits, or more than 32 characters. The result
-// is never longer, so it is written over the path while that is read.
-static __always_inline void clean_path(char *path)
+// is never longer, so it is written over the path while that is read. After n characters there
+// are only zeros. Most paths are short, so it looks now and then whether it is done: three
+// more branches are fine.
+#define DONE(i) (i % 32 == 0 && i > n)
+static __always_inline void clean_path(char *path, __u64 n)
 {
 	__u64 out = 0;                // where the next character goes
 	__u64 part = 0;               // where the current part starts
 	__u64 digits = 0, length = 0; // of the current part
-	for (int i = 0; i < PATH_LEN; i++) {
+	for (__u64 i = 0; i < PATH_LEN && !DONE(i); i++) {
 		__u64 c = (__u8)path[i];
 		__u64 ends = is_equal(c, '/') | is_equal(c, 0);
 		__u64 cut = ends & (is_less(2, digits) | is_less(32, length) | (is_equal(digits, length) & is_less(0, digits)));
@@ -302,7 +307,7 @@ static __always_inline void clean_path(char *path)
 		digits = pick(ends, 0, digits + is_less((c - '0') & 0xff, 10));
 		length = pick(ends, 0, length + 1);
 	}
-	for (int i = 0; i < PATH_LEN; i++)
+	for (__u64 i = 0; i < PATH_LEN && !DONE(i); i++)
 		path[i] *= is_less(i, out); // clears what is left behind the end
 }
 
@@ -326,8 +331,7 @@ int on_request(struct pt_regs *ctx)
 	struct web_request r = { .count = 1, .tgid = tgid };
 	read_string(r.method, METHOD_LEN, req);
 	read_string(r.host, HOST_LEN, req + 128);
-	read_string(r.path, PATH_LEN, read_word(req + 16) + 56);
-	clean_path(r.path);
+	clean_path(r.path, read_string(r.path, PATH_LEN, read_word(req + 16) + 56));
 
 	// The tag is a hash (FNV-1a) of everything but the count.
 	__u64 hash = 0xcbf29ce484222325;

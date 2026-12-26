@@ -18,6 +18,7 @@
 #   sudo env "PATH=$PATH" scripts/victus.sh V29   # energy git blame: ten commits, one wastes energy (~17 min; needs your Go)
 #   sudo scripts/victus.sh V30         # what the dashboard asks for, then look at it in a browser (~2 min)
 #   sudo scripts/victus.sh V31         # the same work 30 times: are the values inside their ± (~2.5 min)
+#   sudo scripts/victus.sh V32         # energy per site and page behind Caddy (~2 min; needs caddy)
 #   sudo scripts/victus.sh V2 V4       # any subset, in the order given
 #
 # Every command's output goes to victus/results/<UTC time>-<commit>/, plus summary.md:
@@ -209,8 +210,8 @@ oncampus_up() { # starts On Campus (default versions: Naive, Row-by-row) and wai
 	OC=$LAST
 	wait_http "$U/" || echo "On Campus did not come up (see $OUT/$1)" >&2
 }
-serve_up() { # starts the agent and waits for its first interval
-	start_bg "$1" bin/ecobpf serve ${MW[@]+"${MW[@]}"}
+serve_up() { # serve_up LOG FLAGS...: starts the agent and waits for its first interval
+	start_bg "$1" bin/ecobpf serve ${MW[@]+"${MW[@]}"} "${@:2}"
 	SV=$LAST
 	wait_http "$API/health" || echo "ecobpf serve did not come up (see $OUT/$1)" >&2
 }
@@ -408,6 +409,88 @@ V17() { # Caddy: files, a template page, a fixed answer, and On Campus behind a 
 	stop "$cy" "$OC" "$SV"
 	rm -rf "$www"
 	record V17 "$($CHECK caddy "$OUT")"
+}
+
+cpu_ns() { # CPU time of a process so far
+	cat /proc/"$1"/task/*/schedstat | awk '{ s += $1 } END { printf "%.0f\n", s }'
+}
+
+V32() { # energy per site and page: Caddy with three sites, two of them behind its reverse proxy
+	local caddy=${CADDY:-$(command -v caddy)} www cy lg ld i flag a b between
+	# For curl, every name that ends in .localhost is this machine.
+	local site=http://127.0.0.1:8081 shop=http://shop.localhost:8081 docs=docs.localhost
+	if [ -z "$caddy" ]; then
+		record V32 $'FAIL	no caddy on the PATH (or in $CADDY): victus/tasks/V17-caddy.md says how to get it'
+		return
+	fi
+	www=$(mktemp -d) || { record V32 $'FAIL	mktemp failed'; return; }
+	mkdir -p "$www/site/timetable"
+	for i in $(seq 101 130); do head -c 20000 internal/bpf/include/vmlinux.h >"$www/site/timetable/$i"; done
+	cat >"$www/Caddyfile" <<-EOF
+		{
+			admin off
+			auto_https disable_redirects
+			skip_install_trust
+		}
+		$site, $shop {
+			reverse_proxy 127.0.0.1:8080
+		}
+		http://$docs:8081 {
+			root * $www/site
+			encode gzip
+			respond /hello "hello"
+			file_server
+		}
+		https://$docs:8443 {
+			tls internal
+			root * $www/site
+			file_server
+		}
+	EOF
+	cp "$www/Caddyfile" "$OUT/v32-Caddyfile.txt"
+	"$caddy" version >"$OUT/v32-caddy-version.txt" 2>&1
+	oncampus_up v32-oncampus.txt
+	start_bg v32-caddy.txt env XDG_DATA_HOME="$www/data" XDG_CONFIG_HOME="$www/config" "$caddy" run --config "$www/Caddyfile" --adapter caddyfile
+	cy=$LAST
+	wait_http "http://$docs:8081/hello" || echo "caddy did not come up (see $OUT/v32-caddy.txt)" >&2
+
+	# Pages of both servers under load. The first samples of a server start its probe.
+	serve_up v32-serve.txt -requests
+	start_bg v32-loadgen.txt bin/loadgen -url "$site" -duration 24s -rate 60
+	lg=$LAST
+	start_bg v32-curl.txt timeout 24 curl -s -Z --parallel-max 2 -H 'Accept-Encoding: gzip' -o /dev/null "http://$docs:8081/timetable/[101-130]?[1-9000000]"
+	ld=$LAST
+	start_bg v32-curl.txt timeout 24 curl -s -o /dev/null "$shop/?[1-9000000]"
+	ld="$ld $LAST"
+	sleep 4
+	# Exactly 500 of each: every request has to be counted once, over HTTP/1.1 and HTTP/2.
+	curl -s -Z --parallel-max 4 -o /dev/null "http://$docs:8081/one/[1001-1500]/a"
+	curl -sk --http2 -Z --parallel-max 20 -o /dev/null -w '%{http_version}\n' "https://$docs:8443/two/[1001-1500]/b" >"$OUT/v32-http2.txt"
+	sleep 13
+	between="from=$(date -u -d '12 seconds ago' +%Y-%m-%dT%H:%M:%SZ)&to=$(date -u -d '2 seconds ago' +%Y-%m-%dT%H:%M:%SZ)"
+	curl -s "$API/requests?$between&n=0" >"$OUT/v32-requests.json"
+	curl -s "$API/requests?$between&n=0&by=site" >"$OUT/v32-sites.json"
+	curl -s "$API/endpoints?$between&n=0&comm=oncampus" >"$OUT/v32-endpoints.json"
+	curl -s "$API/requests?window=all&n=0&comm=caddy" >"$OUT/v32-count.json"
+	bin/ecobpf requests >"$OUT/v32-requests.txt" 2>&1
+	wait "$lg" $ld 2>/dev/null
+	stop "$SV"
+
+	# What a probe costs: Caddy's CPU time for the same 20,000 small requests, without and with.
+	for i in 1 2 3; do
+		for flag in plain -requests; do
+			if [ $flag = plain ]; then serve_up v32-cost-serve.txt; else serve_up v32-cost-serve.txt $flag; fi
+			timeout 3 curl -s -Z --parallel-max 4 -o /dev/null "http://$docs:8081/hello?[1-9000000]"
+			a=$(cpu_ns "$cy")
+			curl -s -Z --parallel-max 4 -o /dev/null "http://$docs:8081/hello?[1-20000]"
+			b=$(cpu_ns "$cy")
+			echo "$flag $(((b - a) / 20000)) ns per request" >>"$OUT/v32-cost.txt"
+			stop "$SV"
+		done
+	done
+	stop "$cy" "$OC"
+	rm -rf "$www"
+	record V32 "$($CHECK requests "$OUT")"
 }
 
 traces() { # every file or folder with our name in the places a service can write to
@@ -757,7 +840,7 @@ V22() { # the check: the same pairs at the same request rate, and what RAPL show
 }
 # ---- run ----
 for t in $TASKS; do
-	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 to V27, V29 to V31; V16 and V28 are done by hand)"
+	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 to V27, V29 to V32; V16 and V28 are done by hand)"
 done
 {
 	echo "# Victus run $(date -u +%Y-%m-%dT%H:%M:%SZ), commit $COMMIT"

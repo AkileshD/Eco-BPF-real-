@@ -2,6 +2,11 @@
 
 Both machines add decisions here: one bullet per decision, `- YYYY-MM-DD (<session>, <machine>): ...`, inserted right under this header. Git merges this file with the `union` driver (`.gitattributes`), so two machines adding at the same time never conflict; after a pull, re-sort if two new bullets landed in the wrong order. Locked decisions are in CLAUDE.md and need the owner's OK to change.
 
+- 2026-12-26 (S34, Mac): **Requests are told apart only with `serve -requests`.** It puts a probe into other running programs and keeps the hosts and paths that people ask for in memory. A tool that only watches must not do that unasked.
+- 2026-12-26 (S34, Mac): **One probe per request, at its start, and none at its end.** The next request of a goroutine replaces the last one, so the end isn't needed. The usual probe for a function's end can crash Go programs and is never used.
+- 2026-12-26 (S34, Mac): **Work that a handler starts in the background counts for no page.** It can go on after the answer, when the connection already serves the next page, and would then land on the wrong one. It is in the line "for no page in particular", and `ecobpf ghosts` names it.
+- 2026-12-26 (S34, Mac): **Numbers and secrets are cut out of a path in the kernel part,** so the agent never has them. A part of a path becomes `{id}` if it has only digits, at least 3 digits, or more than 32 characters. Query strings, headers and bodies are never read.
+- 2026-12-26 (S34, Mac): **The key of a stack has a new field, `tag`** (data contract, the owner's yes to part 2 of S27). It says which request a sample served and never changes the split.
 - 2026-12-26 (S48, Mac): **The ± covers the chance of sampling and nothing else.** It does not cover that some cycles cost more than others, or that the load changes. Every text about it says so, because a small ± must not look like a proof.
 - 2026-12-26 (S48, Mac): **The ± is worked out from the energy of each map entry, not from the number of samples alone.** In frequency mode a sample from a busy core stands for more cycles than one from an idle core. The formula is in `internal/chance`, with a simulation as its test.
 - 2026-12-26 (S48, Mac): **`compare` and the dashboard name only changes that are bigger than their ±.** The rest is counted together, so nothing is lost from the total.
