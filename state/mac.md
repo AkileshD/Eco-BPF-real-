@@ -2,11 +2,11 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: **S28** (history on disk) and **S29** (names for Redis and Postgres). Both are built and pushed; the hour-long cloud proof of S28 and V23 of S29 ran on 2026-12-23 (runs 51291293088 and 51291292764, mock watts). Left: **(1)** S28 names Go's garbage collector as the cause of the test spike, not the program's own function (`search.Tokenize`, called by `search.rankNaive`). **(2)** S29: `scripts/debugfiles.sh` can't get the C library's names yet, which leaves Redis on Ubuntu 24.04 at 5.3% unnamed. **(3)** Then the log entries, decisions, backlog, the V23 note for the Victus and PLAN.md, and delete the branch `ci/probe`
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: —
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: internal/spike/, internal/export/history.go, internal/api/api.go, cmd/ecobpf/history.go, scripts/debugfiles.sh, scripts/victus.sh, scripts/victus_check.py, victus/tasks/V23-*, README.md
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: —
 
-**Next session (Mac):** S28 (time machine), then S29, one at a time (PLAN.md → "Road to 2027-02-19"). S34, S35 and S41–S43 wait for the owner's answers in `docs/sampler-proposal.md` (S27). No mockups and no dashboard code until the owner says so; the terminal view (S19) and the Ollama Advisor wait with them.
+**Next session (Mac):** S39 (lab mode). After that, every Mac session on the road waits for the owner: S30–S32, S36, S38 and S40 for an OK or for recordings (PLAN.md → "Waiting for the owner"), S34, S35 and S41–S43 for the answers in `docs/sampler-proposal.md` (S27), and S19, S21, S46 and S47 (anything with a UI) for the owner's go.
 
 **Notes for the Victus (2026-12-23):** your next sessions are S14 and S15 (PLAN.md → "Road to 2027-02-19"). 13 sessions there run on the Victus before 2027-02-13, about two a week.
 1. **Before the next reboot,** copy V16's raw data out of `/tmp`: `bl*.json`, `bl*.perf`, `p2.json`, `p2.turbo`, `p2.err`. V16 saves only the summaries of P1 and P2 in `victus/results/`.
@@ -17,6 +17,7 @@
 6. **V19 (new, from S20):** before/after on real joules: `sudo scripts/victus.sh V19` (about 2 minutes). It checks `ecobpf compare` against a race of the same pair.
 7. **V20 (new, from S22):** ghost joules, the candidates, on real joules: `sudo scripts/victus.sh V20` (about a minute). S23 needs its result.
 8. **V21, then V22 (new, from S24):** "what if" for S25. `sudo scripts/victus.sh V21` writes the predictions (about 6 minutes). Commit `victus/results/`, then run V22, the race (about 12 minutes). V22 always ends in CHECK: write down why the worst prediction is off.
+9. **V23 (new, from S29):** Redis and Postgres with their function names: `sudo scripts/victus.sh V23` (about a minute; needs both, the task file says how). The first run usually ends in CHECK and prints the command that gets the missing names. Run that, then V23 again. S33 needs its result.
 
 The tasks themselves: `scripts/victus.sh` does V1–V9, V11, V12 and V14 in one go (VICTUS.md §0 and §4). V10, V13 and V15 need a browser. V16 (every number the paper needs, 5 repetitions each) runs after V3, V5, V6, V9, V12 and V14 pass. It changes no code; the paper is changed to match the numbers, never the reverse.
 
@@ -263,3 +264,24 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - The biggest decision is part 2. It puts probes into the server's own code, so EcoBPF would no longer only watch. It would be off by default.
   - Closest earlier work: Power Containers (ASPLOS 2013) gives energy per request and follows it into MySQL, but not through user-level threads such as goroutines, and it gives no functions. It belongs in the paper's related work. Novelty to be checked.
   - Found on the way: S34 can be built on the Mac and tried in the cloud, where probes work too. The Victus is needed for the overhead and the real joules.
+- **S28 (2026-12-26, Mac):** the time machine: every interval is saved on disk, so a past spike can still be explained after a restart. All watts below are **mock watts** (cloud).
+  - `internal/export/history.go` (new): one gzip file a minute, never more than `-history-mb` (500 MB) in all, the oldest go first. It holds what went into the attribution, so an old interval runs through the same code as a live one. A crash loses at most the minute that is running.
+  - API: `from` and `to` on `/functions`, `/processes`, `/flame`, `/endpoints` and `/intervals`, and a new route `/api/v1/history` (one summary for each minute). No key was renamed or dropped.
+  - `ecobpf history` lists the minutes that used at least 10% more than the usual one, and the function behind each. `ecobpf record -from 07:34 -for 1m FILE` saves any past time for `compare`, `whatif` and `ghosts`.
+  - `ecobpf serve` saves only with `-history FOLDER`; the installed service does it in `/var/lib/ecobpf`.
+  - **An hour later (cloud, 2026-12-23, run 51291293088):** 61 minutes and three restarts (one of them `kill -9`) after the spike, the right minute was found, and functions, flame, processes and endpoints were the same as the live answers (difference at most 2e-16). With `-history-mb 1`, `du` never went above 1024 KB in 852 looks. On Campus at 40 requests/s needs 15.9 KB a minute, so 500 MB lasts about 22 days. 4210 of 4262 s were saved. The spike's higher watts were made up (45 instead of 15).
+  - **The cause (fixed 2026-12-26):** that run named `runtime.gcBgMarkWorker`, Go's garbage collector. Saved minutes now also say who called a function and whether it is the program's own (`caller` and `kind` in `/history`), and `history` names the program's own functions first. In a 7-minute run (51926262371) it said "`search.Tokenize`, called by `search.rankNaive`: 11.1 W, usually 0.0 W", which is right. Minutes saved before that still work, without the caller.
+  - Benchmark on the Mac: a busy minute costs 29 ms of CPU and 224 KB.
+  - No new dependency, no dashboard code.
+- **S29 (2026-12-26, Mac):** function names for programs that a distribution ships without them (Redis, Postgres). Victus task V23. Cloud, **mock watts**.
+  - `internal/symbol` reads the table of names from separate debug files in `/usr/lib/debug`, found by build ID. No DWARF, and the agent downloads nothing.
+  - `scripts/debugfiles.sh FILE...` gets those files: from Launchpad on Ubuntu, from debuginfod elsewhere. The C library works too (its package is `libc6-dbg`, not `-dbgsym`, and on 22.04 dpkg lists it under `/lib`).
+  - V23 in `scripts/victus.sh` starts a Redis and a Postgres of its own, loads both and checks the unnamed share. **It passes on Ubuntu 24.04 and 22.04** (run 51926262227). Unnamed share before → after the debug files it asks for:
+
+    | | 24.04 | 22.04 |
+    |---|---|---|
+    | Postgres (16.16, 14.25) | 42.6% → 1.3% | 46.7% → 1.3% |
+    | Redis (7.0.15, 6.0.16) | 3.4% → 2.0% | 2.7% → 1.2% |
+  - What is left of Postgres is samples without a stack. In the run of 2026-12-23 (51291292764), before the C library's names, Redis on 24.04 went from 8.3% to 5.3%, and 4.8% of that was the C library.
+  - Redis on 22.04 is built without frame pointers. The function at work is right, but its callers are garbage (backlog).
+  - No new dependency, no API change, no dashboard code.

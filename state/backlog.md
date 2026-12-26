@@ -52,3 +52,8 @@ Both machines append here: one line per item, `- (from <session>) <what>. Plugs 
 - (from S22) The dashboard could show the split outside requests and the candidates. `ghost.Find` needs only `/flame`; for a page, a route `/api/v1/ghosts` (a new route, no change to existing ones) is simpler than doing it again in the browser. Plugs into `internal/export`; the page waits for the approved mockup.
 - (from S24) `whatif` leaves out the garbage a function causes: Go collects it later, in goroutines of its own. Adding the function's share of `runtime.mallocgc` times the collector's energy brought the two big search predictions from -18% to -5% and -11% in the cloud (CPU time, mock watts). S25's real joules decide. Plugs into `internal/whatif`.
 - (from S24) `whatif` takes one function. For several at once, a stack that holds two of them must count once. Plugs into `internal/whatif` (`Predict`).
+- (from S28) A saved minute's summary lists its 10 biggest functions. One that rose but stayed out of that list can't be named as a spike's cause. Plugs into `internal/export` (`historyTop`).
+- (from S29) Drop frames that point to no code. Redis on Ubuntu 22.04 has no frame pointers, so the "callers" in its stacks are garbage. Plugs into `internal/symbol`.
+- (from S29) Name signal frames (the kernel's return from a signal handler) instead of showing `[unknown]`. Plugs into `internal/symbol`.
+- (from S29) The agent could say which files lack names, with the command that gets them, as V23's check does. Plugs into `ecobpf doctor` or `/health` (a new key).
+- (from S29) Fedora keeps a small table of names inside its programs (`.gnu_debugdata`). It is packed with xz, which needs a dependency (ask first). Plugs into `internal/symbol`.

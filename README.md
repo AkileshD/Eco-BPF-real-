@@ -138,7 +138,7 @@ sudo scripts/debugfiles.sh /usr/bin/redis-server /usr/lib/postgresql/16/bin/post
 sudo systemctl restart ecobpf
 ```
 
-Debug packages (`-dbgsym` on Debian and Ubuntu, `-debuginfo` on Fedora) work too, if they are of exactly the installed version. Callers need frame pointers, which Ubuntu's packages have since 24.04.
+For the names in the C library, add `/usr/lib/x86_64-linux-gnu/libc.so.6`. Debug packages (`-dbgsym` on Debian and Ubuntu, `-debuginfo` on Fedora) work too, if they are of exactly the installed version. Callers need frame pointers, which Ubuntu's packages have since 24.04.
 
 ## Build
 
