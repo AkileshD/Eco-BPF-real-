@@ -21,7 +21,7 @@ for f in "search.rankNaive search=1 40" "report.buildRowByRow report=1 4"; do
 done
 ```
 
-It takes about 15 minutes. Stop the agent at the end. If the Mac is not there, run the patches that the cloud got: `bin/ecobpf-lab -runs 5 internal/advisor/testdata/NAME.patch`.
+It takes about 15 minutes. Stop the agent at the end. If the Mac is not there, run the patch that the cloud got from the model: `bin/ecobpf-lab -mix report=1 -rate 4 -runs 5 internal/advisor/testdata/report.buildRowByRow.patch` (never use it in the app: it keeps attendance in memory for good).
 
 Pass when:
 - For at least one function there is a table with the joules per request before and after, and "It answers the pages we compared in the same way."

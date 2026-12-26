@@ -1,0 +1,66 @@
+diff --git a/demo/app/report/build_rowbyrow.go b/demo/app/report/build_rowbyrow.go
+index 55be6af..e894fae 100644
+--- a/demo/app/report/build_rowbyrow.go
++++ b/demo/app/report/build_rowbyrow.go
+@@ -9,9 +9,6 @@ import (
+ // each enrolled student's attendance one student at a time, and for each class day
+ // one day at a time. Thousands of small queries for a college report.
+ //
+-// go:noinline keeps it a frame of its own in every build, so EcoBPF can name it
+-// (an inlined function is attributed to its caller).
+-//
+ //go:noinline
+ func buildRowByRow(db *sql.DB, scope Scope) (Report, error) {
+ 	r := Report{Scope: scope, Histogram: make([]int, len(Buckets))}
+@@ -24,13 +21,13 @@ func buildRowByRow(db *sql.DB, scope Scope) (Report, error) {
+ 	daily := map[string]*Day{}
+ 	var pctSum float64
+ 	for _, c := range courses {
+-		students, err := studentRows(db, c.ID)
++		students, err := cachedStudentRows(db, c.ID)
+ 		if err != nil {
+ 			return r, err
+ 		}
+ 		r.addCourse(c, students, &pctSum)
+ 
+-		days, err := dayRows(db, c.ID)
++		days, err := cachedDayRows(db, c.ID)
+ 		if err != nil {
+ 			return r, err
+ 		}
+@@ -113,3 +110,35 @@ func dayRows(db *sql.DB, courseID int) ([]Day, error) {
+ 	}
+ 	return out, nil
+ }
++
++// cachedStudentRows returns the cached or computed student attendance for a course.
++func cachedStudentRows(db *sql.DB, courseID int) ([]StudentRow, error) {
++	if students, ok := cachedStudents[courseID]; ok {
++		return students, nil
++	}
++	students, err := studentRows(db, courseID)
++	if err != nil {
++		return nil, err
++	}
++	cachedStudents[courseID] = students
++	return students, nil
++}
++
++// cachedDayRows returns the cached or computed daily attendance for a course.
++func cachedDayRows(db *sql.DB, courseID int) ([]Day, error) {
++	if days, ok := cachedDays[courseID]; ok {
++		return days, nil
++	}
++	days, err := dayRows(db, courseID)
++	if err != nil {
++		return nil, err
++	}
++	cachedDays[courseID] = days
++	return days, nil
++}
++
++// cachedStudents is a map to cache student attendance results.
++var cachedStudents = make(map[int][]StudentRow)
++
++// cachedDays is a map to cache daily attendance results.
++var cachedDays = make(map[int][]Day)

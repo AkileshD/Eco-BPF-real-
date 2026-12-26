@@ -71,3 +71,6 @@ Both machines append here: one line per item, `- (from <session>) <what>. Plugs 
 - (S34, Mac) Charge background work to the page whose handler started it. `ecobpf ghosts` already knows the function that started a goroutine, so the two lists could be joined by that name.
 - (S34, Mac) Requests of other servers: HTTP/3, HTTP/2 without encryption through `golang.org/x/net/http2/h2c`, and servers in other languages (nginx starts each request in `ngx_http_process_request`). Each needs its own probe and its own package next to `internal/gohttp`; the tag and everything behind it stay the same.
 - (S19, Mac) `ecobpf tui` could list services and pages too: the rows are the same, and `/services` and `/requests` have the numbers. One key per list.
+- (S40, Mac) A better first answer from a small model: show it one worked example, or let it first write what the function returns for one query. Plugs into `advisor.Question`.
+- (S40, Mac) A model behind an API key, kept on the server side (kept decision of the Advisor): a second `advisor.Model`. Needs the owner's yes, because the code would leave the computer.
+- **(S40, Mac) Lab mode should change data between two looks:** a check-in, then the same pages again, and several requests at the same time. The first patch of the real model kept attendance in memory for good and passed. Plugs into `lab.(*Program).Answers`.

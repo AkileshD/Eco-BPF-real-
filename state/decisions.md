@@ -2,6 +2,8 @@
 
 Both machines add decisions here: one bullet per decision, `- YYYY-MM-DD (<session>, <machine>): ...`, inserted right under this header. Git merges this file with the `union` driver (`.gitattributes`), so two machines adding at the same time never conflict; after a pull, re-sort if two new bullets landed in the wrong order. Locked decisions are in CLAUDE.md and need the owner's OK to change.
 
+- 2026-12-26 (S40, Mac): **The model's patch is never applied to the repository.** It stays in a file, and a person reads it first. Lab mode's 12 pages can't prove that a change is right.
+- 2026-12-26 (S40, Mac): **The model does not see that a better version exists.** It gets the function, its energy, and what its file uses, but not the names or the code of On Campus's other versions. Otherwise it would only have to call the optimized one.
 - 2026-12-26 (S38, Mac): **A pull request is judged by processor time, not joules,** and says so. Every sample of the `cpu-clock` event stands for the same time, so samples are enough and no energy source is needed.
 - 2026-12-26 (S31, Mac): **The Grafana page shows the energy of the time shown,** not watts, in its lists. Drag over a spike, and the lists say who used the energy then.
 - 2026-12-26 (S19, Mac): **What the terminal can't print is replaced when the agent reads a name,** not in each command. A program can call itself anything, and a terminal acts on escape codes.

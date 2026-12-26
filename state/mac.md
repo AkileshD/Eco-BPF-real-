@@ -2,11 +2,11 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S40 (2026-12-26, Mac): a model on this computer suggests a fix, lab mode tries it out. **Built and pushed** (`ecobpf-lab -suggest`, task V33). Open: a run with a real model in the cloud, then the Done entry.
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: nothing
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/advisor/` (new), `cmd/ecobpf-lab/`, `internal/lab/`, `README.md`, `victus/tasks/V33-*.md` (new)
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: none
 
-**Next session (Mac):** finish S40, the last one on the Mac's list. The owner's answers of 2026-12-26 are in `state/decisions.md`. S35 (the X-ray) waits for the owner's yes, now that request tags work. `ci/probe` is a scratch branch for cloud tests: delete it when S40 is done.
+**Next session (Mac):** nothing on the road is left for the Mac without an answer from the owner (PLAN.md → "Waiting for the owner"): S35 (the X-ray) now that request tags work, pages and sites in the dashboard (needs a mockup), the font of S47, a public release, and a first real pull request to try S38. Until then: bugs, and lines from `state/backlog.md`.
 
 **Notes for the Victus (2026-12-23):** your next sessions are S14 and S15 (PLAN.md → "Road to 2027-02-19"). 13 sessions there run on the Victus before 2027-02-13, about two a week.
 1. **Before the next reboot,** copy V16's raw data out of `/tmp`: `bl*.json`, `bl*.perf`, `p2.json`, `p2.turbo`, `p2.err`. V16 saves only the summaries of P1 and P2 in `victus/results/`.
@@ -27,6 +27,7 @@
 16. **V30 (new, from S47):** the new dashboard on real joules: `sudo env "PATH=$PATH" scripts/victus.sh V30` (about 2 minutes), then look at it in a browser and on the projector (11 steps in the task file). It replaces V10, V13, steps 2 to 5 and 7 of V15 and the `#processes` step of V14, because those pages are gone.
 17. **V31 (new, from S48):** is the ± right? `sudo scripts/victus.sh V31` (about 2.5 minutes). The kernel part changed too (it also counts samples), so run V4, V5 and P4 of V16 again: the task file says how.
 18. **V32 (new, from S34):** energy per site and page of a real Caddy: `sudo scripts/victus.sh V32` (about 2 minutes, needs `caddy`). It also says what a probe costs per request, which the paper needs. The kernel part has a new field in its key: V4 and V5 again, once for V31 and V32.
+19. **V33 (new, from S40):** a model suggests a fix, on real joules (about 15 minutes, by hand; the task file has the commands). The model stays on the Mac.
 19. **Every run counts only when its results are in `victus/results/`, committed and pushed** (VICTUS.md, "MANDATORY" at the top).
 
 The tasks themselves: `scripts/victus.sh` does V1–V9, V11, V12 and V14 in one go (VICTUS.md §0 and §4). V30 (instead of V10 and V13) and V15 need a browser. V16 (every number the paper needs, 5 repetitions each) runs after V3, V5, V6, V9, V12 and V14 pass. It changes no code; the paper is changed to match the numbers, never the reverse.
@@ -400,3 +401,11 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
 - **S38 (2026-12-26, Mac):** the check of a pull request: `.github/workflows/pull-request.yml` runs `scripts/prcheck.py`, which builds On Campus before and after the change, gives both the same requests five times, and fails if functions clearly need more **processor time** (GitHub's machines have no energy counter). It reuses S36's rule for "clearly".
   - Cloud, run 51976555694: the planted wasteful commit failed in 2 of 2 runs (+34% and +31%, `auth.(*Sessions).Get` named), four harmless commits passed in 3 of 3 runs (0 to +2%), and a commit that changes only text passed after 18 s. A check takes about 3 minutes.
   - **Not tried with a real pull request:** that the check starts at all, and that it does not start for a fork. The rule for forks is one line in the workflow. A pull request stays visible for good, so the owner decides when to open the first one.
+- **S40 (2026-12-26, Mac):** a language model on this computer suggests a fix, and lab mode tries it out: `ecobpf-lab -suggest search.rankNaive` (`internal/advisor/`, `cmd/ecobpf-lab/suggest.go`). Victus task V33.
+  - **How it goes:** lab mode loads On Campus and looks at where the energy goes. The tool shows the whole question and sends it after a yes. The answer becomes a patch, which is built and raced like any other. If it doesn't build, crashes, or answers a page differently, the model hears why and may try again (`-tries`). The end is the table with the joules per request before and after, also when the suggestion doesn't help.
+  - **Memory, as the owner asked:** `qwen2.5:7b` takes 5.3 GB (4.5 for the model, 0.8 for its work) and leaves the memory right after each answer; checked on the Mac with `ollama ps`. An answer takes 31 to 74 s there. Nothing is downloaded, and without Ollama or the model it says what to do.
+  - **A patch only replaces what changed:** small models repeat the code they were shown, so `merge.go` takes over the new function and new declarations, drops copies of other files, and puts the imports in order.
+  - **On a Mac** there is no sandbox: the patch is compiled there (which runs nothing) and has to be tried on a Linux machine.
+  - **Checked:** the whole loop in the cloud with a made-up model that gives four answers (no code, code that doesn't build, wrong results, a good one): each problem goes back to the model, and the good one gets its joules, **mock watts**.
+  - **With the real model** (cloud, run 51978619030, one run each, **mock watts**): for `report.buildRowByRow` the first answer built and answered all 12 pages the same, and a request went from 3467 to 1676 mJ (52% fewer). The patch is in `internal/advisor/testdata/`. For `search.rankNaive` no patch has worked yet.
+  - **That patch must not be used,** which only a person who reads it can see: it keeps the attendance in memory for good, so a report stays old after the next check-in, and two requests at the same time can crash it. Lab mode doesn't notice, because it never changes data between two looks (backlog).

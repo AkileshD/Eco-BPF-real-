@@ -353,7 +353,7 @@ bin/ecobpf-lab -suggest search.rankNaive
 
 It uses [Ollama](https://ollama.com) and a model that you have already: `qwen2.5:7b`, or another one with `-model`. It downloads none. First it loads On Campus and looks at where the energy goes. Then it shows you the question for the model, and sends it after your yes. Nothing leaves the computer. The model takes about 5 GB of memory, and only while it answers.
 
-Lab mode then tries the patch out like any other. If it doesn't build, or answers a page differently, the model hears why and may try again (`-tries`). At the end you see the estimated joules per request before and after, also when the suggestion does not help. The patch is in `suggestion.patch`. Read it before you use it: a small model makes mistakes, and lab mode only looks at 12 pages.
+Lab mode then tries the patch out like any other. If it doesn't build, or answers a page differently, the model hears why and may try again (`-tries`). At the end you see the estimated joules per request before and after, also when the suggestion does not help. The patch is in `suggestion.patch`. Read it before you use it: a small model makes mistakes, and lab mode only looks at 12 pages. In our first test the patch halved the energy of the college report, but it kept the attendance in memory for good, so the report would have stayed old after the next check-in.
 
 A Mac can ask the model but can't run lab mode. There it writes the patch, and you try it out on a Linux machine. Or let that machine ask the model on the Mac: log in with `ssh -R 11434:127.0.0.1:11434 …` and run the command above there.
 
