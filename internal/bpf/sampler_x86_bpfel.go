@@ -22,6 +22,23 @@ type SamplerCpuStats struct {
 	StackErrors uint64
 }
 
+type SamplerGoServer struct {
+	_      structs.HostLayout
+	Number uint32
+	Tls    int32
+	Thread uint32
+	Curg   uint32
+	Goid   uint32
+	Parent uint32
+}
+
+type SamplerGoroutine struct {
+	_      structs.HostLayout
+	Goid   uint64
+	Server uint32
+	Zero   uint32
+}
+
 type SamplerSampleKey struct {
 	_           structs.HostLayout
 	Pid         uint32
@@ -29,6 +46,8 @@ type SamplerSampleKey struct {
 	CgroupId    uint64
 	UserStackId int32
 	KernStackId int32
+	Tag         uint32
+	Zero        uint32
 }
 
 type SamplerSampleValue struct {
@@ -37,14 +56,36 @@ type SamplerSampleValue struct {
 	Samples uint64
 }
 
+type SamplerServing struct {
+	_          structs.HostLayout
+	Req        uint64
+	Tag        uint32
+	Connection uint32
+}
+
+type SamplerWebRequest struct {
+	_      structs.HostLayout
+	Count  uint64
+	Tgid   uint32
+	Zero   uint32
+	Method [8]int8
+	Host   [64]int8
+	Path   [128]int8
+}
+
 // Names of all BPF objects in the ELF.
 //
 // Used for safe lookups in a Collection or CollectionSpec.
 const (
-	SamplerMapCounts    = "counts"
-	SamplerMapStacks    = "stacks"
-	SamplerMapStats     = "stats"
-	SamplerProgOnSample = "on_sample"
+	SamplerMapCounts            = "counts"
+	SamplerMapGoroutines        = "goroutines"
+	SamplerMapRequests          = "requests"
+	SamplerMapServers           = "servers"
+	SamplerMapStacks            = "stacks"
+	SamplerMapStats             = "stats"
+	SamplerProgOnRequest        = "on_request"
+	SamplerProgOnSample         = "on_sample"
+	SamplerProgOnSampleRequests = "on_sample_requests"
 )
 
 // LoadSampler returns the embedded CollectionSpec for Sampler.
@@ -89,16 +130,21 @@ type SamplerSpecs struct {
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type SamplerProgramSpecs struct {
-	OnSample *ebpf.ProgramSpec `ebpf:"on_sample"`
+	OnRequest        *ebpf.ProgramSpec `ebpf:"on_request"`
+	OnSample         *ebpf.ProgramSpec `ebpf:"on_sample"`
+	OnSampleRequests *ebpf.ProgramSpec `ebpf:"on_sample_requests"`
 }
 
 // SamplerMapSpecs contains maps before they are loaded into the kernel.
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type SamplerMapSpecs struct {
-	Counts *ebpf.MapSpec `ebpf:"counts"`
-	Stacks *ebpf.MapSpec `ebpf:"stacks"`
-	Stats  *ebpf.MapSpec `ebpf:"stats"`
+	Counts     *ebpf.MapSpec `ebpf:"counts"`
+	Goroutines *ebpf.MapSpec `ebpf:"goroutines"`
+	Requests   *ebpf.MapSpec `ebpf:"requests"`
+	Servers    *ebpf.MapSpec `ebpf:"servers"`
+	Stacks     *ebpf.MapSpec `ebpf:"stacks"`
+	Stats      *ebpf.MapSpec `ebpf:"stats"`
 }
 
 // SamplerVariableSpecs contains global variables before they are loaded into the kernel.
@@ -127,14 +173,20 @@ func (o *SamplerObjects) Close() error {
 //
 // It can be passed to LoadSamplerObjects or ebpf.CollectionSpec.LoadAndAssign.
 type SamplerMaps struct {
-	Counts *ebpf.Map `ebpf:"counts"`
-	Stacks *ebpf.Map `ebpf:"stacks"`
-	Stats  *ebpf.Map `ebpf:"stats"`
+	Counts     *ebpf.Map `ebpf:"counts"`
+	Goroutines *ebpf.Map `ebpf:"goroutines"`
+	Requests   *ebpf.Map `ebpf:"requests"`
+	Servers    *ebpf.Map `ebpf:"servers"`
+	Stacks     *ebpf.Map `ebpf:"stacks"`
+	Stats      *ebpf.Map `ebpf:"stats"`
 }
 
 func (m *SamplerMaps) Close() error {
 	return _SamplerClose(
 		m.Counts,
+		m.Goroutines,
+		m.Requests,
+		m.Servers,
 		m.Stacks,
 		m.Stats,
 	)
@@ -150,12 +202,16 @@ type SamplerVariables struct {
 //
 // It can be passed to LoadSamplerObjects or ebpf.CollectionSpec.LoadAndAssign.
 type SamplerPrograms struct {
-	OnSample *ebpf.Program `ebpf:"on_sample"`
+	OnRequest        *ebpf.Program `ebpf:"on_request"`
+	OnSample         *ebpf.Program `ebpf:"on_sample"`
+	OnSampleRequests *ebpf.Program `ebpf:"on_sample_requests"`
 }
 
 func (p *SamplerPrograms) Close() error {
 	return _SamplerClose(
+		p.OnRequest,
 		p.OnSample,
+		p.OnSampleRequests,
 	)
 }
 

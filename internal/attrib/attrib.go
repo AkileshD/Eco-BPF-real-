@@ -82,6 +82,8 @@ func Compute(samples []Sample, pkgUJ uint64, idleUJ float64, sym Symbolizer) Rep
 		cgroup uint64
 	}
 	homes := map[home]uint64{} // weight of a process in a cgroup
+	type served struct{ tgid, tag uint32 }
+	requests := map[served]*RequestEnergy{}
 	fn := func(k funcKey) *FunctionEnergy {
 		f, ok := funcs[k]
 		if !ok {
@@ -135,6 +137,15 @@ func Compute(samples []Sample, pkgUJ uint64, idleUJ float64, sym Symbolizer) Rep
 		p.EnergyUJ += e
 		p.Weight = addSat(p.Weight, s.Weight)
 		p.Basis.Add(b)
+		if s.Tag != 0 {
+			q, ok := requests[served{s.TGID, s.Tag}]
+			if !ok {
+				q = &RequestEnergy{TGID: s.TGID, Tag: s.Tag}
+				requests[served{s.TGID, s.Tag}] = q
+			}
+			q.EnergyUJ += e
+			q.Basis.Add(b)
+		}
 		homes[home{s.TGID, s.CgroupID}] = addSat(homes[home{s.TGID, s.CgroupID}], s.Weight)
 
 		c, ok := cgs[s.CgroupID]
@@ -158,6 +169,7 @@ func Compute(samples []Sample, pkgUJ uint64, idleUJ float64, sym Symbolizer) Rep
 	r.Stacks = sortedStacks(stacks)
 	r.Processes = sortedProcesses(procs)
 	r.Cgroups = sortedCgroups(cgs)
+	r.Requests = sortedRequests(requests)
 	return r
 }
 
@@ -253,6 +265,24 @@ func sortedProcesses(m map[uint32]*ProcessEnergy) []ProcessEnergy {
 			return out[i].EnergyUJ > out[j].EnergyUJ
 		}
 		return out[i].TGID < out[j].TGID
+	})
+	return out
+}
+
+func sortedRequests[K comparable](m map[K]*RequestEnergy) []RequestEnergy {
+	out := make([]RequestEnergy, 0, len(m))
+	for _, q := range m {
+		out = append(out, *q)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.EnergyUJ != b.EnergyUJ {
+			return a.EnergyUJ > b.EnergyUJ
+		}
+		if a.TGID != b.TGID {
+			return a.TGID < b.TGID
+		}
+		return a.Tag < b.Tag
 	})
 	return out
 }

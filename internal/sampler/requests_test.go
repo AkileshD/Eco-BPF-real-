@@ -1,0 +1,158 @@
+package sampler
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
+	"github.com/AkileshD/Eco-BPF-real-/internal/gohttp"
+)
+
+func chars(s string, size int) []int8 {
+	out := make([]int8, size)
+	for i := range min(len(s), size) {
+		out[i] = int8(s[i])
+	}
+	return out
+}
+
+func TestText(t *testing.T) {
+	for in, want := range map[string]string{
+		"/cart":                "/cart",
+		"/கல்லூரி":             "/கல்லூரி",
+		"/a\x00rest":           "/a",
+		"/\x1b[31mred\r\n\xff": "/?[31mred???",
+		"":                     "",
+	} {
+		if got := text(chars(in, 32)); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+	if got := text(chars("GET", 3)); got != "GET" { // no zero at the end
+		t.Error(got)
+	}
+}
+
+func TestNames(t *testing.T) {
+	n := names{}
+	sample := func(tgid, tag uint32) Record { return Record{Sample: attrib.Sample{TGID: tgid, Tag: tag, Weight: 1}} }
+	cart := gohttp.Request{TGID: 7, Tag: 50, Method: "GET", Host: "shop", Path: "/cart", Count: 3}
+	login := gohttp.Request{TGID: 7, Tag: 60, Method: "POST", Host: "shop", Path: "/login", Count: 1}
+	got := n.requests([]Record{sample(7, 50), sample(7, 50), sample(7, 0), sample(9, 0)}, []gohttp.Request{login, cart})
+	if want := []gohttp.Request{cart, login}; !reflect.DeepEqual(got, want) {
+		t.Errorf("first interval: %+v", got)
+	}
+
+	// The next interval still has samples of the cart, but no new request for it.
+	cart.Count = 0
+	got = n.requests([]Record{sample(7, 50), sample(7, tagOther), sample(8, tagOther), sample(7, 99)}, nil)
+	want := []gohttp.Request{cart, {TGID: 7, Tag: tagOther, Other: true}, {TGID: 7, Tag: 99, Other: true}, {TGID: 8, Tag: tagOther, Other: true}}
+	slices.SortFunc(got[:3], func(a, b gohttp.Request) int { return int(a.TGID*1000+a.Tag) - int(b.TGID*1000+b.Tag) })
+	slices.SortFunc(want[1:], func(a, b gohttp.Request) int { return int(a.TGID*1000+a.Tag) - int(b.TGID*1000+b.Tag) })
+	if len(got) != 4 || !slices.Contains(got, cart) || !slices.Contains(got, want[1]) || !slices.Contains(got, want[2]) || !slices.Contains(got, want[3]) {
+		t.Errorf("second interval: %+v", got)
+	}
+
+	// Many different requests don't stay in memory for good.
+	for i := range uint32(3 * maxNames) {
+		n.requests([]Record{sample(7, 50)}, []gohttp.Request{{TGID: 7, Tag: 1000 + i, Path: fmt.Sprint(i)}})
+	}
+	if len(n) > maxNames+1 {
+		t.Errorf("%d names are kept, want at most %d", len(n), maxNames)
+	}
+	if got := n.requests([]Record{sample(7, 50)}, nil); len(got) != 1 || got[0].Path != "/cart" {
+		t.Errorf("a request in use was forgotten: %+v", got)
+	}
+}
+
+// fakeOS runs made-up programs.
+type fakeOS struct {
+	runs    map[uint32]string // pid -> program
+	log     []string
+	probes  map[string]int
+	servers map[uint32]uint32 // what the kernel part knows: pid -> number
+}
+
+func (f *fakeOS) file(pid uint32) (fileID, error) {
+	name, ok := f.runs[pid]
+	if !ok {
+		return fileID{}, errors.New("no such process")
+	}
+	return fileID{path: name}, nil
+}
+
+func (f *fakeOS) inspect(pid uint32) (gohttp.Server, error) {
+	name := f.runs[pid]
+	f.log = append(f.log, "inspect "+name)
+	switch {
+	case strings.HasPrefix(name, "future"):
+		return gohttp.Server{}, errors.New("built with go9.9")
+	case strings.HasPrefix(name, "server"), name == "locked":
+		return gohttp.Server{Entry: 0x100}, nil
+	}
+	return gohttp.Server{}, gohttp.ErrNotServer
+}
+
+type fakeProbe struct {
+	os   *fakeOS
+	name string
+}
+
+func (p fakeProbe) Close() error { p.os.probes[p.name]--; return nil }
+
+func (f *fakeOS) attach(pid uint32, s gohttp.Server) (io.Closer, error) {
+	name := f.runs[pid]
+	if name == "locked" {
+		return nil, errors.New("operation not permitted")
+	}
+	f.probes[name]++
+	return fakeProbe{f, name}, nil
+}
+
+func (f *fakeOS) tell(pid, number uint32, _ gohttp.Server) error { f.servers[pid] = number; return nil }
+func (f *fakeOS) forget(pid uint32) error                        { delete(f.servers, pid); return nil }
+
+func TestFollower(t *testing.T) {
+	sys := &fakeOS{runs: map[uint32]string{1: "init", 7: "server", 8: "server", 9: "future", 10: "locked"}, probes: map[string]int{}, servers: map[uint32]uint32{}}
+	var warnings []string
+	f := newFollower(sys, func(s string) { warnings = append(warnings, s) })
+	check := func(what string, active []uint32, probes, otherProbes, servers int) {
+		t.Helper()
+		f.update(active)
+		if sys.probes["server"] != probes || sys.probes["server2"] != otherProbes || len(sys.servers) != servers {
+			t.Errorf("%s: probes %v, servers %v", what, sys.probes, sys.servers)
+		}
+	}
+
+	check("two processes of one program share a probe", []uint32{1, 7, 8, 9, 10, 99}, 1, 0, 2)
+	check("nothing is looked at twice", []uint32{1, 7, 8, 9, 10}, 1, 0, 2)
+	if len(sys.log) != 4 {
+		t.Errorf("looked into %v, want each of the four programs once", sys.log)
+	}
+	if len(warnings) != 2 || !strings.Contains(warnings[0], "future are not told apart: built with go9.9") || !strings.Contains(warnings[1], "not permitted") {
+		t.Errorf("warnings: %q", warnings)
+	}
+	if sys.servers[7] == sys.servers[8] {
+		t.Errorf("two processes have the same number: %v", sys.servers)
+	}
+
+	first := sys.servers[7]
+	sys.runs[7] = "server2" // the same pid runs a new version
+	check("a new version", []uint32{7}, 1, 1, 2)
+	if sys.servers[7] == first {
+		t.Error("the new version has the old number, so it would inherit old goroutines")
+	}
+	delete(sys.runs, 8)
+	check("the last process of a program ends without another sample", []uint32{7}, 0, 1, 1)
+	sys.runs[1] = "server" // a shell that turns into the server
+	check("a process becomes a server", []uint32{1}, 1, 1, 2)
+	f.close()
+	if sys.probes["server"] != 0 || sys.probes["server2"] != 0 || len(sys.servers) != 0 {
+		t.Errorf("after close: probes %v, servers %v", sys.probes, sys.servers)
+	}
+}

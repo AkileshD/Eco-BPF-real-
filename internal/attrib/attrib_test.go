@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -532,6 +533,38 @@ func TestStacks(t *testing.T) {
 
 // A process that was moved to another cgroup belongs to the one it used most in, and every
 // cgroup still gets the energy that was used in it.
+// The tag of a sample says which request it served. That splits a process, and nothing else.
+func TestRequests(t *testing.T) {
+	samples := []Sample{
+		{TGID: 7, Tag: 5, User: []uint64{1}, Weight: 30, Count: 3},
+		{TGID: 7, Tag: 5, User: []uint64{2}, Weight: 10, Count: 1},
+		{TGID: 7, Tag: 6, User: []uint64{1}, Weight: 20, Count: 2},
+		{TGID: 7, User: []uint64{3}, Weight: 40, Count: 4},
+		{TGID: 8, Tag: 5, User: []uint64{1}, Weight: 100, Count: 10}, // another server
+		{TGID: 7, Tag: 9, User: []uint64{1}},
+	}
+	r := Compute(samples, 200, 0, nil)
+	want := []RequestEnergy{{TGID: 8, Tag: 5, EnergyUJ: 100}, {TGID: 7, Tag: 5, EnergyUJ: 40}, {TGID: 7, Tag: 6, EnergyUJ: 20}}
+	if len(r.Requests) != len(want) {
+		t.Fatalf("got %+v", r.Requests)
+	}
+	for i, w := range want {
+		if g := r.Requests[i]; g.TGID != w.TGID || g.Tag != w.Tag || math.Abs(g.EnergyUJ-w.EnergyUJ) > 1e-9 || g.Basis.Samples != uint64(w.EnergyUJ/10) {
+			t.Errorf("%d: got %+v, want %+v", i, g, w)
+		}
+	}
+	for i := range samples {
+		samples[i].Tag = 0
+	}
+	plain := Compute(samples, 200, 0, nil)
+	if len(plain.Requests) != 0 {
+		t.Errorf("requests without a tag: %+v", plain.Requests)
+	}
+	if r.Requests, plain.Requests = nil, nil; !reflect.DeepEqual(r, plain) {
+		t.Errorf("tags change more than Requests:\n%+v\n%+v", r, plain)
+	}
+}
+
 func TestProcessCgroup(t *testing.T) {
 	r := Compute([]Sample{
 		{TGID: 1, CgroupID: 5, User: []uint64{0x10}, Weight: 1},

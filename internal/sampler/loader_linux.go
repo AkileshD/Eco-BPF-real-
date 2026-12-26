@@ -22,11 +22,13 @@ const stackDepth = 127
 const maxFreqHz = 10000
 
 type linuxSampler struct {
-	objs  bpf.SamplerObjects
-	fds   []int // one perf event per CPU, same order as cpus
-	cpus  []int
-	event Event
-	prev  []CPUStats // running totals at the previous Read, same order as cpus
+	loaded                *ebpf.Collection
+	counts, stacks, stats *ebpf.Map
+	requests              *requestReader // nil without Config.Requests
+	fds                   []int          // one perf event per CPU, same order as cpus
+	cpus                  []int
+	event                 Event
+	prev                  []CPUStats // running totals at the previous Read, same order as cpus
 }
 
 // Open loads the eBPF program and attaches it to a sampling perf event on every online
@@ -53,21 +55,49 @@ func Open(cfg Config) (Sampler, error) {
 	}
 
 	s := &linuxSampler{cpus: cpus, prev: make([]CPUStats, len(cpus))}
-	if err := bpf.LoadSamplerObjects(&s.objs, nil); err != nil {
+	program := "on_sample"
+	if cfg.Requests {
+		program = "on_sample_requests"
+	}
+	if s.loaded, err = load(program, cfg.Requests); err != nil {
 		return nil, fmt.Errorf("sampler: load eBPF program (run as root): %w", err)
+	}
+	s.counts, s.stacks, s.stats = s.loaded.Maps["counts"], s.loaded.Maps["stacks"], s.loaded.Maps["stats"]
+	if cfg.Requests {
+		s.requests = newRequestReader(s.loaded, cfg.Warn)
 	}
 	s.event, s.fds, err = openEvents(cfg, cpus, freq)
 	if err != nil {
-		s.objs.Close()
+		s.loaded.Close()
 		return nil, err
 	}
 	for i, fd := range s.fds {
-		if err := attach(fd, s.objs.OnSample.FD()); err != nil {
+		if err := attach(fd, s.loaded.Programs[program].FD()); err != nil {
 			s.Close()
 			return nil, fmt.Errorf("sampler: attach to cpu %d: %w", cpus[i], err)
 		}
 	}
 	return s, nil
+}
+
+// load loads the program for the samples, and with requests what notes them. Without, that
+// part isn't loaded, so it costs nothing and can't fail.
+func load(program string, requests bool) (*ebpf.Collection, error) {
+	spec, err := bpf.LoadSampler()
+	if err != nil {
+		return nil, err
+	}
+	for name := range spec.Programs {
+		if name != program && !(requests && name == "on_request") {
+			delete(spec.Programs, name)
+		}
+	}
+	if !requests {
+		for _, name := range []string{"servers", "goroutines", "requests"} {
+			delete(spec.Maps, name)
+		}
+	}
+	return ebpf.NewCollection(spec)
 }
 
 // openEvents opens the requested event on every CPU. EventAuto tries cycles first and
@@ -150,7 +180,11 @@ func (s *linuxSampler) CPUs() []int  { return append([]int(nil), s.cpus...) }
 func (s *linuxSampler) Close() error {
 	closeAll(s.fds)
 	s.fds = nil
-	return s.objs.Close()
+	if s.requests != nil {
+		s.requests.close()
+	}
+	s.loaded.Close()
+	return nil
 }
 
 // Read drains the counts map, resolves its stack ids, clears the stack table and
@@ -164,10 +198,13 @@ func (s *linuxSampler) Read() (Batch, error) {
 	b.Records, b.MissingStacks = BuildRecords(keys, values, s.lookupStack)
 	// Clear after resolving. A sample that lands between drainCounts and here can lose
 	// its stack; it then shows up in the next Read's MissingStacks.
-	if err := clearMap(s.objs.Stacks); err != nil {
+	if err := clearMap(s.stacks); err != nil {
 		return Batch{}, err
 	}
-	b.CPUs, err = s.readStats()
+	if b.CPUs, err = s.readStats(); err != nil || s.requests == nil {
+		return b, err
+	}
+	b.Requests, err = s.requests.read(b.Records)
 	return b, err
 }
 
@@ -177,7 +214,7 @@ func (s *linuxSampler) drainCounts() ([]RawKey, []RawValue, error) {
 	var listed []bpf.SamplerSampleKey
 	var next bpf.SamplerSampleKey
 	var v bpf.SamplerSampleValue
-	it := s.objs.Counts.Iterate()
+	it := s.counts.Iterate()
 	for it.Next(&next, &v) {
 		listed = append(listed, next)
 	}
@@ -187,10 +224,10 @@ func (s *linuxSampler) drainCounts() ([]RawKey, []RawValue, error) {
 	keys := make([]RawKey, 0, len(listed))
 	values := make([]RawValue, 0, len(listed))
 	for _, k := range listed {
-		err := s.objs.Counts.LookupAndDelete(&k, &v)
+		err := s.counts.LookupAndDelete(&k, &v)
 		if errors.Is(err, ebpf.ErrNotSupported) { // hash LookupAndDelete needs 5.14+
-			if err = s.objs.Counts.Lookup(&k, &v); err == nil {
-				err = s.objs.Counts.Delete(&k)
+			if err = s.counts.Lookup(&k, &v); err == nil {
+				err = s.counts.Delete(&k)
 			}
 		}
 		if errors.Is(err, ebpf.ErrKeyNotExist) {
@@ -201,7 +238,7 @@ func (s *linuxSampler) drainCounts() ([]RawKey, []RawValue, error) {
 		}
 		keys = append(keys, RawKey{
 			PID: k.Pid, TGID: k.Tgid, CgroupID: k.CgroupId,
-			UserStackID: k.UserStackId, KernStackID: k.KernStackId,
+			UserStackID: k.UserStackId, KernStackID: k.KernStackId, Tag: k.Tag,
 		})
 		values = append(values, RawValue{Cycles: v.Cycles, Samples: v.Samples})
 	}
@@ -210,7 +247,7 @@ func (s *linuxSampler) drainCounts() ([]RawKey, []RawValue, error) {
 
 func (s *linuxSampler) lookupStack(id int32) ([]uint64, bool) {
 	var frames [stackDepth]uint64
-	if err := s.objs.Stacks.Lookup(uint32(id), &frames); err != nil {
+	if err := s.stacks.Lookup(uint32(id), &frames); err != nil {
 		return nil, false
 	}
 	return append([]uint64(nil), TrimStack(frames[:])...), true
@@ -243,7 +280,7 @@ func clearMap(m *ebpf.Map) error {
 // readStats reads the per-CPU running totals and returns the change since last time.
 func (s *linuxSampler) readStats() ([]CPUStats, error) {
 	var vals []bpf.SamplerCpuStats // one per possible CPU
-	if err := s.objs.Stats.Lookup(uint32(0), &vals); err != nil {
+	if err := s.stats.Lookup(uint32(0), &vals); err != nil {
 		return nil, fmt.Errorf("sampler: read cpu stats: %w", err)
 	}
 	out := make([]CPUStats, len(s.cpus))

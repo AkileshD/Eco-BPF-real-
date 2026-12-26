@@ -22,6 +22,9 @@ type Sample struct {
 	// Count is how many samples that was. It says how sure the split is (package chance). 0 if
 	// it is not known.
 	Count uint64
+	// Tag is the web request it worked for (package gohttp), or 0 if that is not known. It
+	// changes nothing about the split.
+	Tag uint32
 }
 
 // Interval is one attribution window: the package energy used between Start and End
@@ -82,6 +85,7 @@ type Report struct {
 	Stacks    []StackEnergy    // folded stacks, sorted by EnergyUJ descending
 	Processes []ProcessEnergy  // sorted by EnergyUJ descending
 	Cgroups   []CgroupEnergy   // sorted by EnergyUJ descending
+	Requests  []RequestEnergy  // sorted by EnergyUJ descending; the rest of a process has no tag
 }
 
 // Margin is the ± of a part of the energy that was split, in µJ.
@@ -121,6 +125,14 @@ type ProcessEnergy struct {
 	CgroupID uint64 // where it ran; the one with the most weight if it was moved meanwhile
 	EnergyUJ float64
 	Weight   uint64
+	Basis    chance.Basis
+}
+
+// RequestEnergy is the estimated energy of one kind of request to one web server.
+type RequestEnergy struct {
+	TGID     uint32
+	Tag      uint32
+	EnergyUJ float64
 	Basis    chance.Basis
 }
 

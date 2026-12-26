@@ -7,6 +7,9 @@
 // counters of its key: (thread, process, cgroup, user stack, kernel stack). Userspace
 // reads and clears them once per attribution interval.
 //
+// With `serve -requests`, a second program notes which request each goroutine of a Go web
+// server works for, and the samples carry it: see "Requests" below.
+//
 // Build: `go generate ./internal/bpf` (bpf2go, Linux + clang only). See gen.go.
 
 // The pinned 6.19 vmlinux.h has a few anonymous struct members (the kernel builds with
@@ -16,6 +19,7 @@
 #include "vmlinux.h"
 #pragma clang diagnostic pop
 #include <bpf/bpf_helpers.h>
+#include <bpf/bpf_core_read.h>
 
 // Deepest stack bpf_get_stackid stores (the kernel's default perf_event_max_stack).
 #define MAX_STACK_DEPTH 127
@@ -33,6 +37,8 @@ struct sample_key {
 	__u64 cgroup_id;      // cgroup v2 id of the thread
 	__s32 user_stack_id;  // id in `stacks`, or a negative errno
 	__s32 kern_stack_id;  // id in `stacks`, or a negative errno
+	__u32 tag;            // the request, a key of `requests`; 0 = not known
+	__u32 zero;           // always 0: two equal keys must not differ in unused bytes
 };
 
 // What a key adds up. The cycles split the energy; the number of samples says how sure
@@ -72,18 +78,18 @@ struct {
 	__type(value, struct cpu_stats);
 } stats SEC(".maps");
 
-SEC("perf_event")
-int on_sample(struct bpf_perf_event_data *ctx)
+// sample counts one sample for the running thread. tag says which request it served.
+static __always_inline int sample(struct bpf_perf_event_data *ctx, __u32 tgid, __u32 tag)
 {
 	__u32 zero = 0;
 	struct cpu_stats *st = bpf_map_lookup_elem(&stats, &zero);
 	if (!st)
 		return 0; // cannot happen for an array map; keeps the verifier happy
 
-	__u64 id = bpf_get_current_pid_tgid();
 	struct sample_key key = {};
-	key.pid = (__u32)id;
-	key.tgid = id >> 32;
+	key.pid = (__u32)bpf_get_current_pid_tgid();
+	key.tgid = tgid;
+	key.tag = tag;
 	if (key.pid == 0) { // the idle task: no work to attribute
 		st->idle++;
 		return 0;
@@ -113,6 +119,249 @@ int on_sample(struct bpf_perf_event_data *ctx)
 	// increments on this CPU's slot are safe.
 	st->samples++;
 	st->weight += one.cycles;
+	return 0;
+}
+
+SEC("perf_event")
+int on_sample(struct bpf_perf_event_data *ctx)
+{
+	return sample(ctx, bpf_get_current_pid_tgid() >> 32, 0);
+}
+
+// ---- Requests (serve -requests) ----
+//
+// Every request of every Go web server passes through one function,
+// net/http.serverHandler.ServeHTTP. on_request runs at its start: it reads the request's
+// method, host and path, and notes them for the goroutine that runs it. When a sample
+// comes, on_sample_requests looks up which goroutine it interrupted.
+//
+// Both only read the server's memory. No header, query string or body is read, and parts
+// of the path that look like a number or a secret are cut out here already.
+
+#define MAX_SERVERS 1024
+#define MAX_GOROUTINES 16384
+#define MAX_REQUESTS 1024   // different (server, method, host, path) per interval
+#define TAG_OTHER 1         // the tag of a request that did not fit into `requests`
+#define METHOD_LEN 8
+#define HOST_LEN 64
+#define PATH_LEN 128        // a power of 2; longer paths are cut
+#define ID '#'              // stands for a cut-out part; shown as {id}
+
+// Where things are in the memory of one Go server. This differs from one Go version to
+// the next, so userspace finds out (internal/gohttp).
+struct go_server {
+	__u32 number;       // one for each process; a tgid can be used again
+	__s32 tls;          // the pointer to g, the running goroutine, from the FS register on
+	__u32 thread;       // g.m: the thread it runs on
+	__u32 curg;         // m.curg: that thread's goroutine, also while it runs the Go runtime
+	__u32 goid;         // g.goid: the goroutine's number, never used twice
+	__u32 parent;       // g.parentGoid: the number of the one that started it; 0 = none here
+};
+
+struct goroutine {
+	__u64 goid;
+	__u32 server;       // go_server.number
+	__u32 zero;
+};
+
+struct serving {
+	__u64 req;          // address of the *http.Request
+	__u32 tag;
+	__u32 connection;   // 1 = an HTTP/2 connection; tag is its newest request
+};
+
+struct web_request { // `struct request` is the kernel's own
+	__u64 count;        // requests since userspace read this last
+	__u32 tgid;
+	__u32 zero;
+	char method[METHOD_LEN];
+	char host[HOST_LEN];
+	char path[PATH_LEN];
+};
+
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, MAX_SERVERS);
+	__type(key, __u32); // tgid
+	__type(value, struct go_server);
+} servers SEC(".maps");
+
+// Nobody tells us when a goroutine ends, so this drops the ones not used for longest.
+struct {
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
+	__uint(max_entries, MAX_GOROUTINES);
+	__type(key, struct goroutine);
+	__type(value, struct serving);
+} goroutines SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, MAX_REQUESTS);
+	__type(key, __u32); // tag: a hash of the request without its count
+	__type(value, struct web_request);
+} requests SEC(".maps");
+
+typedef __u64 __attribute__((__may_alias__)) any_word; // 8 bytes of anything
+
+// read_word reads 8 bytes of the running program. What can't be read is 0.
+static __always_inline __u64 read_word(__u64 at)
+{
+	__u64 v = 0;
+	bpf_probe_read_user(&v, sizeof(v), (void *)at);
+	return v;
+}
+
+// running_goroutine finds the g of the current thread's goroutine. While a thread runs the Go
+// runtime on its own stack, its register points to a helper without a number, so this goes
+// through m.curg, which stays the same. Without a goroutine, all that is read from it is 0.
+static __always_inline __u64 running_goroutine(const struct go_server *s)
+{
+	struct task_struct *task = (struct task_struct *)bpf_get_current_task();
+	__u64 g = read_word(BPF_CORE_READ(task, thread.fsbase) + s->tls);
+	return read_word(read_word(g + s->thread) + s->curg);
+}
+
+// parent_of is the number of the goroutine that started g, or 0 if that is not known.
+static __always_inline __u64 parent_of(const struct go_server *s, __u64 g)
+{
+	return s->parent ? read_word(g + s->parent) : 0;
+}
+
+SEC("perf_event")
+int on_sample_requests(struct bpf_perf_event_data *ctx)
+{
+	__u32 tgid = bpf_get_current_pid_tgid() >> 32, tag = 0;
+	struct go_server *s = bpf_map_lookup_elem(&servers, &tgid);
+	if (s) {
+		__u64 g = running_goroutine(s);
+		struct goroutine key = { .goid = read_word(g + s->goid), .server = s->number };
+		struct serving *r = bpf_map_lookup_elem(&goroutines, &key);
+		if (r) {
+			tag = r->tag;
+		} else { // it may be a helper of an HTTP/2 connection, such as the one that encrypts
+			key.goid = parent_of(s, g);
+			r = bpf_map_lookup_elem(&goroutines, &key);
+			if (r && r->connection)
+				tag = r->tag;
+		}
+	}
+	return sample(ctx, tgid, tag);
+}
+
+// The verifier follows every branch, and a loop over 128 characters behind (or with) a few of
+// them has too many ways through. So there are none from here to the end of clean_path: a
+// comparison is a number, 0 or 1, and pick multiplies with it. (With masks of all bits or none
+// instead, newer kernels look at both cases separately, which is the same as a branch.)
+#ifndef barrier_var // older libbpf
+#define barrier_var(var) asm volatile("" : "+r"(var))
+#endif
+static __always_inline __u64 is_less(__u64 a, __u64 b) // for numbers below 2^63
+{
+	__u64 less = a - b;
+	barrier_var(less); // or the compiler finds out what this is, and makes a branch of it
+	less >>= 63;
+	barrier_var(less);
+	return less;
+}
+static __always_inline __u64 is_equal(__u64 a, __u64 b) { return is_less(a ^ b, 1); }
+
+// pick is yes ? a : b.
+static __always_inline __u64 pick(__u64 yes, __u64 a, __u64 b) { return yes * a + (1 - yes) * b; }
+
+// read_string copies a Go string, which is an address and a length, into size bytes; size is
+// a power of 2. The last one stays 0. If the string is longer, a * ends it.
+static __always_inline void read_string(char *to, __u32 size, __u64 at)
+{
+	__u64 length = read_word(at + 8), longer = is_less(size - 1, length);
+	__u64 n = pick(longer, size - 1, length) & (size - 1); // the & is for the verifier
+	bpf_probe_read_user(to, n, (void *)read_word(at));
+	to[size - 2] = pick(longer, '*', to[size - 2]);
+}
+
+// clean_path cuts out the parts of a path that name one person, order or secret. A part
+// becomes ID if it has only digits, at least 3 digits, or more than 32 characters. The result
+// is never longer, so it is written over the path while that is read.
+static __always_inline void clean_path(char *path)
+{
+	__u64 out = 0;                // where the next character goes
+	__u64 part = 0;               // where the current part starts
+	__u64 digits = 0, length = 0; // of the current part
+	for (int i = 0; i < PATH_LEN; i++) {
+		__u64 c = (__u8)path[i];
+		__u64 ends = is_equal(c, '/') | is_equal(c, 0);
+		__u64 cut = ends & (is_less(2, digits) | is_less(32, length) | (is_equal(digits, length) & is_less(0, digits)));
+
+		// To cut a part out, put ID where it began, and go on right after that.
+		char *first = &path[part & (PATH_LEN - 1)];
+		*first = pick(cut, ID, *first);
+		out = pick(cut, part + 1, out);
+		path[out & (PATH_LEN - 1)] = c;
+		out += 1 - is_equal(c, 0);
+
+		part = pick(ends, out, part);
+		digits = pick(ends, 0, digits + is_less((c - '0') & 0xff, 10));
+		length = pick(ends, 0, length + 1);
+	}
+	for (int i = 0; i < PATH_LEN; i++)
+		path[i] *= is_less(i, out); // clears what is left behind the end
+}
+
+SEC("uprobe")
+int on_request(struct pt_regs *ctx)
+{
+	__u32 tgid = bpf_get_current_pid_tgid() >> 32;
+	struct go_server *s = bpf_map_lookup_elem(&servers, &tgid);
+	if (!s)
+		return 0;
+	__u64 g = running_goroutine(s);
+	struct goroutine key = { .goid = read_word(g + s->goid), .server = s->number };
+	if (!key.goid)
+		return 0;
+
+	// func (sh serverHandler) ServeHTTP(rw ResponseWriter, req *Request): Go passes sh in
+	// AX, rw in BX and CX, and req in DI.
+	__u64 req = ctx->di;
+	// net/http.Request: Method at 0, URL at 16, ProtoMajor at 40, Host at 128.
+	// net/url.URL: Path at 56. The same since Go 1.8; a test checks it.
+	struct web_request r = { .count = 1, .tgid = tgid };
+	read_string(r.method, METHOD_LEN, req);
+	read_string(r.host, HOST_LEN, req + 128);
+	read_string(r.path, PATH_LEN, read_word(req + 16) + 56);
+	clean_path(r.path);
+
+	// The tag is a hash (FNV-1a) of everything but the count.
+	__u64 hash = 0xcbf29ce484222325;
+	any_word *word = (any_word *)&r;
+	for (int i = 1; i < sizeof(r) / 8; i++)
+		hash = (hash ^ word[i]) * 0x100000001b3;
+	__u32 tag = hash ^ (hash >> 32);
+	if (tag <= TAG_OTHER)
+		tag = TAG_OTHER + 1;
+
+	// Go starts a function again after it has made its stack larger. That is the same request.
+	struct serving *before = bpf_map_lookup_elem(&goroutines, &key);
+	if (before && before->req == req && before->tag == tag)
+		return 0;
+
+	struct web_request *known = bpf_map_lookup_elem(&requests, &tag);
+	if (!known && bpf_map_update_elem(&requests, &tag, &r, BPF_NOEXIST) != 0) {
+		known = bpf_map_lookup_elem(&requests, &tag); // another CPU may have been faster
+		if (!known)
+			tag = TAG_OTHER;
+	}
+	if (known)
+		__sync_fetch_and_add(&known->count, 1);
+
+	struct serving now = { .req = req, .tag = tag };
+	bpf_map_update_elem(&goroutines, &key, &now, BPF_ANY);
+	key.goid = parent_of(s, g);
+	if (key.goid && read_word(req + 40) == 2) {
+		// HTTP/2 runs each request in its own goroutine. The one that started it holds the
+		// connection: it, and helpers it starts, read, encrypt and send for all of them.
+		now.req = 0;
+		now.connection = 1;
+		bpf_map_update_elem(&goroutines, &key, &now, BPF_ANY);
+	}
 	return 0;
 }
 

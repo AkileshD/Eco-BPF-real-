@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
+	"github.com/AkileshD/Eco-BPF-real-/internal/gohttp"
 )
 
 // ErrUnsupported means this OS or architecture cannot run the eBPF sampler.
@@ -62,6 +63,9 @@ const DefaultFreqHz = 99
 type Config struct {
 	FreqHz int   // samples per second per CPU; 0 means DefaultFreqHz
 	Event  Event // EventAuto unless forced by a flag
+	// Requests tells the requests of Go web servers apart. It puts a probe into every
+	// running program with Go's net/http.
+	Requests bool
 	// Warn receives non-fatal problems, such as the cycles → cpu-clock fallback.
 	// nil drops them.
 	Warn func(msg string)
@@ -104,6 +108,9 @@ type Batch struct {
 	// MissingStacks counts stack ids that were in a key but not in the stack table any
 	// more (cleared between the sample and the read). Those frames come back empty.
 	MissingStacks int
+	// Requests are the requests that the samples' tags mean, and those that began without
+	// getting a sample. Only with Config.Requests.
+	Requests []gohttp.Request
 }
 
 // Samples returns the batch's samples, ready for an attrib.Interval.
@@ -120,6 +127,7 @@ type RawKey struct {
 	PID, TGID                uint32
 	CgroupID                 uint64
 	UserStackID, KernStackID int32
+	Tag                      uint32
 }
 
 // RawValue mirrors the eBPF struct sample_value: what one key has added up.
@@ -159,6 +167,7 @@ func BuildRecords(keys []RawKey, values []RawValue, lookup StackLookup) ([]Recor
 				Kernel: resolve(k.KernStackID),
 				Weight: values[i].Cycles,
 				Count:  values[i].Samples,
+				Tag:    k.Tag,
 			},
 			UserStackID: k.UserStackID,
 			KernStackID: k.KernStackID,
