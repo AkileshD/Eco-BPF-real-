@@ -33,11 +33,11 @@ To see what the other machine is doing, `git pull` and read its `state/<machine>
 The December review is done. Its target was the demo app under load with a live table + flamegraph of joules per function and per endpoint.
 
 ## Status snapshot (2026-12-26, Mac)
-- **The Mac has built everything on the road that needs no answer from the owner:** S16, S17, S20, S22, S24, S28–S32, S36, S39 and the script of S37. CI is green, and `make check` passes with the host Go and go1.25.0. All of it was tried in the cloud with **mock watts** only.
+- **The Mac has built everything on the road that needs no answer from the owner:** S16, S17, S20, S22, S24, S28–S32, S36, S39, S47 (the new dashboard) and the script of S37. CI is green, and `make check` passes with the host Go and go1.25.0. All of it was tried in the cloud with **mock watts** only.
 - **No Victus result is in this repo.** Nothing is ticked in `state/victus.md` and there is no `victus/results/` folder, so nothing here counts as hardware evidence yet. The paper's draft quotes numbers from the Victus; committing the raw logs behind them is the first open item. S12's check on real stacks (V14) is part of that.
-- **Next sessions:** Victus: S14, then S15, then V17–V29 (what each one needs: `state/mac.md` → "Notes for the Victus"). V28 records for 3 days, so start it early. Mac: S47, build the picked mockup (A, "Energy flows into code"). Not started.
-- **Dashboard:** no mockups and no code until the owner says so (PLAN.md → "Dashboard direction"). The Advisor tab explains On Campus's versions from fixed rules (M5.8). The Advisor with a language model is not built and waits with the dashboard.
-- **If the Victus is not available for a review:** demo on the Mac with `ecobpf serve -mock-watts 15 -idle-watts 5` + On Campus + loadgen. Everything works except real joules for On Campus (the mock agent samples a made-up workload), so say so on the slide.
+- **Next sessions:** Victus: S14, then S15, then V17–V30 (what each one needs: `state/mac.md` → "Notes for the Victus"). V28 records for 3 days, so start it early. Mac: nothing that needs no answer from the owner (PLAN.md → "Waiting for the owner").
+- **Dashboard:** new since S47 (the owner's pick, "Energy flows into code"; PLAN.md → "Dashboard direction"; pictures: `docs/screenshots/s47/`). It has seen real functions only with mock watts, V30 checks it on the Victus. The hints about better versions come from fixed rules; the Advisor with a language model (S40) is not built.
+- **If the Victus is not available for a review:** demo on the Mac with `ecobpf serve -mock-watts 15.6 -idle-watts 3.6 -mock-workload campus -history history` + On Campus + loadgen (README). The server in the dashboard is made up and does not follow what you switch in the Staff Room, so say so on the slide.
 
 ## Open items
 - [ ] **Commit the Victus results behind the paper (S14).** The draft quotes attribution against perf, power against turbostat, the races, the overhead and the endpoints, but none of the raw logs is in this repo. V16 leaves some raw data only in `/tmp`, so copy it before the Victus is rebooted.
