@@ -919,13 +919,44 @@ def cmd_blame(out):
     return v
 
 
+# ---- V30: the dashboard ----
+
+def cmd_dashboard(out):
+    """What the dashboard asks for: every answer is there, quick and small, and the flow adds up."""
+    v = Verdict()
+    rows = [l.split(" ", 3) for l in read(out + "/v30-answers.txt").splitlines()]
+    if not v.need(len(rows) == 6 and all(r[0] == "200" for r in rows), "an answer is missing: %s" % [r[3] for r in rows if r[0] != "200"]):
+        return v
+    for _, seconds, size, what in rows:
+        if float(seconds) > 0.5 or int(size) > 5e6:
+            v.check("/%s took %.2f s for %.1f MB" % (what, float(seconds), int(size) / 1e6))
+    flow = load(out + "/v30-1.json") or {}
+    programs, w = flow.get("programs", []), flow.get("window", {})
+    total = sum(p["energy_j"] for p in programs)
+    v.need(near(total, w.get("shown_j", -1)), "the programs add up to %.4f J, shown is %.4f J" % (total, w.get("shown_j", 0)))
+    for p in programs:
+        steps = sum(s["energy_j"] for s in p["steps"])
+        v.need(steps <= p["energy_j"] * (1 + 1e-6), "%s: its steps have %.4f J, it has only %.4f J" % (p["comm"], steps, p["energy_j"]))
+    campus = next((p for p in programs if p["comm"] == "oncampus"), {"steps": [], "energy_j": 0})
+    requests = [s for s in campus["steps"] if s["kind"] == "request"]
+    v.need(any(s["name"].endswith("web.(*Server).search") for s in requests), "On Campus has no search requests in /flow: %s" % [s["name"] for s in campus["steps"]][:5])
+    pages = read(out + "/v30-pages.txt").strip()
+    if pages != "no node":
+        v.need(pages.endswith("pages ok"), "the pages: " + pages[-300:])
+    lanes = (load(out + "/v30-lanes.json") or {}).get("slots", {})
+    v.need(max(lanes.get("search", [0])) > 0, "the Staff Room has no watts for the search")
+    v.check("now look at it in a browser: victus/tasks/V30-dashboard.md")
+    v.note("%s; the biggest request: %s" % (pages.splitlines()[-1] if pages else "no pages", ", ".join("%s %.2f W" % (s["name"].split("/")[-1], s["energy_j"] / w["seconds"]) for s in requests[:1])))
+    return v
+
+
 COMMANDS = {
     "doctor": cmd_doctor, "power": cmd_power, "calibrate": cmd_calibrate, "sampler": cmd_sampler, "top": cmd_top,
     "energy": cmd_energy, "frames": cmd_frames, "serve": cmd_serve, "race": cmd_race, "loadgen": cmd_loadgen,
     "config": cmd_config, "endpoints": cmd_endpoints, "caddy": cmd_caddy, "install": cmd_install, "compare": cmd_compare,
     "ghosts": cmd_ghosts, "served": cmd_served, "cheaper": cmd_cheaper, "predictions": cmd_predictions,
     "predicted": cmd_predicted, "whatif-table": cmd_whatif_table, "whatif": cmd_whatif, "names": cmd_names,
-    "lab": cmd_lab, "services": cmd_services, "metrics": cmd_metrics, "blame": cmd_blame,
+    "lab": cmd_lab, "services": cmd_services, "metrics": cmd_metrics, "blame": cmd_blame, "dashboard": cmd_dashboard,
 }
 
 

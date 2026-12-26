@@ -91,7 +91,7 @@
     if (oc && oc.comm && p.comm === oc.comm) return oc.app || p.comm;
     if (p.comm === "[kernel]") return "Kernel threads";
     if (p.comm === "ecobpf") return "EcoBPF itself";
-    return p.comm || "no name";
+    return p.comm && p.comm !== "?" ? p.comm : "Ended too soon to name"; // it was gone before the agent could ask
   }
 
   // step names a piece of the energy flow (see flow.js).

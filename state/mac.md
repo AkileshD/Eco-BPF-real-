@@ -2,11 +2,11 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S47, the new dashboard (mockup A, "Energy flows into code"): first what the API is missing, then the pages, then the Staff Room in the same look
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: none
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `web/`, `internal/flow/` (new), `internal/api/`, `internal/export/`, `cmd/ecobpf/serve.go`, `cmd/ecobpf/mock*.go`, `demo/app/web/`, `docs/screenshots/`
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: none
 
-**Next session (Mac):** S47, build mockup A, "Energy flows into code" (the owner's pick of 2026-12-26; last Done entry). Not started. Everything else waits for an answer: the owner's in `docs/sampler-proposal.md` (S27) for S34, S35 and S41–S43, the model for S40, the runner for S38, S31's Grafana page, and the terminal view (S19, S21).
+**Next session (Mac):** nothing on the road is left for the Mac that needs no answer. Waiting for the owner: `docs/sampler-proposal.md` (S27) for S34, S35 and S41–S43, the model for S40, the runner for S38, the second machine for S45, S31's Grafana page, the terminal view (S19, S21), a public download and image, and the font file of S47. S44 needs data from the Victus.
 
 **Notes for the Victus (2026-12-23):** your next sessions are S14 and S15 (PLAN.md → "Road to 2027-02-19"). 13 sessions there run on the Victus before 2027-02-13, about two a week.
 1. **Before the next reboot,** copy V16's raw data out of `/tmp`: `bl*.json`, `bl*.perf`, `p2.json`, `p2.turbo`, `p2.err`. V16 saves only the summaries of P1 and P2 in `victus/results/`.
@@ -24,8 +24,9 @@
 13. **V27 (new, from S32):** the agent itself in a container, on real joules: `make image DOCKER="sudo podman"`, then `sudo scripts/victus.sh V27` (under a minute, no Kubernetes needed).
 14. **V28 (new, from S36), start it early:** it has to record for 3 days next to everything else: `sudo bin/ecobpf install` with this version, then use the laptop as usual. After that, `ecobpf odd` and a hidden busyloop (30 minutes). The task file has the commands.
 15. **V29 (new, from S37): this is S37 itself**, so its result belongs in the paper. `sudo env "PATH=$PATH" scripts/victus.sh V29` (about 17 minutes, leave the laptop alone), then a real range from this repo's history.
+16. **V30 (new, from S47):** the new dashboard on real joules: `sudo env "PATH=$PATH" scripts/victus.sh V30` (about 2 minutes), then look at it in a browser and on the projector (11 steps in the task file). It replaces V10, V13, steps 2 to 5 and 7 of V15 and the `#processes` step of V14, because those pages are gone.
 
-The tasks themselves: `scripts/victus.sh` does V1–V9, V11, V12 and V14 in one go (VICTUS.md §0 and §4). V10, V13 and V15 need a browser. V16 (every number the paper needs, 5 repetitions each) runs after V3, V5, V6, V9, V12 and V14 pass. It changes no code; the paper is changed to match the numbers, never the reverse.
+The tasks themselves: `scripts/victus.sh` does V1–V9, V11, V12 and V14 in one go (VICTUS.md §0 and §4). V30 (instead of V10 and V13) and V15 need a browser. V16 (every number the paper needs, 5 repetitions each) runs after V3, V5, V6, V9, V12 and V14 pass. It changes no code; the paper is changed to match the numbers, never the reverse.
 
 ## Done (Mac), oldest first
 _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16, Mac):**`._
@@ -358,3 +359,13 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - **The font** is IBM Plex Sans (SIL Open Font License), a new file in the binary. The owner was told that the pick covers it.
   - **For S47:** build from the screens on the canvas. The scripts that drew them are only in a temporary folder on the Mac and may be gone after a restart.
   - On Campus's student pages stay a plain college site on purpose: it is the patient, not the tool. The Staff Room gets the picked look.
+- **S47 (2026-12-26, Mac):** The new dashboard, mockup A "Energy flows into code", and the Staff Room in the same look. Pictures (mock watts): `docs/screenshots/s47/`.
+  - **Pages:** Now, What if, Function, Outside requests, History, Compare (two times, two versions, commits), Programs, Stacks, Functions, How sure, Present. Where everything from the old tabs went: PLAN.md → "Dashboard direction".
+  - **How it is built:** plain JavaScript, no framework. Every page is a function from data to a picture (`web/static/page-*.js`), `view.js` changes only what differs on the screen, and `app.js` is the only file that asks the agent. So node can draw every page in a test (`web/pages_test.js`).
+  - **Added to `/api/v1`**, nothing changed or removed: `/flow` (program → request → function → where it burns), `/spikes`, `/odd`, and `points=` and `function=` for `/functions`. On Campus got `GET /staff-room/api/lanes`: watts per feature for the last five minutes.
+  - **`ecobpf serve -mock-workload campus`** is a made-up college server with a made-up past of two days. It is for demos and pictures on the Mac, and every page says "Mock watts".
+  - **Staff Room:** Versions, Traffic and Settings. The headline names the feature that could use less. The student pages stay a plain college site.
+  - **Checked:** 20 tests of the logic, 105 drawn pages (three widths, also without On Campus, without a history and with the agent gone), every button of the dashboard and the Staff Room clicked in a browser, and browser passes at 390, 768, 1024, 1440 and 1920 px in both themes until nothing was found. `make check` passes with both Go versions.
+  - **In the cloud** (Ubuntu 22.04 and 24.04, real functions, mock watts): V30 ran through and every page could be drawn. The slowest answer took 10 ms, the biggest had 0.3 MB. Real data also showed sentences that read wrong ("1 minutes", a program called "?", empty pages); they are fixed.
+  - **Different from the mockup:** IBM Plex Sans is not in the binary yet, because the owner has to say yes to the file first. Until then the computer's own sans-serif is used. A race in the Staff Room is one run per version, so its page says that one run can't rule out chance.
+  - **Not checked:** real watts, a projector, other people's eyes → V30.

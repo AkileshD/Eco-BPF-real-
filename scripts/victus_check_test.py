@@ -349,6 +349,25 @@ class CheckTest(unittest.TestCase):
         self.f.put("v26-after.txt", "")
         self.assertResult(vc.cmd_metrics(self.f.dir), "FAIL", "no metrics")
 
+    def test_dashboard(self):
+        def answer(energy=8, name="x/demo/app/web.(*Server).search", took="0.010", pages="#now\nbusy\npages_test.js: 105 pages ok", code="200", lane=0.7):
+            step = {"name": name, "kind": "request", "energy_j": 5, "steps": []}
+            self.f.put("v30-1.json", json.dumps({"window": {"shown_j": 10, "seconds": 10}, "programs": [{"comm": "oncampus", "energy_j": energy, "steps": [step]}, {"comm": "bash", "energy_j": 2, "steps": []}]}))
+            self.f.put("v30-answers.txt", "".join("%s %s 20000 q%d?window=10s\n" % (code, took, i) for i in range(6)))
+            self.f.put("v30-pages.txt", pages + "\n")
+            self.f.put("v30-lanes.json", json.dumps({"times": ["a", "b"], "slots": {"search": [0, lane]}}))
+            return vc.cmd_dashboard(self.f.dir)
+        self.assertResult(answer(), "CHECK", "look at it in a browser")
+        self.assertResult(answer(), "CHECK", "web.(*Server).search 0.50 W")
+        self.assertResult(answer(pages="no node"), "CHECK", "browser")
+        self.assertResult(answer(took="1.2"), "CHECK", "/q0?window=10s took 1.20 s")
+        self.assertResult(answer(energy=7), "FAIL", "add up to 9.0000 J")
+        self.assertResult(answer(energy=4), "FAIL", "it has only 4.0000 J")
+        self.assertResult(answer(name="web.(*Server).login"), "FAIL", "no search requests")
+        self.assertResult(answer(pages="AssertionError: #now has NaN"), "FAIL", "has NaN")
+        self.assertResult(answer(lane=0), "FAIL", "no watts for the search")
+        self.assertResult(answer(code="404"), "FAIL", "an answer is missing")
+
     def test_names(self):
         def answers(redis, postgres):
             for comm, rows in (("redis-server", redis), ("postgres", postgres)):

@@ -67,8 +67,14 @@
     const idle = c.idle.map(function (w, i) { return Math.min(w, total[i]); }), pw = d.s ? d.s.program.w : 0, mw = d.main ? d.main.w : 0;
     const others = under(c.program, pw).map(function (w, i) { return Math.max(w, idle[i]); }), rest = under(c.main, mw);
     const left = layer([0], 0)[0][0], floor = [[left, Y(0)], [x1, Y(0)]];
-    const most = total.indexOf(Math.max.apply(null, total)), peak = x(c.times[most]);
-    if (Y(total[most]) < 0) P.text(peak > 90 ? peak - 8 : peak + 8, 2, "up to " + watt(total[most]), { right: peak > 90, cls: "ink" }); // it is cut off
+    const most = total.indexOf(Math.max.apply(null, total));
+    if (Y(total[most]) < 0) { // the picture cuts it off, so its height stands beside it
+      let a = most, b = most;
+      while (a > 0 && Y(total[a - 1]) < 20) a--;
+      while (b < n - 1 && Y(total[b + 1]) < 20) b++;
+      const before = x(c.times[a]) > 90;
+      P.text(before ? x(c.times[a]) - 8 : x(c.times[b]) + 8, 2, "up to " + watt(total[most]), { right: before, cls: "ink" });
+    }
     P.area(layer(idle, now.idle), floor, "p3").area(layer(others, now.total - pw), layer(idle, now.idle), "p1");
     if (c.program) P.area(layer(rest, now.total - (c.main ? mw : 0)), layer(others, now.total - pw), "p2");
     if (c.main) P.area(layer(total, now.total), layer(rest, now.total - mw), "mark");
@@ -162,7 +168,8 @@
     P.line(past.line.concat([[end, g.top]]), { w: 1.75 }).line([[g.x0, g.top - 26], [g.x0, g.bottom]], { w: 1.75 });
     if (past.from) P.text(32, g.bottom + 10, W.clock(past.from));
     P.text(g.x0 + 12, g.bottom + 10, v.past ? W.clock(v.past.from) + " to " + W.clock(v.past.to) : "Now", { cls: "ink" });
-    const marks = v.past ? [] : v.swaps().filter(function (w) { return Date.parse(w.time) > past.from; }).map(function (w) { return { t: Date.parse(w.time), text: w.feature + " switched to " + w.to, short: "to " + w.to }; });
+    // Switches belong in the picture only if this On Campus is one of the programs in it.
+    const marks = v.past || !(v.oc && v.oc.comm) ? [] : v.swaps().filter(function (w) { return Date.parse(w.time) > past.from; }).map(function (w) { return { t: Date.parse(w.time), text: w.feature + " switched to " + w.to, short: "to " + w.to }; });
     if (d.since && !marks.some(function (m) { return Math.abs(m.t - d.since.t) < 5000; })) marks.push({ t: d.since.t, text: "", short: "" });
     let free = g.x0 - 8;
     marks.sort(function (a, b) { return b.t - a.t; }).forEach(function (m) {

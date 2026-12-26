@@ -24,14 +24,14 @@
         if (!f.intervals || !(f.total > 0)) return [facts, more];
         if (v.phone || w < 900) {
           const line = function (cls, name, value, note) { return h("p", { class: cls }, h("b", null, name), h("i", null, value), h("small", null, note)); };
-          return [h("div", { class: "steps" }, line("p2", v.mock ? "Made up (mock)" : "Read from the processor", total, readNote(v)), line("p3", "Idle", W.watts(f.idle), idleNote(hl)), line("p2", "Everything that runs", W.watts(f.active), "What is left without the idle power"),
+          return [h("div", { class: "steps" }, line("p2", v.mock ? "Made up (mock)" : "Read from the processor", total, readNote(v)), line("p3", "Idle", W.watts(f.idle), idleNote(hl)), line("p2", "Everything that runs", W.watts(f.active), leftNote(f)),
             main ? line("mark", W.step(main, v.oc), "about " + W.watts(main.w), shareNote(main.w, f)) : null), facts, more];
         }
         const right = w - 330, rib = clamp(0.072 * w, 60, 130), col = (right - 32 - 2 * rib) / 3, xb = 32 + col + rib, xc = xb + col + rib, top = 26, gap = 14, K = Math.min(420, height - 280) / f.total, P = new Picture(right + 6, top + f.total * K + gap + 34);
         const own = main ? main.w * K : 0, aH = f.active * K, yi = top + aH + gap, rest = aH - own, yo = top + own + gap;
         P.text(32, 0, "read").text(xb, 0, "read, minus idle").text(xc, 0, "estimated from samples");
         P.band(32, top, col, f.total * K, "p2", { name: v.mock ? "Made up (mock)" : "Read from the processor", value: total, on: true, note: readNote(v), key: "read" });
-        P.ribbon(32 + col, top, xb, top, aH, "p2").band(xb, top, col, aH, "p2", { name: "Everything that runs", value: W.watts(f.active), on: true, note: "What is left without the idle power", key: "active" });
+        P.ribbon(32 + col, top, xb, top, aH, "p2").band(xb, top, col, aH, "p2", { name: "Everything that runs", value: W.watts(f.active), on: true, note: leftNote(f), key: "active" });
         P.ribbon(32 + col, top + aH, xb, yi, f.idle * K, "p3").band(xb, yi, col, f.idle * K, "p3", { name: "Idle", value: W.watts(f.idle), on: true, note: idleNote(hl), key: "idle" });
         if (main) P.ribbon(xb + col, top, xc, top, own, "mark").band(xc, top, col, own, "mark", { name: W.step(main, v.oc), value: "about " + W.watts(main.w), on: true, note: shareNote(main.w, f), key: "main" });
         P.ribbon(xb + col, top + own, xc, yo, rest, "p1").band(xc, yo, col, rest, "p1", { name: main ? "Everything else" : "All programs", value: "about " + W.watts(f.active - (main ? main.w : 0)), note: W.percent(rest / (aH || 1)) + " of the cycles", key: "rest" });
@@ -43,6 +43,8 @@
   const readNote = function (v) { return v.mock ? "There is no counter here, so EcoBPF was told what to say (-mock-watts)." : "The processor counts the energy it uses. EcoBPF reads this counter in every interval (Intel RAPL)."; };
   const shareNote = function (w, f) { return W.percent(w / f.active) + " of the processor's cycles, so " + W.percent(w / f.active) + " of the " + W.watts(f.active) + " watts"; };
 
+  function leftNote(f) { return f.idle > 0 ? "What is left without the idle power" : "All of it, as long as the idle power is not known (ecobpf calibrate)"; }
+
   function idleNote(hl) {
     if (!(hl.idle_watts > 0)) return "Not known yet, so it counts as work. ecobpf calibrate finds it out";
     return /calibrat/.test(hl.idle_source) ? "Read while nothing ran, by ecobpf calibrate" : hl.idle_source === "-idle-watts" ? "Set by hand with -idle-watts" : "From " + hl.idle_source;
@@ -51,16 +53,16 @@
   // reading lists what the agent says about its own work.
   function reading(d, v) {
     const hl = d.health, s = hl.sampler, eco = d.flow.programs.find(function (p) { return p.comm === "ecobpf"; }), per = s && hl.interval_ms ? Math.round(s.cpu_samples * 1000 / hl.interval_ms) : 0;
-    const lost = s ? s.dropped + s.missing_stacks : 0;
+    const bare = s ? s.stack_errors + s.missing_stacks : 0, bad = s ? [s.dropped ? s.dropped + " lost" : "", bare ? bare + " without a stack" : ""].filter(Boolean) : [];
     return [
-      ["Samples", s ? per + " a second, " + (lost ? lost + " lost in the last interval" : "none lost") : "none yet"],
+      ["Samples", s ? per + " a second, " + (bad.length ? bad.join(" and ") + " in the last interval" : "none lost") : "none yet"],
       ["Counted in", (hl.event === "cycles" ? "processor cycles" : hl.event === "cpu-clock" ? "processor time, because this machine has no cycle counter" : hl.event) + ", on " + W.count(hl.cpus, "core")],
       ["Names found", d.flow.active > 0 ? "for " + W.percent(1 - d.lost / d.flow.active) + " of the energy" : "nothing ran"],
-      ["Adds up", d.window.invariant_ok ? "yes, all functions together are " + W.watts(d.flow.active - d.flow.unsplit) + " W" : "no. The parts differ from the total, please report this"],
+      ["Adds up", d.window.invariant_ok ? "yes, all functions together are " + W.watts(d.flow.active - d.flow.unsplit) + "\u00a0W" : "no. The parts differ from the total, please report this"],
       d.flow.unsplit > 0 ? ["Without samples", watt(d.flow.unsplit) + " that nobody can be named for"] : null,
       ["EcoBPF itself", eco ? "about " + watt(eco.w) : "too little to be seen"],
       ["Interval", "number " + hl.last_seq + ", every " + (hl.interval_ms / 1000) + " s, " + hl.freq_hz + " samples a second per core" + (hl.skipped ? ". " + hl.skipped + " were skipped" : "")],
-      ["Saved", hl.history ? hl.history.minutes + " minutes, " + Math.round(hl.history.used_bytes / 1048576) + " MB" + (hl.history.last_error ? ". " + hl.history.last_error : "") : "nothing, there is no history folder"],
+      ["Saved", hl.history ? W.span(hl.history.minutes * 60000) + ", " + (hl.history.used_bytes < 1048576 ? "less than 1" : Math.round(hl.history.used_bytes / 1048576)) + " MB" + (hl.history.last_error ? ". " + hl.history.last_error : "") : "nothing, there is no history folder"],
       hl.last_error ? ["Last problem", hl.last_error] : null,
     ].filter(Boolean);
   }

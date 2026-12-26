@@ -16,6 +16,7 @@
 #   sudo scripts/victus.sh V26         # the Prometheus page against the API (under a minute)
 #   sudo scripts/victus.sh V27         # the agent itself in a container (~1 min; needs `make image`)
 #   sudo env "PATH=$PATH" scripts/victus.sh V29   # energy git blame: ten commits, one wastes energy (~17 min; needs your Go)
+#   sudo scripts/victus.sh V30         # what the dashboard asks for, then look at it in a browser (~2 min)
 #   sudo scripts/victus.sh V2 V4       # any subset, in the order given
 #
 # Every command's output goes to victus/results/<UTC time>-<commit>/, plus summary.md:
@@ -577,9 +578,33 @@ V26() { # the Prometheus page: its counters against the API, twice
 	record V26 "$($CHECK metrics "$OUT")"
 }
 
-V10() { record V10 $'CHECK	needs a browser: victus/tasks/V10-dashboard.md'; }
-V13() { record V13 $'CHECK	needs a browser: victus/tasks/V13-overview-staffroom.md'; }
-V15() { record V15 $'CHECK	needs a browser: victus/tasks/V15-usability.md'; }
+V30() { # the dashboard: what it asks the API for, with On Campus under load, and all its pages drawn from that
+	local lg q n=0 saved
+	saved=$(mktemp -d) || { record V30 $'FAIL	mktemp failed'; return; }
+	start_bg v30-serve.txt bin/ecobpf serve -history "$saved" ${MW[@]+"${MW[@]}"}
+	SV=$LAST
+	wait_http "$API/health" || echo "ecobpf serve did not come up (see $OUT/v30-serve.txt)" >&2
+	oncampus_up v30-oncampus.txt
+	start_bg v30-loadgen.txt bin/loadgen -duration 90s -rate 40
+	lg=$LAST
+	sleep 75 # so that the history has a full minute
+	for q in 'flow?window=10s' 'functions?window=10s&n=0' 'functions?window=5m&points=300&n=40' 'flame?window=10s' 'processes?window=10s' 'intervals?since=0'; do
+		n=$((n + 1))
+		curl -s -o "$OUT/v30-$n.json" -w "%{http_code} %{time_total} %{size_download} $q\n" "$API/$q" >>"$OUT/v30-answers.txt"
+	done
+	if command -v node >/dev/null; then node web/pages_test.js "${API%/api/v1}" any >"$OUT/v30-pages.txt" 2>&1; else echo "no node" >"$OUT/v30-pages.txt"; fi
+	staffroom_login
+	curl -s -b "$JAR" "$U/staff-room/api/lanes" >"$OUT/v30-lanes.json"
+	rm -f "$JAR"
+	wait "$lg" 2>/dev/null
+	stop "$OC" "$SV"
+	rm -r "$saved"
+	record V30 "$($CHECK dashboard "$OUT")"
+}
+
+V10() { record V10 $'CHECK	that dashboard is gone, V30 checks the new one: victus/tasks/V30-dashboard.md'; }
+V13() { record V13 $'CHECK	that dashboard is gone, V30 checks the new one: victus/tasks/V30-dashboard.md'; }
+V15() { record V15 $'CHECK	needs a browser, only steps 1 and 6: victus/tasks/V15-usability.md (the rest is in V30)'; }
 
 worst() { # worst LINE...: FAIL > CHECK > PASS; notes joined
 	local r=PASS l notes=()
@@ -710,7 +735,7 @@ V22() { # the check: the same pairs at the same request rate, and what RAPL show
 }
 # ---- run ----
 for t in $TASKS; do
-	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 to V27, V29; V16 and V28 are done by hand)"
+	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 to V27, V29, V30; V16 and V28 are done by hand)"
 done
 {
 	echo "# Victus run $(date -u +%Y-%m-%dT%H:%M:%SZ), commit $COMMIT"

@@ -143,7 +143,7 @@ test("names", () => {
   const handlers = { "web.(*Server).collegeReport": "College report", "web.(*Server).search": "Search", "web.(*Server).checkIn-fm": "Check in", "web.New.func3": "New", "x/fileserver.(*FileServer).ServeHTTP": "File server", "x/reverseproxy.(*Handler).ServeHTTP": "reverseproxy", "web.(*API).getHTTPStatus": "Get HTTP status", "github.com/prometheus/client_golang/prometheus/promhttp.HandlerFor.func1": "promhttp" };
   for (const name in handlers) assert.equal(W.request(name), handlers[name]);
   const oc = campus(naive);
-  assert.deepEqual([{ comm: "oncampus" }, { comm: "[kernel]" }, { comm: "ecobpf" }, { comm: "" }].map((p) => W.program(p, oc)), ["On Campus", "Kernel threads", "EcoBPF itself", "no name"]);
+  assert.deepEqual([{ comm: "oncampus" }, { comm: "[kernel]" }, { comm: "ecobpf" }, { comm: "" }].map((p) => W.program(p, oc)), ["On Campus", "Kernel threads", "EcoBPF itself", "Ended too soon to name"]);
   assert.equal(W.program({ comm: "oncampus" }), "oncampus");
   assert.deepEqual([{ kind: "outside" }, { kind: "few", few: 3 }, { kind: "rest" }].map((s) => W.step(s)), ["Outside requests", "3 more", "The rest"]);
   assert.match(W.full({ kind: "function", name: PKG + "search.rankNaive", w: 5 }, 10), /demo\/app\/search\.rankNaive\nabout 5\.0 W, 50% of the processor's power/);
@@ -204,6 +204,8 @@ test("calls and boxes", () => {
   const top = F.callsOf(STACKS, "a", 2);
   assert.deepEqual([top.w, top.self], [3, 1]);
   assert.deepEqual(F.calls(top).map((c) => [c.name, c.w]), [["hot", 2], ["a", 1]]);
+  const ways = F.callsOf([["r", "one", "db"], ["r", "two", "db"], ["r", "three", "log"]].map((frames, i) => ({ pid: 1, comm: "x", frames: frames, energy_j: 3 - i })), "r", 1);
+  assert.deepEqual(F.calls(ways).map((c) => c.name), ["one", "two", "log"], "two ways to db");
   const got = F.stackBoxes(L.buildFlameTree(STACKS), [], 2, 0);
   near(got.total, 5);
   near(F.sum(got.boxes, (b) => b.self), 5, 1e-9);
@@ -220,7 +222,7 @@ test("curves", () => {
   assert.equal(c.i, 40);
   near(c.after - c.before, 5, 1e-6);
   assert.equal(F.change(times, low.concat(low)), null);
-  assert.equal(F.started(times, low.map(() => 0).concat(high)), times[39]);
+  assert.equal(F.started(times, low.map(() => 0).concat(high)), times[40]);
   assert.equal(F.started(times, low.concat(high)), null, "it ran before");
 });
 

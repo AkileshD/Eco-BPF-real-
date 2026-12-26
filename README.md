@@ -20,14 +20,20 @@ bin/oncampus &                             # demo college portal on http://127.0
 bin/loadgen -duration 5m &                 # fake students and a teacher
 ```
 
-Open `http://127.0.0.1:7070/`: Live (power now, what uses energy), Flamegraph, Functions, Processes (with joules per endpoint), Variants. On Campus's Staff Room (admin / admin, or click the crest 5 times) switches function versions and races them on joules per request.
+Open `http://127.0.0.1:7070/`. The first page follows the energy from the processor into programs, requests and functions, and says in one sentence which function uses the most:
+
+![The first page: the power of the last five minutes runs on into On Campus, its Search requests and search.rankNaive](docs/screenshots/s47/now.png)
+
+_A made-up server with mock watts. More pictures: `docs/screenshots/s47/`._
+
+The other pages: What if (drag a function's cost down and see the gap), History (what was unusual in the last day), Compare (two times, two versions or a range of commits), Programs, Stacks and Functions. `p` starts a presentation, `/` finds a function. On Campus's Staff Room (admin / admin, or click the crest 5 times) switches function versions and races them on joules per request.
 
 On a Mac (no eBPF, no RAPL), the same pages run on mock energy and a made-up workload:
 
 ```sh
 make dev                                   # binaries in $TMPDIR/ecobpf-dev (outside ~/Desktop)
 cd "$TMPDIR/ecobpf-dev"
-./ecobpf serve -mock-watts 15 -idle-watts 5 &   # a made-up workload, mock watts
+./ecobpf serve -mock-watts 15.6 -idle-watts 3.6 -mock-workload campus -history history &   # a made-up college server, mock watts
 ./oncampus & ./loadgen -duration 5m &
 ```
 

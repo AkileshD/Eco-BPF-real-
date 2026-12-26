@@ -3,10 +3,12 @@
 // go test ./cmd/ecobpf runs it with the made-up college server (-mock-workload campus). It
 // finds what a test of single functions does not: a page that stops with an error, a text with
 // "undefined" or "NaN" in it, a link that leads nowhere, a name beside the picture.
+// On any other machine, with On Campus running: node pages_test.js http://127.0.0.1:7070 any
+// checks the same without the words that only that server has, and prints what the pages say.
 "use strict";
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
 
-const agent = process.argv[2], dir = path.join(__dirname, "static");
+const agent = process.argv[2], any = process.argv[3] === "any", dir = path.join(__dirname, "static");
 globalThis.window = globalThis;
 for (const [, file] of fs.readFileSync(path.join(dir, "index.html"), "utf8").matchAll(/<script src="([^"]+)"/g)) {
   if (file !== "app.js" && file !== "theme.js") vm.runInThisContext(fs.readFileSync(path.join(dir, file), "utf8"), { filename: file });
@@ -68,21 +70,34 @@ function look(where, p, width, height) {
   return texts.join("\n");
 }
 
+// words are the texts of a drawn page, without how they look.
+function words(p, width, height) {
+  const out = [];
+  (function walk(x) {
+    if (Array.isArray(x)) x.forEach(walk);
+    else if (x && typeof x === "object") x.kids.forEach(walk);
+    else if (x || x === 0) out.push(String(x));
+  })([p.sub, p.body ? p.body(width, height) : null]);
+  return "\n" + p.title + "\n  " + out.join(" | ").slice(0, 1500);
+}
+
 (async () => {
   const health = await ask("/health"), flow = await ask("/flow?window=10s"), server = flow.programs.find((p) => p.comm === "oncampus");
   const oc = campus(server.pids[0]), s = F.subject(F.read(flow).programs, { comm: "oncampus" }), fn = L.makeHash("", { fn: s.fn.name }).slice(1), now = Math.floor(Date.now() / 1000);
   const files = { "ecobpf.lab": JSON.stringify(C.readFile(JSON.stringify(race)).data), "ecobpf.blame": JSON.stringify(C.readFile(JSON.stringify(blame)).data) };
-  const who = ";comm=oncampus;service=oncampus.service";
+  const who = L.makeHash("", { comm: server.comm, service: server.service }).slice(1);
   const pages = {
     "#now": /watts/, "#now;comm=postgres": /postgres/, "#now;comm=nothing": /uses nothing right now/, ["#now;at=" + (now - 90000) + "-" + (now - 90000 + Math.min(60, health.keep * health.interval_ms / 1000))]: /./, ["#whatif" + fn + who]: /less energy/, "#whatif;fn=gone": /gone/,
     ["#outside" + who]: /On Campus/, "#present": /right now/, ["#function" + fn + who]: /./, "#function;fn=gone": /gone/, "#functions": /burn/, "#functions;pid=903": /postgres/, "#stacks": /./, ["#stacks" + who]: /oncampus/,
     "#history": /new program/, "#programs": /new here/, "#compare": /./, ["#compare;a=" + (now - 4) + "-" + (now - 3) + ";b=" + (now - 2) + "-" + (now - 1)]: /./, "#compare;kind=versions": /92% less energy/, "#compare;kind=commits": /blame/, "#sure": /estimate/,
   };
   let n = 0;
-  for (const [hash, says] of Object.entries(pages)) {
+  for (const [hash, own] of Object.entries(pages)) {
+    const says = any ? /./ : own;
     for (const width of [390, 1024, 1440]) {
       const v = know(hash, health, oc, width), page = EcoPages[v.route.page], d = await page.load(ask, v), height = width < 720 ? 700 : 760, where = hash + " at " + width + " px";
       assert.match(look(where, page.draw(d, v), width, height), says, where);
+      if (any && width === 1440) console.log(hash + words(page.draw(d, v), width, height) + "\n");
       if (page.slides) for (let i = 1; i < v.memory.slides; i++) look(where + ", slide " + (v.memory.slide = i), page.draw(d, v), width, height);
       if (v.memory.open !== undefined || v.route.page === "programs") { // an open program
         v.memory.open = "oncampus\n" + (d.day.programs.find((p) => p.comm === "oncampus") || { file: "" }).file;

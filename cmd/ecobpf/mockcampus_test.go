@@ -34,6 +34,11 @@ func TestCampusDay(t *testing.T) {
 	if math.Abs(sum+campusIdle-naive.watts) > 0.01 {
 		t.Errorf("the stacks have %.2f W and idle %.2f W of %.2f W", sum, campusIdle, naive.watts)
 	}
+	// An interval has the samples of the time that its power was set for.
+	d.now = naive
+	if b, err := d.Read(); err != nil || &b.Records[0] != &naive.records[0] {
+		t.Errorf("Read gives other samples than its power was set for (%v)", err)
+	}
 	for _, s := range d.stacks {
 		for _, a := range s.user {
 			if name, module, ok := d.sym.Resolve(1, a); !ok || module != campusPrograms[s.program].file {

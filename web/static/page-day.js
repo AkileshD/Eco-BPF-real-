@@ -33,9 +33,16 @@
     },
   };
 
+  // since says from when on there is a history, if that is less than hours ago.
+  function since(v, hours, now) {
+    const t = Date.parse(v.health.history && v.health.history.oldest);
+    return t > now - hours * HOUR + HOUR / 6 ? "since " + W.at(t, now).replace(/^at /, "") : "";
+  }
+
   function eventWords(d, e, now, v) {
     const usual = d.spikes.usual ? "Usually this processor draws " + W.watts(d.spikes.usual.watts) + " watts." : "";
-    if (!e) return { title: "Nothing unusual in the " + SPANS[v.memory.span || "24h"], sub: usual };
+    const from = since(v, (now - Date.parse(d.programs.from)) / HOUR, now);
+    if (!e) return { title: "Nothing unusual " + (from || "in the " + SPANS[v.memory.span || "24h"]), sub: usual };
     const name = W.program(e, v.oc);
     if (e.isNew) {
       return { title: "A new program ran " + W.at(e.from, now), sub: name + " used about " + W.watts(e.own) + " watts for " + W.span(e.minutes * 60000) + ". " + (d.odd.learned_seconds > 3600 ? "In the " + W.span(1000 * d.odd.learned_seconds) + " saved before that, it never ran." : "It is not in the time saved before.") };
@@ -132,7 +139,7 @@
       });
       for (const q of d.now.processes) if (!rows.some(function (r) { return r.p.comm === nameOf(q); })) rows.push({ key: q.comm + "\n", p: { comm: q.comm, file: "", services: [q.service].filter(Boolean), energy_j: 0, curve: [] }, name: W.program(q, v.oc), now: q.energy_j / sec, processes: [q] });
       rows.sort(function (a, b) { return b.p.energy_j - a.p.energy_j; });
-      const some = m.all || rows.length <= 14 ? rows : rows.filter(function (r, i) { return i < 11 || r.odd; }), long = d.saved ? "in the last 24 hours" : "in the last " + W.span(v.long), most = rows[0];
+      const some = m.all || rows.length <= 14 ? rows : rows.filter(function (r, i) { return i < 11 || r.odd; }), young = d.saved ? since(v, 24, Date.now()) : "", long = young || (d.saved ? "in the last 24 hours" : "in the last " + W.span(v.long)), most = rows[0];
       const fresh = rows.filter(function (r) { return r.odd; }), one = fresh[0];
       return {
         title: one ? (fresh.length === 1 ? "One of " + rows.length + " programs is new here" : W.number(fresh.length) + " of " + rows.length + " programs are new here") : most ? most.name + " used the most " + long : "No program ran",
@@ -143,7 +150,7 @@
           const hours = [];
           if (lane && d.saved) for (let t = new Date(t0).setMinutes(0, 0, 0); t < t1; t += HOUR) if (new Date(t).getHours() % 6 === 0 && t > t0 && (t - t0) / (t1 - t0) * lane < lane - 40) hours.push(h("span", { style: "left:" + ((t - t0) / (t1 - t0) * lane).toFixed(0) + "px" }, W.clock(t)));
           return h("div", { class: "programs", style: "--lane:" + (lane + 48) + "px" },
-            h("div", { class: "row head" }, h("span", null, d.saved ? "Last 24 hours" : "Last " + W.span(v.long)), h("span", null, "Watt hours"), h("span", null, "Watts now"), lane ? h("div", null, hours) : null),
+            h("div", { class: "row head" }, h("span", null, young ? young.charAt(0).toUpperCase() + young.slice(1) : d.saved ? "Last 24 hours" : "Last " + W.span(v.long)), h("span", null, "Watt hours"), h("span", null, "Watts now"), lane ? h("div", null, hours) : null),
             some.map(function (r) { return programRow(r, d, v, lane, K, times); }),
             h("div", { class: "row last" }, h("div", null, h("b", null, "Idle"), h("small", null, "What the processor uses when nothing runs")), h("i", null, W.hours(F.sum(c && c.idle_w || []) / (times.length || 1) * d.day.seconds)), h("i", null, W.watts(d.now.window.idle_j / sec)), null),
             some.length < rows.length ? h("p", { class: "more" }, h("button", { onclick: function () { m.all = true; v.redraw(); } }, "Show all " + rows.length + " programs")) : null);
@@ -154,7 +161,7 @@
 
   function programRow(r, d, v, lane, K, times) {
     const m = v.memory, open = m.open === r.key, p = r.p, line = p.curve || [], high = Math.max(60, max(line) * K + 12), n = line.length;
-    const about = [p.services.join(", "), r.odd || !p.services.length ? p.file : "", !p.services.length && p.comm !== "[kernel]" ? "no service" : "", p.comm === "[kernel]" ? "work that the kernel does for itself" : ""].filter(Boolean).join(", ");
+    const about = [p.services.filter(function (s) { return s !== "/"; }).join(", "), r.odd || !p.services.length ? p.file : "", !p.services.length && p.comm !== "[kernel]" ? "no service" : "", p.comm === "[kernel]" ? "work that the kernel does for itself" : ""].filter(Boolean).join(", ");
     const x = function (i) { return (i / (n - 1 || 1) * lane).toFixed(1); }, y = function (q) { return (high - Math.max(q > 0 ? 0.8 : 0, q * K)).toFixed(1); };
     const path = n > 1 ? "M0 " + high + "L" + line.map(function (q, i) { return x(i) + " " + y(q); }).join("L") + "L" + lane + " " + high + "z" : "";
     return h("div", { key: r.key, class: "program" },

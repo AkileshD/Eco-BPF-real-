@@ -163,7 +163,7 @@
       const set = function (key, value) { return function () { m.up = key === "sort" && m.sort === value ? !m.up : false; m[key] = value; v.redraw(); }; };
       const pick = function (value, options, change, label) { return h("select", { "aria-label": label, value: value, onchange: function (e) { change(e.target.value); } }, Object.keys(options).map(function (k) { return h("option", { value: k, selected: k === value }, options[k]); })); };
       const programs = { "": "All programs" };
-      d.programs.forEach(function (p) { programs[p.comm + "\n" + p.service] = W.program(p, v.oc) + (p.service && p.service !== p.comm ? " (" + p.service + ")" : ""); });
+      d.programs.forEach(function (p) { programs[p.comm + "\n" + p.service] = W.program(p, v.oc) + (p.service && p.service !== p.comm && p.service !== "/" ? " (" + p.service + ")" : ""); });
       const mine = v.route.comm ? v.route.comm + "\n" + (v.route.service || "") : "";
       if (mine && !programs[mine]) programs[mine] = W.program({ comm: v.route.comm }, v.oc);
       const all = Math.max.apply(null, d.rows.map(by("total")).concat(0.01));
@@ -175,7 +175,7 @@
         body: function (w) {
           const bw = clamp(0.27 * w, 0, 420), sw = Math.round(clamp(0.19 * w, 0, 380)), K = (bw - 20) / all;
           const head = function (key, words, cls) { return h("th", { class: cls, "aria-sort": sort === key ? "descending" : null }, h("button", { onclick: set("sort", key) }, words)); };
-          return [h("table", { class: "functions" }, h("thead", null, h("tr", null, head("name", "Function"), head("program", "Program", "prog"), head("self", "Itself", "num"), head("total", "With callees", "num wide"),
+          return [!found.length ? null : h("table", { class: "functions" }, h("thead", null, h("tr", null, head("name", "Function"), head("program", "Program", "prog"), head("self", "Itself", "num"), head("total", "With callees", "num wide"),
               bw > 120 && w > 1000 ? h("th", { class: "bars" }, h("i", { class: "key burn" }), "burned itself", h("i", { class: "key" }), "with callees") : null, !v.past && sw > 120 && w > 1000 ? h("th", { class: "line" }, "Last five minutes") : null)),
             h("tbody", null, shown.map(function (r) {
               const on = top && r.key === top.key, line = d.lines && d.lines.get(r.key);
@@ -185,7 +185,7 @@
                 sw > 120 && w > 1000 ? h("td", { class: "line" }, line ? spark(sw, [[on ? "f-mark" : "f-p3", shape(line, sw)]], 24) : null) : null);
             }))),
           found.length > shown.length ? h("p", { class: "more" }, h("button", { onclick: function () { m.all = true; v.redraw(); } }, "Show all " + found.length)) : null,
-          found.length ? null : h("p", { class: "note" }, "No function has “" + q + "” in its name.")];
+          found.length ? null : h("p", { class: "note" }, q ? "No function has “" + q + "” in its name." : "Nothing of this ran in the time you chose.")];
         },
       };
     },
@@ -239,7 +239,7 @@
       const go = function (path) { m.zoom = path; m.over = null; v.redraw(); };
       return {
         title: top ? cap(W.fn(top[0])) + " burns the most: about " + W.watts(top[1]) + (top[1] === 1 ? " watt" : " watts") : "No stacks",
-        sub: "Read from left to right, who calls whom. A " + (v.dark ? "white" : "black") + " edge is energy burned right there, all of them together are " + W.watts(total) + " watts.",
+        sub: !top ? "Nothing of this ran in the time you chose." : "Read from left to right, who calls whom. A " + (v.dark ? "white" : "black") + " edge is energy burned right there, all of them together are " + W.watts(total) + " watts.",
         find: { value: q, hint: "Find a function", said: hits ? (hits.functions ? watt(hits.j / d.seconds) + " run through " + W.count(hits.functions, "function") : "Not in these stacks") : "", set: function (x) { m.q = x; v.redraw(); } },
         body: function (w, height) {
           const high = height - 44, got = F.stackBoxes(d.tree, zoomed.path, d.seconds, 0.6 * (zoomed.node.value / d.seconds) / high), K = high / (got.total || 1);
@@ -264,7 +264,7 @@
           const last = zoomed.path[zoomed.path.length - 1];
           return [h("div", { class: "wide", tabindex: 0, "aria-label": "Stacks, from left to right" }, pic), h("p", { class: "crumbs" },
             zoomed.path.length ? [h("button", { onclick: function () { go([]); } }, "All stacks"), h("button", { onclick: function () { go(zoomed.path.slice(0, -1)); } }, "One step back"),
-              L.frameKind(last) === "user" && zoomed.path.length > 1 ? h("a", { href: v.link("function", { fn: last }) }, "More about " + W.fn(last)) : null] : h("span", null, "Click a piece to look closer."),
+              L.frameKind(last) === "user" && zoomed.path.length > 1 ? h("a", { href: v.link("function", { fn: last }) }, "More about " + W.fn(last)) : null] : top ? h("span", null, "Click a piece to look closer.") : null,
             h("span", { id: "over" }, say(m.over)))];
         },
       };

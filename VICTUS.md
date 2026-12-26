@@ -110,7 +110,7 @@ sudo scripts/victus.sh V4 V5               # or any subset
 ```
 It never uses `-mock-watts`, saves every command's output under `victus/results/<UTC time>-<commit>/` (with `summary.md`), backs up and restores root's `config.json`, and writes the calibration (V3) where the agent reads it. PASS means the automatic criteria hold; CHECK means a person must look (perf output, screenshots); FAIL names the criterion that broke. Then open the failing task's file and work through it. Record the results in `state/victus.md` and commit the run's folder with them.
 
-V10, V13 and V15 need a browser (on the Victus, or over `ssh -L 7070:127.0.0.1:7070 -L 8080:127.0.0.1:8080 victus`).
+V30 (the dashboard, instead of V10 and V13) and V15 need a browser (on the Victus, or over `ssh -L 7070:127.0.0.1:7070 -L 8080:127.0.0.1:8080 victus`).
 
 ## 5. Fixing on the Victus
 

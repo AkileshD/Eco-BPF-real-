@@ -177,15 +177,16 @@
   }
 
   // calls are the callees of a node, without those that only pass energy on, and what it used
-  // itself. via is the function that was called, if the entry shows a later one.
+  // itself. via is the function that was called, if the entry shows a later one. If two calls
+  // end in the same function, they keep their own names, or it would be listed twice.
   function calls(node) {
-    const out = Array.from(node.kids.values()).map(function (k) {
-      let at = k;
-      for (;;) {
-        const next = Array.from(at.kids.values()).find(function (x) { return x.w >= 0.98 * at.w; });
-        if (!next) break;
-        at = next;
-      }
+    const last = function (k) {
+      const next = Array.from(k.kids.values()).find(function (x) { return x.w >= 0.98 * k.w; });
+      return next ? last(next) : k;
+    };
+    const kids = Array.from(node.kids.values()), ends = kids.map(last);
+    const out = kids.map(function (k, i) {
+      const twice = ends.some(function (e, j) { return j !== i && e.name === ends[i].name; }), at = twice ? k : ends[i];
       return { name: at.name, via: at === k ? "" : k.name, w: k.w, self: at.self, kids: at.kids };
     });
     if (node.self > 1e-6) out.push({ name: node.name, itself: true, w: node.self, self: node.self, kids: new Map() });
@@ -273,14 +274,14 @@
     return best;
   }
 
-  // started finds when a curve that was almost nothing before began, or null if it was there
-  // all the time.
+  // started finds when a curve that was almost nothing before began: the time of the first
+  // reading that has it. It is null if it was there all the time.
   function started(times, watts) {
     const now = mean(watts.slice(-10));
     if (!(now > 0)) return null;
     let i = watts.length - 1;
     while (i >= 0 && watts[i] > 0.15 * now) i--;
-    return i >= 5 && mean(watts.slice(0, i + 1)) < 0.15 * now ? times[i] : null;
+    return i >= 5 && mean(watts.slice(0, i + 1)) < 0.15 * now ? times[i + 1] : null;
   }
 
   // --- Two times ---

@@ -144,7 +144,7 @@
         { q: "With your own change", a: "ecobpf-lab races a patch against the code as it is: ecobpf-lab -json change.patch > race.json. Then open that file here" }];
       const files = opener(v, "ecobpf.lab", file, "Open the result of ecobpf-lab"), use = inUse(d, v);
       if (!race) return [S.lines(rows), files, use];
-      if (v.phone || w < 900) return [racePicture(race, w, 380, w - (v.phone ? 32 : 64), v.phone ? 16 : 32), S.lines(rows), files, use];
+      if (v.phone || w < 1200) return [racePicture(race, w, 380, w - (v.phone ? 32 : 64), v.phone ? 16 : 32), S.lines(rows), files, use];
       const P = racePicture(race, w, height - 10, Math.round(0.717 * w) - 32, 32);
       P.kids.push(h("div", { class: "raced", style: "left:" + Math.round(0.757 * w) + "px" }, S.lines(rows, { style: "--first:128px" })));
       return [P, files, use];
@@ -164,7 +164,7 @@
     const xb = x0 + half + 60, ea = bars(r.a, x0, "p3"), eb = bars(r.b, xb, "mark"), a = Y(r.a.mid), b = Y(r.b.mid), end = Math.max(eb, xb + Math.min(half, 300));
     P.line([[x0, bottom], [xb + half, bottom]], { w: 1.75 });
     if (b - a > 14) P.line([[ea, a], [end, a], [end, bottom]], { dash: "4 4", w: 1.25 }).line([[xb, a], [xb, b - 26]], { dash: "4 4", w: 1.25 });
-    if (b - a > 150 && w > 899) P.texts.push(h("div", { class: "saved", style: "left:" + (xb + 24) + "px;top:" + (a + 22) + "px" }, h("strong", null, r.pct + "% less"), h("p", null, "for the same request: " + C.mj(r.a.mid) + " before, " + C.mj(r.b.mid) + " now")));
+    if (b - a > 150 && w > 899) P.texts.push(h("div", { class: "saved", style: "left:" + (xb + 24) + "px;top:" + (a + 22) + "px" }, h("strong", null, r.pct + "% less"), h("p", null, C.mj(r.a.mid) + " before, " + C.mj(r.b.mid) + " now")));
     return P.node();
   }
 

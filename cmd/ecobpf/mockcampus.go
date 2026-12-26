@@ -26,7 +26,8 @@ type campusDay struct {
 	began  time.Time // before that lies the made-up past
 	stacks []campusStack
 	power  *rapl.Mock
-	watts  float64 // -mock-watts
+	watts  float64      // -mock-watts
+	now    campusSecond // what runs until the next Read
 	sym    *symbol.Static
 	who    processes
 }
@@ -190,7 +191,8 @@ func newCampusDay(began time.Time, watts float64) (*campusDay, error) {
 		services: func(id uint64) service.Service { return campusPrograms[id].service },
 	}
 	var err error
-	d.power, err = rapl.NewMock(rapl.MockConfig{Watts: d.at(began).watts})
+	d.now = d.at(began)
+	d.power, err = rapl.NewMock(rapl.MockConfig{Watts: d.now.watts})
 	return d, err
 }
 
@@ -254,11 +256,12 @@ func (d *campusDay) stranger(t time.Time) float64 {
 	return between(3, 12, 46)(t)
 }
 
-// Read implements sampler.Sampler. It also sets the power for the time until the next one.
+// Read implements sampler.Sampler. It says what ran since the last one, and sets what runs
+// until the next one with the power for it, so that energy and samples fit together.
 func (d *campusDay) Read() (sampler.Batch, error) {
-	now := d.at(time.Now())
-	d.power.SetWatts(now.watts)
-	b := sampler.Batch{Records: now.records}
+	b := sampler.Batch{Records: d.now.records}
+	d.now = d.at(time.Now())
+	d.power.SetWatts(d.now.watts)
 	for cpu := range campusCPUs {
 		b.CPUs = append(b.CPUs, sampler.CPUStats{CPU: cpu, Samples: 74, Idle: 25})
 	}
