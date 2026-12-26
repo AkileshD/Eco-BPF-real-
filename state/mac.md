@@ -2,11 +2,11 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S40 (2026-12-26, Mac): a model on this computer suggests a fix, lab mode tries it out
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S40 (2026-12-26, Mac): a model on this computer suggests a fix, lab mode tries it out. **Built and pushed** (`ecobpf-lab -suggest`, task V33). Open: a run with a real model in the cloud, then the Done entry.
 
 **Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/advisor/` (new), `cmd/ecobpf-lab/`, `internal/lab/`, `README.md`, `victus/tasks/V33-*.md` (new)
 
-**Next session (Mac):** S40, the last one on the Mac's list. The owner's answers of 2026-12-26 are in `state/decisions.md`. S35 (the X-ray) waits for the owner's yes, now that request tags work. `ci/probe` is a scratch branch for cloud tests: delete it when S40 is done.
+**Next session (Mac):** finish S40, the last one on the Mac's list. The owner's answers of 2026-12-26 are in `state/decisions.md`. S35 (the X-ray) waits for the owner's yes, now that request tags work. `ci/probe` is a scratch branch for cloud tests: delete it when S40 is done.
 
 **Notes for the Victus (2026-12-23):** your next sessions are S14 and S15 (PLAN.md → "Road to 2027-02-19"). 13 sessions there run on the Victus before 2027-02-13, about two a week.
 1. **Before the next reboot,** copy V16's raw data out of `/tmp`: `bl*.json`, `bl*.perf`, `p2.json`, `p2.turbo`, `p2.err`. V16 saves only the summaries of P1 and P2 in `victus/results/`.

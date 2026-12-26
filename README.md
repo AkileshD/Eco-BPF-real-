@@ -351,7 +351,7 @@ A language model on your own computer can write the patch:
 bin/ecobpf-lab -suggest search.rankNaive
 ```
 
-It uses [Ollama](https://ollama.com) and a model that you have already: `qwen2.5:7b`, or another one with `-model`. It downloads none. First it loads On Campus and looks at where the energy goes. Then it shows you the question for the model, and sends it after your yes. Nothing leaves the computer. The model is in memory only while it answers.
+It uses [Ollama](https://ollama.com) and a model that you have already: `qwen2.5:7b`, or another one with `-model`. It downloads none. First it loads On Campus and looks at where the energy goes. Then it shows you the question for the model, and sends it after your yes. Nothing leaves the computer. The model takes about 5 GB of memory, and only while it answers.
 
 Lab mode then tries the patch out like any other. If it doesn't build, or answers a page differently, the model hears why and may try again (`-tries`). At the end you see the estimated joules per request before and after, also when the suggestion does not help. The patch is in `suggestion.patch`. Read it before you use it: a small model makes mistakes, and lab mode only looks at 12 pages.
 
