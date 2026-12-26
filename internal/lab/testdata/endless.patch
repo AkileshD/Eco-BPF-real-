@@ -1,0 +1,10 @@
+A search that never ends.
+
+--- a/demo/app/search/rank_naive.go
++++ b/demo/app/search/rank_naive.go
+@@ -13,3 +13,5 @@
+ func rankNaive(c *Corpus, query string, limit int) []Result {
++	for len(c.Docs) > 0 {
++	}
+ 	docs := c.Docs
+ 	terms := uniq(Tokenize(query))

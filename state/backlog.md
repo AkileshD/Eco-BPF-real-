@@ -57,3 +57,5 @@ Both machines append here: one line per item, `- (from <session>) <what>. Plugs 
 - (from S29) Name signal frames (the kernel's return from a signal handler) instead of showing `[unknown]`. Plugs into `internal/symbol`.
 - (from S29) The agent could say which files lack names, with the command that gets them, as V23's check does. Plugs into `ecobpf doctor` or `/health` (a new key).
 - (from S29) Fedora keeps a small table of names inside its programs (`.gnu_debugdata`). It is packed with xz, which needs a dependency (ask first). Plugs into `internal/symbol`.
+- (from S39) Lab mode runs On Campus with its default versions, so a patch to `rank_cached.go` changes nothing there. A flag could pick the versions first, through the Staff Room's API. Plugs into `internal/lab`.
+- (from S39) Lab mode runs each copy once. Several rounds in the order A B B A, with the spread between them, would show which small differences count. S40 needs that too. Plugs into `internal/lab` (`Race`).

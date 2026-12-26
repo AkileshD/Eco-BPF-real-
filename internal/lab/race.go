@@ -1,0 +1,202 @@
+package lab
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/AkileshD/Eco-BPF-real-/demo/loadgen/load"
+	"github.com/AkileshD/Eco-BPF-real-/internal/api"
+)
+
+// Race is how both copies are loaded: the same requests in the same order, at the same rate.
+type Race struct {
+	Agent    *api.Client
+	Load     load.Config   // without its BaseURL
+	Settle   time.Duration // before counting starts
+	Run      time.Duration
+	Progress func(string)
+}
+
+// Lap is what one copy did. Joules are estimates.
+type Lap struct {
+	Requests    float64 `json:"requests"` // in the window that the joules are for
+	Errors      uint64  `json:"errors"`
+	Seconds     float64 `json:"seconds"`
+	EnergyJ     float64 `json:"energy_j"` // of the whole program, not of one function
+	JPerRequest float64 `json:"j_per_request"`
+	MsMean      float64 `json:"ms_mean"` // time per request, seen by the load
+}
+
+// Result compares the two copies.
+type Result struct {
+	Changed  []string `json:"changed"`
+	Same     bool     `json:"same_answers"`
+	Differs  string   `json:"differs"` // the first page that does not match
+	Original Lap      `json:"original"`
+	Patched  Lap      `json:"patched"`
+	Source   string   `json:"source"` // of the watts; "mock" means that they are made up
+}
+
+// Saving is how many percent fewer joules a request needs with the patch.
+func (r Result) Saving() float64 {
+	if r.Original.JPerRequest == 0 {
+		return 0
+	}
+	return 100 * (1 - r.Patched.JPerRequest/r.Original.JPerRequest)
+}
+
+// Compare runs both built copies, one after the other: first to look at their answers,
+// which already stops most bad patches, then under load.
+func (r Race) Compare(ctx context.Context, original, patched string) (Result, error) {
+	var res Result
+	h, err := r.Agent.Health(ctx)
+	if err != nil {
+		return res, fmt.Errorf("lab mode reads the joules from a running agent (ecobpf serve): %w", err)
+	}
+	res.Source = h.Source
+	copies := []struct {
+		name, program string
+		lap           *Lap
+	}{{"original", original, &res.Original}, {"patched", patched, &res.Patched}}
+	var answers [2][]string
+	for i, c := range copies {
+		r.Progress("looking at the answers of the " + c.name + " copy")
+		if answers[i], err = r.answers(ctx, c.program); err != nil {
+			return res, fmt.Errorf("the %s copy: %w", c.name, err)
+		}
+	}
+	res.Same = true
+	for i, page := range pages {
+		if answers[0][i] != answers[1][i] {
+			res.Same, res.Differs = false, page.path
+			break
+		}
+	}
+	for _, c := range copies {
+		r.Progress(fmt.Sprintf("loading the %s copy for %v", c.name, r.Settle+r.Run))
+		if *c.lap, err = r.lap(ctx, c.program); err != nil {
+			return res, fmt.Errorf("the %s copy: %w", c.name, err)
+		}
+	}
+	return res, nil
+}
+
+func (r Race) answers(ctx context.Context, program string) ([]string, error) {
+	p, err := Start(ctx, program, r.Load.Students)
+	if err != nil {
+		return nil, err
+	}
+	defer p.Stop()
+	return p.Answers(ctx)
+}
+
+func (r Race) lap(ctx context.Context, program string) (lap Lap, err error) {
+	p, err := Start(ctx, program, r.Load.Students)
+	if err != nil {
+		return lap, err
+	}
+	defer p.Stop()
+	cfg := r.Load
+	cfg.BaseURL = p.URL
+	runner, err := load.Start(ctx, cfg)
+	if err != nil {
+		return lap, err
+	}
+	defer runner.Stop()
+	var counts []count
+	look := func(until time.Time) error {
+		for time.Now().Before(until) {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-p.done:
+				return p.explain(nil)
+			case <-time.After(50 * time.Millisecond):
+				counts = append(counts, count{time.Now(), float64(runner.Stats().Requests)})
+			}
+		}
+		return nil
+	}
+	if err := look(time.Now().Add(r.Settle)); err != nil {
+		return lap, err
+	}
+	from := time.Now()
+	before := runner.Stats()
+	if err := look(from.Add(r.Run)); err != nil {
+		return lap, err
+	}
+	to := time.Now()
+	after := runner.Stats()
+	if after.Requests == before.Requests {
+		return lap, p.explain(fmt.Errorf("it answered nothing in %v of load", r.Run))
+	}
+	// The load goes on until the agent has the whole run, so that its last interval is
+	// like the others.
+	for {
+		h, err := r.Agent.Health(ctx)
+		if err != nil {
+			return lap, err
+		}
+		if h.LastInterval != nil && !h.LastInterval.Before(to) {
+			break
+		}
+		if time.Since(to) > 15*time.Second {
+			return lap, errors.New("the agent stopped publishing")
+		}
+		if err := look(time.Now().Add(200 * time.Millisecond)); err != nil {
+			return lap, err
+		}
+	}
+	got, err := r.Agent.Functions(ctx, api.Query{From: from, To: to, PID: p.PID, N: 1})
+	if err != nil {
+		return lap, err
+	}
+	w := got.Window
+	lap = Lap{
+		Requests: countAt(counts, w.To) - countAt(counts, w.From), Errors: after.Errors - before.Errors,
+		Seconds: w.To.Sub(w.From).Seconds(), EnergyJ: w.ShownJ, MsMean: mean(before, after),
+	}
+	if lap.Requests <= 0 || lap.EnergyJ <= 0 {
+		return lap, fmt.Errorf("the agent saw %.2f J of it in %.0f requests, too little to compare", lap.EnergyJ, lap.Requests)
+	}
+	lap.JPerRequest = lap.EnergyJ / lap.Requests
+	return lap, nil
+}
+
+// mean is the time per request between two looks at the load, in milliseconds.
+func mean(before, after load.Stats) float64 {
+	total := func(s load.Stats) (ms float64) {
+		for _, a := range s.Actions {
+			ms += float64(a.Requests) * float64(a.Mean) / float64(time.Millisecond)
+		}
+		return ms
+	}
+	return (total(after) - total(before)) / float64(after.Requests-before.Requests)
+}
+
+// count is how many requests were done at a time.
+type count struct {
+	at time.Time
+	n  float64
+}
+
+// countAt is the count at t, on a straight line between two looks. The agent's window
+// starts and ends a little off from ours.
+func countAt(counts []count, t time.Time) float64 {
+	for i, b := range counts {
+		if t.After(b.at) {
+			continue
+		}
+		if i == 0 {
+			return b.n
+		}
+		a := counts[i-1]
+		return a.n + (b.n-a.n)*t.Sub(a.at).Seconds()/b.at.Sub(a.at).Seconds()
+	}
+	if len(counts) == 0 {
+		return 0
+	}
+	return counts[len(counts)-1].n
+}

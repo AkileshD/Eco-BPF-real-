@@ -506,6 +506,28 @@ def cmd_names(out):
     return v
 
 
+# ---- V24: lab mode ----
+
+def cmd_lab(out):
+    v = Verdict()
+    exits = dict(line.split() for line in read(out + "/v24-exits.txt").splitlines())
+    said = lambda patch: read("%s/v24-%s.txt" % (out, patch)).strip()
+    r = load(out + "/v24-good.json")
+    if v.need(exits.get("good") == "0" and r, "good.patch: exit %s: %s" % (exits.get("good"), said("good")[-300:])):
+        before, after = r["original"], r["patched"]
+        v.note("good.patch: %.1f > %.1f mJ and %.1f > %.1f ms per request" % (
+            1000 * before["j_per_request"], 1000 * after["j_per_request"], before["ms_mean"], after["ms_mean"]))
+        v.need(r["same_answers"], "good.patch answers %s differently" % r["differs"])
+        v.need(before["errors"] + after["errors"] == 0, "failed requests: %d and %d" % (before["errors"], after["errors"]))
+        v.need(after["j_per_request"] < before["j_per_request"], "good.patch saves nothing")
+    for patch, want in (("endless", "it gave no answer for /search"), ("network", "it tried to open a network connection")):
+        if v.need(exits.get(patch) == "1" and want in said(patch), "%s.patch was not stopped as planned: exit %s: %s" % (patch, exits.get(patch), said(patch)[-300:])):
+            v.note(patch + ".patch stopped")
+    left = read(out + "/v24-left.txt").split("\n")
+    v.need(not any(left), "left behind: %s" % left)
+    return v
+
+
 # ---- V18: install as a service ----
 
 
@@ -781,6 +803,7 @@ COMMANDS = {
     "config": cmd_config, "endpoints": cmd_endpoints, "caddy": cmd_caddy, "install": cmd_install, "compare": cmd_compare,
     "ghosts": cmd_ghosts, "served": cmd_served, "cheaper": cmd_cheaper, "predictions": cmd_predictions,
     "predicted": cmd_predicted, "whatif-table": cmd_whatif_table, "whatif": cmd_whatif, "names": cmd_names,
+    "lab": cmd_lab,
 }
 
 

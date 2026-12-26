@@ -1,0 +1,9 @@
+Does not compile.
+
+--- a/demo/app/search/rank_naive.go
++++ b/demo/app/search/rank_naive.go
+@@ -13,3 +13,3 @@
+ func rankNaive(c *Corpus, query string, limit int) []Result {
+-	docs := c.Docs
++	docs := c.Docs +
+ 	terms := uniq(Tokenize(query))

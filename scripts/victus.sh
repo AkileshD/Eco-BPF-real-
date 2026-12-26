@@ -11,6 +11,7 @@
 #   sudo scripts/victus.sh V21         # "what if": predict the saving for eight pairs of versions (~6 min)
 #   sudo scripts/victus.sh V22         # race those pairs against RAPL and compare with V21 (~12 min)
 #   sudo scripts/victus.sh V23         # Redis and Postgres: names from debug files (~1 min; needs both)
+#   sudo env "PATH=$PATH" scripts/victus.sh V24   # lab mode: three patches in the sandbox (~3 min; needs your Go)
 #   sudo scripts/victus.sh V2 V4       # any subset, in the order given
 #
 # Every command's output goes to victus/results/<UTC time>-<commit>/, plus summary.md:
@@ -477,6 +478,22 @@ V23() { # Redis and Postgres, as the distribution ships them: names from its deb
 	record V23 "$($CHECK names "$OUT")"
 }
 
+V24() { # lab mode: three patches for On Campus, tried as the user who called sudo
+	local p
+	if [ -z "$USER_NAME" ] || ! command -v go >/dev/null || ! [ -x bin/ecobpf-lab ] || stale ecobpf-lab cmd/ecobpf-lab internal demo/loadgen; then
+		record V24 $'FAIL\trun "make lab" as your user, then: sudo env "PATH=$PATH" scripts/victus.sh V24'
+		return
+	fi
+	serve_up v24-serve.txt
+	for p in good endless network; do
+		sudo -H -u "$USER_NAME" env "PATH=$PATH" bin/ecobpf-lab -json "internal/lab/testdata/$p.patch" >"$OUT/v24-$p.json" 2>"$OUT/v24-$p.txt"
+		echo "$p $?" >>"$OUT/v24-exits.txt"
+	done
+	{ ls -d /tmp/ecobpf-lab-*; pgrep -af '^ecobpf-sandbox|/tmp/ecobpf-lab-'; } >"$OUT/v24-left.txt" 2>/dev/null
+	stop "$SV"
+	record V24 "$($CHECK lab "$OUT")"
+}
+
 V10() { record V10 $'CHECK	needs a browser: victus/tasks/V10-dashboard.md'; }
 V13() { record V13 $'CHECK	needs a browser: victus/tasks/V13-overview-staffroom.md'; }
 V15() { record V15 $'CHECK	needs a browser: victus/tasks/V15-usability.md'; }
@@ -610,7 +627,7 @@ V22() { # the check: the same pairs at the same request rate, and what RAPL show
 }
 # ---- run ----
 for t in $TASKS; do
-	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 V18 V19 V20 V21 V22 V23)"
+	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 V18 V19 V20 V21 V22 V23 V24)"
 done
 {
 	echo "# Victus run $(date -u +%Y-%m-%dT%H:%M:%SZ), commit $COMMIT"

@@ -121,6 +121,11 @@ jobs:
       - name: '"what if", one pair of versions (mock watts: the race can only run through)'
         continue-on-error: true
         run: sudo VICTUS_SELFTEST_MOCK_WATTS=20 PAIRS=search:naive:optimized:search:150 scripts/victus.sh V21 V22
+      - name: lab mode, three patches (mock watts)
+        continue-on-error: true
+        run: |
+          make lab
+          sudo env "PATH=$PATH" VICTUS_SELFTEST_MOCK_WATTS=20 scripts/victus.sh V24
       - uses: actions/upload-artifact@v6
         with:
           name: caddy-run-mock-watts

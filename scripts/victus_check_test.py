@@ -254,6 +254,32 @@ class CheckTest(unittest.TestCase):
         ):
             self.assertResult(vc.cmd_install(self.installed(**change)), "FAIL", why)
 
+    def lab(self, **change):
+        lap = lambda j, ms: {"requests": 800, "errors": 0, "seconds": 20, "energy_j": 800 * j, "j_per_request": j, "ms_mean": ms}
+        files = {"v24-exits.txt": "good 0\nendless 1\nnetwork 1\n", "v24-left.txt": "", "v24-good.txt": "# building\n",
+                 "v24-good.json": json.dumps({"changed": ["x.go"], "same_answers": True, "differs": "", "original": lap(0.05, 25.1),
+                                              "patched": lap(0.004, 1.2), "source": "package-0"}),
+                 "v24-endless.txt": "ecobpf-lab: the patched copy: it gave no answer for /search?q=quiz within 10s\n",
+                 "v24-network.txt": "ecobpf-lab: the patched copy: it tried to open a network connection\n"}
+        files.update(change)
+        for name, text in files.items():
+            self.f.put(name, text)
+        return vc.cmd_lab(self.f.dir)
+
+    def test_lab(self):
+        self.assertResult(self.lab(), "PASS", "good.patch: 50.0 > 4.0 mJ and 25.1 > 1.2 ms per request; endless.patch stopped; network.patch stopped")
+        good = json.loads(vc.read(self.f.dir + "/v24-good.json"))
+        for change, why in (
+            ({"v24-exits.txt": "good 1\nendless 1\nnetwork 1\n", "v24-good.txt": "it does not build"}, "good.patch: exit 1: it does not build"),
+            ({"v24-good.json": json.dumps(dict(good, same_answers=False, differs="/reports"))}, "answers /reports differently"),
+            ({"v24-good.json": json.dumps(dict(good, patched=good["original"]))}, "good.patch saves nothing"),
+            ({"v24-exits.txt": "good 0\nendless 0\nnetwork 1\n"}, "endless.patch was not stopped as planned: exit 0"),
+            ({"v24-network.txt": "something else"}, "network.patch was not stopped as planned: exit 1: something else"),
+            ({"v24-left.txt": "/tmp/ecobpf-lab-1\n"}, "left behind: ['/tmp/ecobpf-lab-1', '']"),
+        ):
+            self.setUp()
+            self.assertResult(self.lab(**change), "FAIL", why)
+
     def test_names(self):
         def answers(redis, postgres):
             for comm, rows in (("redis-server", redis), ("postgres", postgres)):

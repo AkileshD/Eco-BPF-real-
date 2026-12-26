@@ -1,0 +1,11 @@
+A search that is very cheap because it finds nothing.
+
+--- a/demo/app/search/rank_naive.go
++++ b/demo/app/search/rank_naive.go
+@@ -13,3 +13,6 @@
+ func rankNaive(c *Corpus, query string, limit int) []Result {
++	if len(c.Docs) > 0 {
++		return nil
++	}
+ 	docs := c.Docs
+ 	terms := uniq(Tokenize(query))

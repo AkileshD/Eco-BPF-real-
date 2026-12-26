@@ -1,0 +1,11 @@
+Search with the index that the app builds anyway when it loads the notices.
+
+--- a/demo/app/search/rank_naive.go
++++ b/demo/app/search/rank_naive.go
+@@ -13,3 +13,6 @@
+ func rankNaive(c *Corpus, query string, limit int) []Result {
++	if len(c.Docs) > 0 {
++		return rankOptimized(c, query, limit)
++	}
+ 	docs := c.Docs
+ 	terms := uniq(Tokenize(query))

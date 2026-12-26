@@ -1,0 +1,120 @@
+package lab
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/AkileshD/Eco-BPF-real-/demo/loadgen/load"
+	"github.com/AkileshD/Eco-BPF-real-/internal/api"
+	"github.com/AkileshD/Eco-BPF-real-/internal/sandbox"
+)
+
+func TestMain(m *testing.M) {
+	sandbox.Enter()
+	os.Exit(m.Run())
+}
+
+// agent is a made-up one: every program always uses 10 W.
+func agent(t *testing.T) *api.Client {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == api.PathHealth {
+			now := time.Now()
+			json.NewEncoder(w).Encode(api.HealthResponse{Source: "mock", LastInterval: &now})
+			return
+		}
+		from, err1 := time.Parse(time.RFC3339Nano, r.URL.Query().Get("from"))
+		to, err2 := time.Parse(time.RFC3339Nano, r.URL.Query().Get("to"))
+		if err1 != nil || err2 != nil || r.URL.Query().Get("pid") == "" {
+			t.Errorf("the lab asked %s", r.URL)
+		}
+		json.NewEncoder(w).Encode(api.FunctionsResponse{Window: api.Window{From: from, To: to, ShownJ: 10 * to.Sub(from).Seconds()}})
+	}))
+	t.Cleanup(srv.Close)
+	return api.NewClient(srv.URL)
+}
+
+// The plan's check: a patch that never ends or uses the network is stopped, and a good
+// one gets its joules per request.
+func TestLab(t *testing.T) {
+	out, err := exec.Command("go", "env", "GOCACHE").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := strings.TrimSpace(string(out)) // what the machine has compiled already
+	ctx := context.Background()
+	build := func(t *testing.T, patch string) (Copies, string, error) {
+		c, err := Copy(ctx, "../..", "testdata/"+patch+".patch", t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Download(ctx); err != nil {
+			t.Fatal(err)
+		}
+		p, err := Build(ctx, c.Patched, cache)
+		return c, p, err
+	}
+	c, good, err := build(t, "good")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := Build(ctx, c.Original, cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	race := Race{Agent: agent(t), Settle: 200 * time.Millisecond, Run: 2 * time.Second, Progress: func(s string) { t.Log(s) },
+		Load: load.Config{Users: 2, Rate: 20, Students: 100, Mix: load.Mix{Search: 1}, Seed: 1}}
+
+	t.Run("cases", func(t *testing.T) {
+		t.Run("good", func(t *testing.T) {
+			t.Parallel()
+			r, err := race.Compare(ctx, original, good)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, l := range []Lap{r.Original, r.Patched} {
+				if l.JPerRequest < 0.3 || l.JPerRequest > 0.8 || l.Requests < 25 || l.Errors != 0 || l.MsMean <= 0 { // 10 W, 20 a second
+					t.Errorf("%+v", l)
+				}
+			}
+			if !r.Same || r.Source != "mock" {
+				t.Errorf("%+v", r)
+			}
+		})
+		for patch, want := range map[string]string{
+			"endless": "the patched copy: it gave no answer for /search?q=binary+trees within 10s",
+			"network": "the patched copy: it tried to open a network connection",
+			"broken":  "it does not build: exit status 1\n",
+			"wrong":   "", // that is a result: the answers differ
+		} {
+			t.Run(patch, func(t *testing.T) {
+				t.Parallel()
+				_, bad, err := build(t, patch)
+				var r Result
+				if err == nil {
+					r, err = race.Compare(ctx, original, bad)
+				}
+				switch {
+				case want != "" && (err == nil || !strings.Contains(err.Error(), want)):
+					t.Errorf("%v, want %q", err, want)
+				case want == "" && (err != nil || r.Same || r.Differs != "/search?q=binary+trees"):
+					t.Errorf("%+v, %v", r, err)
+				}
+			})
+		}
+	})
+	if left, _ := filepath.Glob(filepath.Join(c.Original, "run-*")); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
+	}
+	if !slices.Equal(c.Changed, []string{naive}) {
+		t.Errorf("changed %v", c.Changed)
+	}
+}

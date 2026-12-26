@@ -129,6 +129,22 @@ ecobpf record -from 07:34 -for 1m spike.json     # any time in the past, for com
 
 The folder never grows above `-history-mb` (500 MB): the oldest minutes go first. A crash loses at most the last minute. In the API, `/functions`, `/processes`, `/flame`, `/endpoints` and `/intervals` take `from` and `to` (such as `2027-02-13T09:30:00Z`) in place of `window`.
 
+## Try a fix first
+
+Lab mode answers "would this change save energy?" before you merge it. It works for On Campus, the demo app. It builds the app twice, with and without a patch, and gives both the same load:
+
+```sh
+make lab
+git diff demo/app > fix.patch                      # or any patch file
+bin/ecobpf-lab -mix search=1 -rate 40 fix.patch    # needs a running agent, and no root
+```
+
+It prints the estimated joules per request of both copies, and warns if the patched one answers a page differently.
+
+Nobody has checked the code in a patch, so both copies are built and run in a sandbox. They can't open network connections or other files, and they have limits on time and memory. A patch that never ends is stopped. The sandbox needs Linux 5.13 or newer on x86-64, with Landlock (Ubuntu, Debian and Fedora have it on). It is made for mistakes, not for an attacker: don't use it for a patch from someone you don't trust.
+
+A patch may only change Go files in `demo/app`. On Campus runs its default versions here (for search, "Naive").
+
 ## Names for Redis, Postgres and other packages
 
 Go programs bring their function names along. Distributions strip them from most others, and then you see `[unknown] postgres+0x3582ed`. The names are in separate debug files. This gets them from the distribution's own server and puts them where the agent looks (`/usr/lib/debug`):
@@ -170,7 +186,7 @@ Under `sudo`, `~` is usually root's home.
 
 | Path | Purpose |
 |---|---|
-| `cmd/ecobpf/` | CLI: `power`, `calibrate`, `top`, `energy`, `serve`, `record`, `compare`, `ghosts`, `whatif`, `doctor`, `install`, `uninstall` |
+| `cmd/ecobpf/` | CLI: `power`, `calibrate`, `top`, `energy`, `serve`, `history`, `record`, `compare`, `ghosts`, `whatif`, `doctor`, `install`, `uninstall` |
 | `internal/rapl/` | Energy sources (sysfs RAPL, mock) and wraparound |
 | `internal/bpf/` | eBPF sampler program and generated bindings |
 | `internal/sampler/` | Linux loader plus a stub for other OSes |
@@ -183,6 +199,9 @@ Under `sudo`, `~` is usually root's home.
 | `internal/compare/` | What changed between two recorded runs: the pure comparison, the list, the SVG |
 | `internal/ghost/` | Energy outside requests: Go's own work, and the program's background work (candidates for waste) |
 | `internal/whatif/` | Predicts what a cheaper function would save |
+| `cmd/ecobpf-lab/`, `internal/lab/` | Lab mode: builds a patched copy of On Campus and races it against the original |
+| `internal/sandbox/` | Runs a program without network, other files or endless time (Linux; no root needed) |
+| `internal/spike/` | The saved minutes that used far more power than usual, and the function behind each |
 | `internal/top/`, `internal/calibrate/` | `top`'s aggregation; the idle baseline |
 | `internal/export/` | Ring buffer of intervals, window sums, `/api/v1` HTTP handler (`ecobpf serve`) |
 | `internal/install/` | The agent as a systemd service: the unit file, installing and removing |

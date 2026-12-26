@@ -1,0 +1,45 @@
+package main
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/AkileshD/Eco-BPF-real-/internal/lab"
+)
+
+func TestRunRefuses(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		uid  int
+		want string
+	}{
+		{nil, 1000, "want one patch file"},
+		{[]string{"-mix", "swim=1", "x"}, 1000, "swim"},
+		{[]string{"-rate", "0", "x"}, 1000, "must be above 0"},
+		{[]string{"x"}, 0, "run it as a normal user"},
+	} {
+		var out, errOut strings.Builder
+		if code := run(context.Background(), tc.args, tc.uid, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), tc.want) {
+			t.Errorf("%v: exit %d, want %q in %q", tc.args, code, tc.want, errOut.String())
+		}
+	}
+}
+
+func TestPrintResult(t *testing.T) {
+	r := lab.Result{Changed: []string{"demo/app/search/rank_naive.go"}, Same: true, Source: "mock",
+		Original: lab.Lap{JPerRequest: 0.2, MsMean: 25, Requests: 800}, Patched: lab.Lap{JPerRequest: 0.05, MsMean: 3, Requests: 801}}
+	var out strings.Builder
+	printResult(&out, r)
+	for _, want := range []string{"changes demo/app/search/rank_naive.go.", "in the same way", "ESTIMATED", "200.00", "50.00", "needs 75.0% fewer joules", "not real joules"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("want %q in\n%s", want, out.String())
+		}
+	}
+	r.Same, r.Differs, r.Source, r.Patched.JPerRequest = false, "/search?q=quiz", "package-0", 0.3
+	out.Reset()
+	printResult(&out, r)
+	if s := out.String(); !strings.Contains(s, "WARNING: it answers /search?q=quiz differently") || !strings.Contains(s, "needs 50.0% MORE joules") || strings.Contains(s, "mock") {
+		t.Errorf("got\n%s", s)
+	}
+}
