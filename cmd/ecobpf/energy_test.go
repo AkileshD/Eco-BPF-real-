@@ -166,7 +166,7 @@ func TestEnergyJSON(t *testing.T) {
 	if got := keys(rows[0].(map[string]any)); strings.Join(got, ",") != strings.Join(wantRow, ",") {
 		t.Errorf("row keys: %v", got)
 	}
-	if got := keys(m["processes"].([]any)[0].(map[string]any)); strings.Join(got, ",") != "comm,energy_j,pid" {
+	if got := keys(m["processes"].([]any)[0].(map[string]any)); strings.Join(got, ",") != "cgroup_id,comm,energy_j,pid" {
 		t.Errorf("process keys: %v", got)
 	}
 

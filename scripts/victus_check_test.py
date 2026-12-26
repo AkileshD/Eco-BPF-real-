@@ -280,6 +280,22 @@ class CheckTest(unittest.TestCase):
             self.setUp()
             self.assertResult(self.lab(**change), "FAIL", why)
 
+    def test_services(self):
+        row = lambda name, kind, j: {"service": name, "service_kind": kind, "energy_j": j, "pct": 100 * j / 20}
+        rows = [row("ecobpf-v25.service", "systemd", 9), row("ecobpf-v25-box", "container", 8), row("cron.service", "systemd", 3)]
+        window = {"shown_j": 20, "active_j": 21, "unattributed_j": 1}
+        hot = [{"function": "main.hot", "self_j": 7}, {"function": "main.warm", "self_j": 3}]
+        def answer(rows, functions=hot):
+            self.f.put("v25-services.json", json.dumps({"window": window, "services": rows}))
+            self.f.put("v25-box.json", json.dumps({"functions": functions}))
+            return vc.cmd_services(self.f.dir)
+        self.assertResult(answer(rows), "PASS", "ecobpf-v25-box: 8.00 J (40.0%)")
+        self.assertResult(answer(rows[:1] + rows[2:]), "FAIL", "no container called ecobpf-v25-box")
+        self.assertResult(answer(rows[:2]), "FAIL", "add up to 17.000000 J, active energy is 21")
+        self.assertResult(answer([]), "FAIL", "no services")
+        self.assertResult(answer(rows[:2] + [row("[unknown]", "", 3)]), "CHECK", "15.0% of the energy is in no service")
+        self.assertResult(answer(rows, []), "FAIL", "main.hot has no share")
+
     def test_names(self):
         def answers(redis, postgres):
             for comm, rows in (("redis-server", redis), ("postgres", postgres)):

@@ -9,26 +9,42 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
 	"github.com/AkileshD/Eco-BPF-real-/internal/endpoint"
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
+	"github.com/AkileshD/Eco-BPF-real-/internal/service"
 )
 
 // Interval is one attributed interval as the ring buffer keeps it: the /intervals
 // summary plus every function and folded stack (unfiltered, in joules), so any window
-// and filter can be summed later.
+// and filter can be summed later. What is known about a process is in Processes only.
 type Interval struct {
 	api.Interval
 	Start  time.Time
 	Funcs  []Func
-	Stacks []api.Stack
+	Stacks []Stack
 }
 
 // Func is one function of one process in one interval.
 type Func struct {
 	PID           uint32
-	Comm          string
 	Name, Module  string
 	SelfJ, TotalJ float64
 	// SelfWeight, TotalWeight are the sample weights (cycles, or ns on cpu-clock).
 	SelfWeight, TotalWeight uint64
+}
+
+// Stack is one folded stack of one process in one interval.
+type Stack struct {
+	PID     uint32
+	Frames  []string // root first
+	EnergyJ float64
+}
+
+// byPID returns the interval's processes by PID.
+func (iv *Interval) byPID() map[uint32]api.ProcessEnergy {
+	m := make(map[uint32]api.ProcessEnergy, len(iv.Processes))
+	for _, p := range iv.Processes {
+		m[p.PID] = p
+	}
+	return m
 }
 
 // Meta is what the collector knows about an interval besides energy.Compute's result.
@@ -41,6 +57,7 @@ type Meta struct {
 	CPUs      int
 	IdleWatts float64
 	Health    api.Health
+	Services  service.Namer // says which service a cgroup is; may be nil
 }
 
 // NewInterval builds the kept form of one interval. res must come from
@@ -58,23 +75,21 @@ func NewInterval(m Meta, res energy.Result) Interval {
 		},
 		Start:  m.End.Add(-m.Dt),
 		Funcs:  make([]Func, 0, len(res.Rows)),
-		Stacks: make([]api.Stack, 0, len(res.Report.Stacks)),
+		Stacks: make([]Stack, 0, len(res.Report.Stacks)),
 	}
-	comms := make(map[uint32]string, len(res.Processes))
 	for _, p := range res.Processes {
-		comms[p.PID] = p.Comm
-		pe := api.ProcessEnergy{PID: p.PID, Comm: p.Comm, EnergyJ: p.EnergyJ}
+		pe := api.ProcessEnergy{PID: p.PID, Comm: p.Comm, Service: api.Service(m.Services.Of(p.CgroupID)), EnergyJ: p.EnergyJ}
 		if res.ShownJ > 0 {
 			pe.Pct = 100 * p.EnergyJ / res.ShownJ
 		}
 		iv.Processes = append(iv.Processes, pe)
 	}
 	for _, r := range res.Rows {
-		iv.Funcs = append(iv.Funcs, Func{PID: r.PID, Comm: r.Comm, Name: r.Function, Module: r.Module, SelfJ: r.SelfJ, TotalJ: r.TotalJ,
+		iv.Funcs = append(iv.Funcs, Func{PID: r.PID, Name: r.Function, Module: r.Module, SelfJ: r.SelfJ, TotalJ: r.TotalJ,
 			SelfWeight: r.SelfWeight, TotalWeight: r.TotalWeight})
 	}
 	for _, s := range res.Report.Stacks {
-		iv.Stacks = append(iv.Stacks, api.Stack{PID: s.TGID, Comm: comms[s.TGID], Frames: s.Frames, EnergyJ: s.EnergyUJ / 1e6})
+		iv.Stacks = append(iv.Stacks, Stack{PID: s.TGID, Frames: s.Frames, EnergyJ: s.EnergyUJ / 1e6})
 	}
 	return iv
 }
@@ -114,8 +129,8 @@ func Select(ivs []Interval, span Span) []Interval {
 func midpoint(start, end time.Time) time.Time { return start.Add(end.Sub(start) / 2) }
 
 // keep reports whether a process passes the filter.
-func keep(f api.Filter, pid uint32, comm string) bool {
-	return (f.PID == 0 || pid == f.PID) && (f.Comm == "" || comm == f.Comm)
+func keep(f api.Filter, p api.ProcessEnergy) bool {
+	return (f.PID == 0 || p.PID == f.PID) && (f.Comm == "" || p.Comm == f.Comm) && (f.Service == "" || p.Service.Name == f.Service)
 }
 
 // windowOf sums the window header over sel (already Select-ed). The invariant is
@@ -138,7 +153,7 @@ func windowOf(sel []Interval, span Span, f api.Filter) api.Window {
 		w.ActiveJ += iv.ActiveJ
 		w.UnattributedJ += iv.UnattributedJ
 		for _, p := range iv.Processes {
-			if keep(f, p.PID, p.Comm) {
+			if keep(f, p) {
 				w.ShownJ += p.EnergyJ
 			}
 		}
@@ -166,7 +181,7 @@ func invariant(selfs []float64, unattributedJ, activeJ float64) (diffJ float64, 
 
 // Functions sums self and total joules per (pid, function) over the window and
 // returns them by self, then total, descending; n > 0 keeps the first n rows.
-// Percentages are of the window's shown energy. Comm and module are the newest seen.
+// Percentages are of the window's shown energy. Comm, service and module are the newest seen.
 func Functions(ivs []Interval, span Span, f api.Filter, n int) api.FunctionsResponse {
 	sel := Select(ivs, span)
 	resp := api.FunctionsResponse{Window: windowOf(sel, span, f), Functions: []api.Function{}}
@@ -176,8 +191,10 @@ func Functions(ivs []Interval, span Span, f api.Filter, n int) api.FunctionsResp
 	}
 	idx := map[key]int{}
 	for _, iv := range sel {
+		procs := iv.byPID()
 		for _, fn := range iv.Funcs {
-			if !keep(f, fn.PID, fn.Comm) {
+			p := procs[fn.PID]
+			if !keep(f, p) {
 				continue
 			}
 			k := key{fn.PID, fn.Name}
@@ -192,7 +209,7 @@ func Functions(ivs []Interval, span Span, f api.Filter, n int) api.FunctionsResp
 			r.TotalJ += fn.TotalJ
 			r.SelfWeight = addSat(r.SelfWeight, fn.SelfWeight)
 			r.TotalWeight = addSat(r.TotalWeight, fn.TotalWeight)
-			r.Comm, r.Module = fn.Comm, fn.Module
+			r.Comm, r.Service, r.Module = p.Comm, p.Service, fn.Module
 		}
 	}
 	sort.Slice(resp.Functions, func(i, j int) bool {
@@ -239,7 +256,7 @@ func Processes(ivs []Interval, span Span, f api.Filter, n int) api.ProcessesResp
 	idx := map[uint32]int{}
 	for _, iv := range sel {
 		for _, p := range iv.Processes {
-			if !keep(f, p.PID, p.Comm) {
+			if !keep(f, p) {
 				continue
 			}
 			i, ok := idx[p.PID]
@@ -249,7 +266,7 @@ func Processes(ivs []Interval, span Span, f api.Filter, n int) api.ProcessesResp
 				resp.Processes = append(resp.Processes, api.ProcessEnergy{PID: p.PID})
 			}
 			resp.Processes[i].EnergyJ += p.EnergyJ
-			resp.Processes[i].Comm = p.Comm
+			resp.Processes[i].Comm, resp.Processes[i].Service = p.Comm, p.Service
 		}
 	}
 	sort.Slice(resp.Processes, func(i, j int) bool {
@@ -271,6 +288,53 @@ func Processes(ivs []Interval, span Span, f api.Filter, n int) api.ProcessesResp
 	return resp
 }
 
+// Services sums joules per container, pod and systemd service over the window, by energy
+// descending; n > 0 keeps the first n. Its cgroup is the newest seen: a container that is
+// made again under the same name gets a new one.
+func Services(ivs []Interval, span Span, f api.Filter, n int) api.ServicesResponse {
+	sel := Select(ivs, span)
+	resp := api.ServicesResponse{Window: windowOf(sel, span, f), Services: []api.ServiceEnergy{}}
+	type key struct{ name, kind string }
+	idx := map[key]int{}
+	for _, iv := range sel {
+		for _, p := range iv.Processes {
+			if !keep(f, p) {
+				continue
+			}
+			k := key{p.Service.Name, p.Service.Kind}
+			i, ok := idx[k]
+			if !ok {
+				i = len(resp.Services)
+				idx[k] = i
+				resp.Services = append(resp.Services, api.ServiceEnergy{})
+			}
+			resp.Services[i].EnergyJ += p.EnergyJ
+			resp.Services[i].Service = p.Service
+		}
+	}
+	sort.Slice(resp.Services, func(i, j int) bool {
+		a, b := resp.Services[i], resp.Services[j]
+		if a.EnergyJ != b.EnergyJ {
+			return a.EnergyJ > b.EnergyJ
+		}
+		if a.Name != b.Name {
+			return a.Name < b.Name
+		}
+		return a.Kind < b.Kind
+	})
+	resp.Count = len(resp.Services)
+	if n > 0 && len(resp.Services) > n {
+		resp.Services = resp.Services[:n]
+	}
+	for i := range resp.Services {
+		resp.Services[i].Rank = i + 1
+		if resp.Window.ShownJ > 0 {
+			resp.Services[i].Pct = 100 * resp.Services[i].EnergyJ / resp.Window.ShownJ
+		}
+	}
+	return resp
+}
+
 // Flame sums joules per folded stack (pid + frames root→leaf) over the window, by
 // energy descending. Over all processes Σ energy_j = Σ self = active − unattributed.
 func Flame(ivs []Interval, span Span, f api.Filter) api.FlameResponse {
@@ -282,8 +346,10 @@ func Flame(ivs []Interval, span Span, f api.Filter) api.FlameResponse {
 	}
 	idx := map[key]int{}
 	for _, iv := range sel {
+		procs := iv.byPID()
 		for _, s := range iv.Stacks {
-			if !keep(f, s.PID, s.Comm) {
+			p := procs[s.PID]
+			if !keep(f, p) {
 				continue
 			}
 			k := key{s.PID, strings.Join(s.Frames, "\x00")}
@@ -294,7 +360,7 @@ func Flame(ivs []Interval, span Span, f api.Filter) api.FlameResponse {
 				resp.Stacks = append(resp.Stacks, api.Stack{PID: s.PID, Frames: s.Frames})
 			}
 			resp.Stacks[i].EnergyJ += s.EnergyJ
-			resp.Stacks[i].Comm = s.Comm
+			resp.Stacks[i].Comm, resp.Stacks[i].Service = p.Comm, p.Service.Name
 		}
 	}
 	sort.Slice(resp.Stacks, func(i, j int) bool {
@@ -323,8 +389,10 @@ func Endpoints(ivs []Interval, span Span, f api.Filter, n int, find endpoint.Fin
 	}
 	idx := map[key]int{}
 	for _, iv := range sel {
+		procs := iv.byPID()
 		for _, s := range iv.Stacks {
-			if !keep(f, s.PID, s.Comm) {
+			p := procs[s.PID]
+			if !keep(f, p) {
 				continue
 			}
 			h, ok := find.Handler(s.Frames)
@@ -341,7 +409,7 @@ func Endpoints(ivs []Interval, span Span, f api.Filter, n int, find endpoint.Fin
 			}
 			row := &resp.Endpoints[i]
 			row.EnergyJ += s.EnergyJ
-			row.Comm = s.Comm
+			row.Comm, row.Service = p.Comm, p.Service
 			if len(h) < len(row.Handler) { // the method itself, not its (*T) wrapper
 				row.Endpoint, row.Handler = endpoint.Label(h), h
 			}

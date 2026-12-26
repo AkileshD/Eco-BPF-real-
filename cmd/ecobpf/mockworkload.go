@@ -6,6 +6,7 @@ import (
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
 	"github.com/AkileshD/Eco-BPF-real-/internal/sampler"
+	"github.com/AkileshD/Eco-BPF-real-/internal/service"
 	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
 	"github.com/AkileshD/Eco-BPF-real-/internal/top"
 )
@@ -17,7 +18,7 @@ const (
 )
 
 // mockWorkloadOf returns the named fake workload.
-func mockWorkloadOf(name string) (sampler.Sampler, energySymbolizer, top.CommFunc) {
+func mockWorkloadOf(name string) (sampler.Sampler, energySymbolizer, top.CommFunc, service.Namer) {
 	if name == workloadHeavy {
 		return heavyWorkload(heavyProcs, heavyFuncs, heavyStacks, 2026)
 	}
@@ -32,16 +33,24 @@ const heavyProcs, heavyFuncs, heavyStacks = 40, 40, 5000
 // funcs functions each, and stacks distinct stacks (3 to 30 frames) built as random
 // walks down each process's call graph, so the flame graph has shared prefixes.
 // Weights are heavy-tailed (a few hot stacks, a long tail); about one stack in ten
-// ends in the kernel. Every interval returns the same stacks.
-func heavyWorkload(procs, funcs, stacks int, seed int64) (sampler.Sampler, energySymbolizer, top.CommFunc) {
+// ends in the kernel. Every interval returns the same stacks. The processes are pods,
+// containers and systemd services in turn, and every fourth is one more of batch.service.
+func heavyWorkload(procs, funcs, stacks int, seed int64) (sampler.Sampler, energySymbolizer, top.CommFunc, service.Namer) {
 	rng := rand.New(rand.NewSource(seed))
 	const base, fnSize = 0x10_0000, 0x100
 	var syms []symbol.StaticSym
 	comms := map[uint32]string{}
-	callees := make([][][]int, procs) // [proc][func] → callee funcs
+	services := make([]service.Service, procs) // a process's cgroup is its number
+	callees := make([][][]int, procs)          // [proc][func] → callee funcs
 	for p := 0; p < procs; p++ {
 		svc := fmt.Sprintf("svc%02d", p)
 		comms[uint32(5000+p)] = svc
+		services[p] = []service.Service{
+			{Name: "shop/" + svc + "-6d5f7c9b8-x2x4z", Kind: service.Pod, Cgroup: "/kubepods.slice/kubepods-pod" + svc + ".slice"},
+			{Name: svc, Kind: service.Container, Cgroup: "/system.slice/docker-" + svc + ".scope"},
+			{Name: svc + ".service", Kind: service.Systemd, Cgroup: "/system.slice/" + svc + ".service"},
+			{Name: "batch.service", Kind: service.Systemd, Cgroup: "/system.slice/batch.service"},
+		}[p%4]
 		callees[p] = make([][]int, funcs)
 		for f := 0; f < funcs; f++ {
 			pkg := []string{"main", "store", "cache", "codec", "net/rpc", "crypto/sha256", "compress/flate"}[f%7]
@@ -88,7 +97,7 @@ func heavyWorkload(procs, funcs, stacks int, seed int64) (sampler.Sampler, energ
 		w := uint64(1000 / (0.01 + rng.Float64()*rng.Float64()) * 10) // heavy tail
 		total += w
 		b.Records = append(b.Records, sampler.Record{Sample: attrib.Sample{
-			TGID: uint32(5000 + p), PID: uint32(5000 + p), User: user, Kernel: kernel, Weight: w}})
+			TGID: uint32(5000 + p), PID: uint32(5000 + p), CgroupID: uint64(p), User: user, Kernel: kernel, Weight: w}})
 	}
 	b.CPUs = []sampler.CPUStats{
 		{CPU: 0, Samples: 99, Weight: total / 2},
@@ -100,22 +109,27 @@ func heavyWorkload(procs, funcs, stacks int, seed int64) (sampler.Sampler, energ
 		}
 		return "?"
 	}
-	return sampler.NewMock(b, sampler.EventCycles, []int{0, 1}), symbol.NewStatic(syms), comm
+	return sampler.NewMock(b, sampler.EventCycles, []int{0, 1}), symbol.NewStatic(syms), comm,
+		func(id uint64) service.Service { return services[id] }
 }
 
 // mockWorkload is the fake sampler data for `ecobpf energy -mock-watts` on a system
 // without eBPF (the Mac). It is made up: a busyloop-like process (main.hot and
-// main.warm at 7:3 under main.round) and a web-service-like process with some kernel
-// time. Each interval returns the same stacks; the cycle weights are about one
+// main.warm at 7:3 under main.round) as a systemd service, and a web-service-like process
+// with some kernel time in a container. Each interval returns the same stacks; the cycle weights are about one
 // second of a 2 GHz CPU.
-func mockWorkload() (sampler.Sampler, energySymbolizer, top.CommFunc) {
+func mockWorkload() (sampler.Sampler, energySymbolizer, top.CommFunc, service.Namer) {
 	const (
 		hot, warm, round, mainFn = 0x401000, 0x402000, 0x403000, 0x404000
 		hash, handler, serve     = 0x601000, 0x602000, 0x603000
 		kern                     = 0xffffffff81000000
 	)
+	services := map[uint64]service.Service{
+		4242: {Name: "busyloop.service", Kind: service.Systemd, Cgroup: "/system.slice/busyloop.service"},
+		4300: {Name: "webapp", Kind: service.Container, Cgroup: "/system.slice/docker-webapp.scope"},
+	}
 	rec := func(tgid uint32, user, kernel []uint64, w uint64) sampler.Record {
-		return sampler.Record{Sample: attrib.Sample{TGID: tgid, PID: tgid, User: user, Kernel: kernel, Weight: w}}
+		return sampler.Record{Sample: attrib.Sample{TGID: tgid, PID: tgid, CgroupID: uint64(tgid), User: user, Kernel: kernel, Weight: w}}
 	}
 	// Caller frames are return addresses: a few bytes into the caller.
 	batch := sampler.Batch{
@@ -146,5 +160,6 @@ func mockWorkload() (sampler.Sampler, energySymbolizer, top.CommFunc) {
 		}
 		return "?"
 	}
-	return sampler.NewMock(batch, sampler.EventCycles, []int{0, 1}), sym, comm
+	return sampler.NewMock(batch, sampler.EventCycles, []int{0, 1}), sym, comm,
+		func(id uint64) service.Service { return services[id] }
 }

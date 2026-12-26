@@ -92,7 +92,7 @@ func installService(fl *flag.FlagSet, o *serveOptions, stdout, stderr io.Writer)
 		return fmt.Errorf("-history: the service can only write to %s; use that, or \"\" to save nothing", install.History)
 	}
 
-	s, _, _, err := openEnergySampler(o.pipelineFlags, stderr)
+	s, _, _, _, err := openEnergySampler(o.pipelineFlags, stderr)
 	if err != nil {
 		return err
 	}

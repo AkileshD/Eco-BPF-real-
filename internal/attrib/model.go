@@ -102,6 +102,7 @@ type StackEnergy struct {
 // ProcessEnergy is the estimated energy of one process (all its threads).
 type ProcessEnergy struct {
 	TGID     uint32
+	CgroupID uint64 // where it ran; the one with the most weight if it was moved meanwhile
 	EnergyUJ float64
 	Weight   uint64
 }

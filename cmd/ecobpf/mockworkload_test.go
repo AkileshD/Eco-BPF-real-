@@ -13,7 +13,7 @@ import (
 // heavyRing attributes the heavy workload for n 1 s intervals at 15 W and keeps them,
 // the way serve does.
 func heavyRing(t testing.TB, n int) []export.Interval {
-	s, sym, comm := mockWorkloadOf(workloadHeavy)
+	s, sym, comm, services := mockWorkloadOf(workloadHeavy)
 	t0 := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 	var ivs []export.Interval
 	for i := 1; i <= n; i++ {
@@ -26,7 +26,7 @@ func heavyRing(t testing.TB, n int) []export.Interval {
 		if !res.InvariantOK {
 			t.Fatalf("interval %d: invariant off by %v µJ", i, res.InvariantErrUJ)
 		}
-		ivs = append(ivs, export.NewInterval(export.Meta{Seq: uint64(i), End: end, Dt: time.Second, Event: "cycles"}, res))
+		ivs = append(ivs, export.NewInterval(export.Meta{Seq: uint64(i), End: end, Dt: time.Second, Event: "cycles", Services: services}, res))
 	}
 	return ivs
 }
@@ -38,6 +38,9 @@ func TestHeavyWorkload(t *testing.T) {
 	fr := export.Functions(ivs, export.Last(10*time.Second), api.Filter{}, 0)
 	flame := export.Flame(ivs, export.Last(10*time.Second), api.Filter{})
 	procs := export.Processes(ivs, export.Last(10*time.Second), api.Filter{}, 0)
+	if services := export.Services(ivs, export.Last(10*time.Second), api.Filter{}, 0); services.Count != 31 || services.Window.ShownJ != fr.Window.ShownJ {
+		t.Errorf("%d services, want 30 with one process each and batch.service", services.Count)
+	}
 	if fr.Count < 500 || flame.Count < 3000 || procs.Count < 30 {
 		t.Errorf("too small: %d functions, %d stacks, %d processes", fr.Count, flame.Count, procs.Count)
 	}

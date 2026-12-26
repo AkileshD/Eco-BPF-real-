@@ -14,6 +14,7 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
 	"github.com/AkileshD/Eco-BPF-real-/internal/endpoint"
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
+	"github.com/AkileshD/Eco-BPF-real-/internal/service"
 	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
 )
 
@@ -133,6 +134,16 @@ func scriptComm(pid uint32) string {
 	return map[uint32]string{42: "busyloop", 43: "webapp"}[pid]
 }
 
+// Cgroup numbers of the scripted services.
+const cgBusy, cgWeb = 7, 8
+
+func scriptServices(id uint64) service.Service {
+	return map[uint64]service.Service{
+		cgBusy: {Name: "busyloop.service", Kind: service.Systemd, Cgroup: "/system.slice/busyloop.service"},
+		cgWeb:  {Name: "web", Kind: service.Container, Cgroup: "/docker/4f1c"},
+	}[id]
+}
+
 var t0 = time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 
 // scripted returns interval seq (1-based): 1 s long, package 10 + seq J, idle 2 W,
@@ -141,10 +152,10 @@ func scripted(seq int) Interval { return NewInterval(resultOf(scriptedInput(seq)
 
 func scriptedInput(seq int) (_ int, pkgUJ uint64, idleW float64, samples []attrib.Sample) {
 	samples = []attrib.Sample{
-		{TGID: 42, PID: 42, User: []uint64{aHot + 0x10, aRound + 0x21, aMain + 0x31}, Weight: 700},
-		{TGID: 42, PID: 42, User: []uint64{aWarm + 0x10, aRound + 0x41, aMain + 0x31}, Weight: 300},
-		{TGID: 43, PID: 43, User: []uint64{aHash + 0x80, aHandler + 0x15, aServe + 0x22}, Weight: uint64(100 * seq)},
-		{TGID: 43, PID: 44, User: []uint64{aHandler + 0x40, aServe + 0x22}, Kernel: []uint64{aKern}, Weight: 100},
+		{TGID: 42, PID: 42, CgroupID: cgBusy, User: []uint64{aHot + 0x10, aRound + 0x21, aMain + 0x31}, Weight: 700},
+		{TGID: 42, PID: 42, CgroupID: cgBusy, User: []uint64{aWarm + 0x10, aRound + 0x41, aMain + 0x31}, Weight: 300},
+		{TGID: 43, PID: 43, CgroupID: cgWeb, User: []uint64{aHash + 0x80, aHandler + 0x15, aServe + 0x22}, Weight: uint64(100 * seq)},
+		{TGID: 43, PID: 44, CgroupID: cgWeb, User: []uint64{aHandler + 0x40, aServe + 0x22}, Kernel: []uint64{aKern}, Weight: 100},
 	}
 	return seq, uint64(10+seq) * 1_000_000, 2, samples
 }
@@ -161,7 +172,7 @@ func resultOf(seq int, pkgUJ uint64, idleW float64, samples []attrib.Sample) (Me
 	}, scriptSym, scriptComm, energy.Options{})
 	return Meta{
 		Seq: uint64(seq), End: end, Dt: time.Second, Event: "cycles", Source: "script", CPUs: 2,
-		IdleWatts: idleW, Health: api.Health{CPUSamples: 99, Idle: 1},
+		IdleWatts: idleW, Health: api.Health{CPUSamples: 99, Idle: 1}, Services: scriptServices,
 	}, res
 }
 
@@ -188,6 +199,9 @@ func TestNewInterval(t *testing.T) {
 	if len(iv.Processes) != 2 || iv.Processes[0].Comm != "busyloop" || !near(iv.Processes[0].EnergyJ, 7.5) || !near(iv.Processes[0].Pct, 100*7.5/9) {
 		t.Errorf("processes: %+v", iv.Processes)
 	}
+	if got := iv.byPID()[43]; got.Comm != "webapp" || service.Service(got.Service) != scriptServices(cgWeb) {
+		t.Errorf("process 43: %+v", got)
+	}
 	if len(iv.Funcs) != 8 || iv.Funcs[0].Name != "main.hot" || iv.Funcs[0].Module != "/bin/busyloop" || !near(iv.Funcs[0].SelfJ, 5.25) {
 		t.Errorf("funcs: %+v", iv.Funcs)
 	}
@@ -202,8 +216,8 @@ func TestNewInterval(t *testing.T) {
 	}
 	for _, s := range iv.Stacks {
 		k := strings.Join(s.Frames, ";")
-		if w, ok := want[strconv.Itoa(int(s.PID))+" "+k]; !ok || !near(s.EnergyJ, w) || s.Comm != scriptComm(s.PID) {
-			t.Errorf("stack %d %s = %v (%s)", s.PID, k, s.EnergyJ, s.Comm)
+		if w, ok := want[strconv.Itoa(int(s.PID))+" "+k]; !ok || !near(s.EnergyJ, w) {
+			t.Errorf("stack %d %s = %v", s.PID, k, s.EnergyJ)
 		}
 	}
 }
@@ -268,7 +282,7 @@ func TestFunctionsWindow(t *testing.T) {
 	// seq 4: active 12 J over Σw 1500; seq 5: active 13 J over Σw 1600.
 	hot := 12*700.0/1500 + 13*700.0/1600
 	f := r.Functions[0]
-	if f.Rank != 1 || f.Function != "main.hot" || f.Module != "/bin/busyloop" || f.Comm != "busyloop" || f.PID != 42 ||
+	if f.Rank != 1 || f.Function != "main.hot" || f.Module != "/bin/busyloop" || f.Comm != "busyloop" || f.PID != 42 || f.Service.Name != "busyloop.service" ||
 		!near(f.SelfJ, hot) || !near(f.TotalJ, hot) || !near(f.SelfPct, 100*hot/25) {
 		t.Errorf("top row: %+v (want self %v)", f, hot)
 	}
@@ -323,6 +337,7 @@ func TestEmptyWindow(t *testing.T) {
 		"functions": Functions(nil, Last(time.Second), api.Filter{}, 10).Window,
 		"processes": Processes(nil, Last(time.Second), api.Filter{}, 10).Window,
 		"flame":     Flame(nil, Last(time.Second), api.Filter{}).Window,
+		"services":  Services(nil, Last(time.Second), api.Filter{}, 10).Window,
 	} {
 		if w.Intervals != 0 || !w.InvariantOK || w.ActiveJ != 0 {
 			t.Errorf("%s: %+v", name, w)
@@ -336,6 +351,9 @@ func TestEmptyWindow(t *testing.T) {
 	}
 	if r := Flame(nil, Last(time.Second), api.Filter{}); r.Stacks == nil {
 		t.Error("stacks is nil")
+	}
+	if r := Services(nil, Last(time.Second), api.Filter{}, 10); r.Services == nil {
+		t.Error("services is nil")
 	}
 }
 
@@ -360,6 +378,71 @@ func TestProcessesWindow(t *testing.T) {
 	}
 	if r := Processes(ivs, Last(time.Hour), api.Filter{PID: 43}, 0); len(r.Processes) != 1 || !near(r.Processes[0].Pct, 100) {
 		t.Errorf("pid 43: %+v", r)
+	}
+}
+
+// A service's energy is that of all its processes, whatever cgroup it has at the moment.
+func TestServicesWindow(t *testing.T) {
+	var ivs []Interval
+	for seq := 1; seq <= 3; seq++ {
+		n, pkg, idle, samples := scriptedInput(seq)
+		samples = append(samples,
+			attrib.Sample{TGID: 50, CgroupID: cgWeb, User: []uint64{aHot}, Weight: 400}, // a second process of web
+			attrib.Sample{TGID: 60, CgroupID: 99, User: []uint64{aHot}, Weight: 50})
+		meta, res := resultOf(n, pkg, idle, samples)
+		meta.Services = func(id uint64) service.Service {
+			if id == 99 {
+				return service.Unknown
+			}
+			s := scriptServices(id)
+			if id == cgWeb && seq == 3 {
+				s.Cgroup = "/docker/new" // web was made again
+			}
+			return s
+		}
+		ivs = append(ivs, NewInterval(meta, res))
+	}
+	sum := map[string]float64{}
+	for _, p := range Processes(ivs, Last(time.Hour), api.Filter{}, 0).Processes {
+		sum[map[uint32]string{42: "busyloop.service", 43: "web", 50: "web", 60: "[unknown]"}[p.PID]] += p.EnergyJ
+	}
+	r := Services(ivs, Last(time.Hour), api.Filter{}, 0)
+	if r.Count != 3 || len(r.Services) != 3 {
+		t.Fatalf("services: %+v", r.Services)
+	}
+	total, last := 0.0, math.Inf(1)
+	for i, s := range r.Services {
+		if s.Rank != i+1 || s.EnergyJ > last || !near(s.EnergyJ, sum[s.Name]) || !near(s.Pct, 100*s.EnergyJ/r.Window.ShownJ) {
+			t.Errorf("row %d: %+v, its processes have %v J", i, s, sum[s.Name])
+		}
+		if s.Name == "web" && (s.Kind != service.Container || s.Cgroup != "/docker/new") {
+			t.Errorf("web: %+v", s)
+		}
+		total, last = total+s.EnergyJ, s.EnergyJ
+	}
+	if !near(total, r.Window.ShownJ) || !near(total+r.Window.UnattributedJ, r.Window.ActiveJ) {
+		t.Errorf("Σ services %v, shown %v, active %v", total, r.Window.ShownJ, r.Window.ActiveJ)
+	}
+	if r = Services(ivs, Last(time.Hour), api.Filter{}, 1); r.Count != 3 || len(r.Services) != 1 {
+		t.Errorf("n=1: %+v", r)
+	}
+	// The filter shows the same energy everywhere.
+	web := api.Filter{Service: "web"}
+	if r = Services(ivs, Last(time.Hour), web, 0); r.Count != 1 || !near(r.Window.ShownJ, sum["web"]) || r.Window.Filter != web {
+		t.Errorf("web: %+v", r)
+	}
+	var stacks, functions float64
+	for _, s := range Flame(ivs, Last(time.Hour), web).Stacks {
+		stacks += s.EnergyJ
+		if s.Service != "web" {
+			t.Errorf("stack: %+v", s)
+		}
+	}
+	for _, f := range Functions(ivs, Last(time.Hour), web, 0).Functions {
+		functions += f.SelfJ
+	}
+	if !near(stacks, sum["web"]) || !near(functions, sum["web"]) {
+		t.Errorf("web has %v J, its stacks %v J, its functions %v J", sum["web"], stacks, functions)
 	}
 }
 
@@ -392,7 +475,7 @@ func TestWindowInvariantRandom(t *testing.T) {
 	for seq := 1; seq <= 120; seq++ {
 		var samples []attrib.Sample
 		for i := rng.Intn(40); i > 0; i-- { // sometimes no samples: all unattributed
-			s := attrib.Sample{TGID: uint32(40 + rng.Intn(4)), Weight: uint64(rng.Int63n(3_000_000_000 / 99))}
+			s := attrib.Sample{TGID: uint32(40 + rng.Intn(4)), CgroupID: uint64(6 + rng.Intn(3)), Weight: uint64(rng.Int63n(3_000_000_000 / 99))}
 			for d := rng.Intn(6); d > 0; d-- {
 				s.User = append(s.User, addrs[rng.Intn(len(addrs))]+uint64(rng.Intn(0x100)))
 			}
@@ -413,7 +496,7 @@ func TestWindowInvariantRandom(t *testing.T) {
 		if !w.InvariantOK {
 			t.Fatalf("window invariant flagged: %+v", w)
 		}
-		var active, self, procs, stacks float64
+		var active, self, procs, services, stacks float64
 		for _, iv := range Select(part, Last(window)) {
 			active += iv.ActiveJ
 		}
@@ -422,6 +505,9 @@ func TestWindowInvariantRandom(t *testing.T) {
 		}
 		for _, p := range Processes(part, Last(window), api.Filter{}, 0).Processes {
 			procs += p.EnergyJ
+		}
+		for _, s := range Services(part, Last(window), api.Filter{}, 0).Services {
+			services += s.EnergyJ
 		}
 		for _, s := range Flame(part, Last(window), api.Filter{}).Stacks {
 			stacks += s.EnergyJ
@@ -432,7 +518,7 @@ func TestWindowInvariantRandom(t *testing.T) {
 			endpoints += e.EnergyJ
 		}
 		tol := math.Max(1e-9*active, 1e-12)
-		for name, sum := range map[string]float64{"self": self, "process": procs, "stack": stacks, "endpoint + other": endpoints} {
+		for name, sum := range map[string]float64{"self": self, "process": procs, "service": services, "stack": stacks, "endpoint + other": endpoints} {
 			if d := math.Abs(sum + w.UnattributedJ - active); d > tol || math.Abs(w.ActiveJ-active) > tol {
 				t.Fatalf("trial %d (%d intervals, %v): Σ %s %v + unattributed %v vs active %v (window %v)",
 					trial, w.Intervals, window, name, sum, w.UnattributedJ, active, w.ActiveJ)

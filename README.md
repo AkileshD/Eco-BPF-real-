@@ -44,6 +44,16 @@ sudo ecobpf uninstall                      # stops it and removes everything it 
 
 It takes the same flags as `ecobpf serve` and saves them in `/etc/ecobpf/config.json`. The dashboard listens on `127.0.0.1:7070` only; to open it from your own machine, use `ssh -L 7070:127.0.0.1:7070 <server>`. Running `install` again updates the program and keeps the settings.
 
+## Energy per container, pod and service
+
+```sh
+ecobpf services                # what each one used in the last 10 s; -window 5m looks further back
+```
+
+It lists systemd services, Docker and Podman containers, and Kubernetes pods by name, each with all its processes. There is nothing to set up: the names come from files that are on the machine anyway. If a container ends within a second or so, its name can be missing, and its energy is in the row `[unknown]`.
+
+In the API, `/services` has these rows, and `/functions`, `/processes` and `/endpoints` name the service of each of theirs. `service=NAME` shows only one. Every answer also names the machine (`node`): by its host name, or as `serve -node NAME` says.
+
 ## What changed?
 
 Record a running agent before and after a change, then compare the two files. Neither command needs root.
@@ -141,7 +151,7 @@ bin/ecobpf-lab -mix search=1 -rate 40 fix.patch    # needs a running agent, and 
 
 It prints the estimated joules per request of both copies, and warns if the patched one answers a page differently.
 
-Nobody has checked the code in a patch, so both copies are built and run in a sandbox. They can't open network connections or other files, and they have limits on time and memory. A patch that never ends is stopped. The sandbox needs Linux 5.13 or newer on x86-64, with Landlock (Ubuntu, Debian and Fedora have it on). It is made for mistakes, not for an attacker: don't use it for a patch from someone you don't trust.
+Nobody has checked the code in a patch, so both copies are built and run in a sandbox. They can't open network connections or other files, and they have limits on time and memory. A patch that never ends is stopped. The sandbox needs Linux 5.13 or newer on x86-64, with Landlock (Ubuntu 22.04 and 24.04 have it on). It is made for mistakes, not for an attacker: don't use it for a patch from someone you don't trust.
 
 A patch may only change Go files in `demo/app`. On Campus runs its default versions here (for search, "Naive").
 

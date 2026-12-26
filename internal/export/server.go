@@ -16,6 +16,7 @@ import (
 
 // Info is the agent's fixed configuration, shown by /health.
 type Info struct {
+	Node       string // the machine's name
 	Event      string
 	Source     string
 	IdleWatts  float64
@@ -53,6 +54,7 @@ func NewServer(ring *Ring[Interval], history *History, info Info, status func() 
 	s.mux.HandleFunc("GET "+api.PathProcesses, s.processes)
 	s.mux.HandleFunc("GET "+api.PathFlame, s.flame)
 	s.mux.HandleFunc("GET "+api.PathEndpoints, s.endpoints)
+	s.mux.HandleFunc("GET "+api.PathServices, s.services)
 	s.mux.HandleFunc("GET "+api.PathHealth, s.health)
 	s.mux.HandleFunc("GET "+api.PathHistory, s.minutes)
 	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
@@ -78,7 +80,7 @@ func (s *Server) intervals(w http.ResponseWriter, r *http.Request) {
 		}
 		since = n
 	}
-	resp := api.IntervalsResponse{Intervals: []api.Interval{}}
+	resp := api.IntervalsResponse{Node: s.info.Node, Intervals: []api.Interval{}}
 	for _, iv := range s.ring.Snapshot() {
 		resp.LatestSeq = iv.Seq
 		if iv.Seq > since {
@@ -94,7 +96,7 @@ func (s *Server) pastIntervals(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	resp := api.IntervalsResponse{Intervals: []api.Interval{}}
+	resp := api.IntervalsResponse{Node: s.info.Node, Intervals: []api.Interval{}}
 	if last, ok := s.ring.Last(); ok {
 		resp.LatestSeq = last.Seq
 	}
@@ -106,25 +108,41 @@ func (s *Server) pastIntervals(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) functions(w http.ResponseWriter, r *http.Request) {
 	if q, ivs, ok := s.ask(w, r, true); ok {
-		writeJSON(w, Functions(ivs, q.span, q.filter, q.n))
+		resp := Functions(ivs, q.span, q.filter, q.n)
+		resp.Window.Node = s.info.Node
+		writeJSON(w, resp)
 	}
 }
 
 func (s *Server) processes(w http.ResponseWriter, r *http.Request) {
 	if q, ivs, ok := s.ask(w, r, true); ok {
-		writeJSON(w, Processes(ivs, q.span, q.filter, q.n))
+		resp := Processes(ivs, q.span, q.filter, q.n)
+		resp.Window.Node = s.info.Node
+		writeJSON(w, resp)
 	}
 }
 
 func (s *Server) flame(w http.ResponseWriter, r *http.Request) {
 	if q, ivs, ok := s.ask(w, r, false); ok {
-		writeJSON(w, Flame(ivs, q.span, q.filter))
+		resp := Flame(ivs, q.span, q.filter)
+		resp.Window.Node = s.info.Node
+		writeJSON(w, resp)
 	}
 }
 
 func (s *Server) endpoints(w http.ResponseWriter, r *http.Request) {
 	if q, ivs, ok := s.ask(w, r, true); ok {
-		writeJSON(w, Endpoints(ivs, q.span, q.filter, q.n, endpoint.Default))
+		resp := Endpoints(ivs, q.span, q.filter, q.n, endpoint.Default)
+		resp.Window.Node = s.info.Node
+		writeJSON(w, resp)
+	}
+}
+
+func (s *Server) services(w http.ResponseWriter, r *http.Request) {
+	if q, ivs, ok := s.ask(w, r, true); ok {
+		resp := Services(ivs, q.span, q.filter, q.n)
+		resp.Window.Node = s.info.Node
+		writeJSON(w, resp)
 	}
 }
 
@@ -183,14 +201,14 @@ func (s *Server) minutes(w http.ResponseWriter, r *http.Request) {
 		span.To = time.Now()
 		span.From = span.To.Add(-span.Window)
 	}
-	resp := api.HistoryResponse{From: span.From, To: span.To}
+	resp := api.HistoryResponse{Node: s.info.Node, From: span.From, To: span.To}
 	resp.Minutes, resp.Unreadable = s.history.Minutes(span.From, span.To)
 	writeJSON(w, resp)
 }
 
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 	h := api.HealthResponse{
-		Status: "waiting", Version: "v1",
+		Status: "waiting", Version: "v1", Node: s.info.Node,
 		Event: s.info.Event, Source: s.info.Source, IdleWatts: s.info.IdleWatts, IdleSource: s.info.IdleSource,
 		FreqHz: s.info.FreqHz, CPUs: s.info.CPUs, IntervalMS: s.info.Interval.Milliseconds(),
 		Keep: s.ring.Cap(), Held: s.ring.Len(),
@@ -218,7 +236,8 @@ type query struct {
 	n      int
 }
 
-// parseQuery reads window or from and to, pid, comm and, when withN, n (0 = all rows).
+// parseQuery reads window or from and to, pid, comm, service and, when withN, n (0 = all
+// rows).
 func parseQuery(v url.Values, withN bool) (query, error) {
 	q := query{n: api.DefaultN}
 	var err error
@@ -232,7 +251,7 @@ func parseQuery(v url.Values, withN bool) (query, error) {
 		}
 		q.filter.PID = uint32(n)
 	}
-	q.filter.Comm = v.Get("comm")
+	q.filter.Comm, q.filter.Service = v.Get("comm"), v.Get("service")
 	if s := v.Get("n"); s != "" {
 		if !withN {
 			return q, errors.New("n: not supported here")

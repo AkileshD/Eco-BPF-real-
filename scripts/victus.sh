@@ -12,6 +12,7 @@
 #   sudo scripts/victus.sh V22         # race those pairs against RAPL and compare with V21 (~12 min)
 #   sudo scripts/victus.sh V23         # Redis and Postgres: names from debug files (~1 min; needs both)
 #   sudo env "PATH=$PATH" scripts/victus.sh V24   # lab mode: three patches in the sandbox (~3 min; needs your Go)
+#   sudo scripts/victus.sh V25         # energy per service and container, by name (~1 min; needs Docker or Podman)
 #   sudo scripts/victus.sh V2 V4       # any subset, in the order given
 #
 # Every command's output goes to victus/results/<UTC time>-<commit>/, plus summary.md:
@@ -494,6 +495,31 @@ V24() { # lab mode: three patches for On Campus, tried as the user who called su
 	record V24 "$($CHECK lab "$OUT")"
 }
 
+V25() { # the busyloop as a systemd service and in a container: both by name, and the sums
+	local d
+	d=$(command -v docker || command -v podman)
+	if [ -z "$d" ]; then
+		record V25 $'FAIL\tneeds Docker or Podman: victus/tasks/V25-services.md'
+		return
+	fi
+	# An image with nothing but the busyloop in it, so nothing has to be downloaded.
+	tar -C bin -c busyloop | "$d" import - ecobpf-v25:local >"$OUT/v25-setup.txt" 2>&1
+	serve_up v25-serve.txt
+	systemd-run --unit=ecobpf-v25 --collect "$REPO/bin/busyloop" -duration 60s >>"$OUT/v25-setup.txt" 2>&1
+	"$d" run -d --rm --name ecobpf-v25-box ecobpf-v25:local /busyloop -duration 60s >>"$OUT/v25-setup.txt" 2>&1
+	sleep 14
+	curl -s "$API/services?window=10s&n=0" >"$OUT/v25-services.json"
+	curl -s "$API/functions?window=10s&service=ecobpf-v25-box" >"$OUT/v25-box.json"
+	bin/ecobpf services -n 50 >"$OUT/v25-services.txt" 2>&1
+	{
+		"$d" rm -f ecobpf-v25-box
+		systemctl stop ecobpf-v25
+		"$d" rmi ecobpf-v25:local
+	} >>"$OUT/v25-setup.txt" 2>&1
+	stop "$SV"
+	record V25 "$($CHECK services "$OUT")"
+}
+
 V10() { record V10 $'CHECK	needs a browser: victus/tasks/V10-dashboard.md'; }
 V13() { record V13 $'CHECK	needs a browser: victus/tasks/V13-overview-staffroom.md'; }
 V15() { record V15 $'CHECK	needs a browser: victus/tasks/V15-usability.md'; }
@@ -627,7 +653,7 @@ V22() { # the check: the same pairs at the same request rate, and what RAPL show
 }
 # ---- run ----
 for t in $TASKS; do
-	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 V18 V19 V20 V21 V22 V23 V24)"
+	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 V18 V19 V20 V21 V22 V23 V24 V25)"
 done
 {
 	echo "# Victus run $(date -u +%Y-%m-%dT%H:%M:%SZ), commit $COMMIT"

@@ -30,7 +30,8 @@ type Query struct {
 	From, To time.Time // a time in the past, instead of Window
 	PID      uint32
 	Comm     string
-	N        int // /functions, /processes and /endpoints; ignored by /flame
+	Service  string
+	N        int // ignored by /flame
 }
 
 func (q Query) values() url.Values {
@@ -47,6 +48,9 @@ func (q Query) values() url.Values {
 	}
 	if q.Comm != "" {
 		v.Set("comm", q.Comm)
+	}
+	if q.Service != "" {
+		v.Set("service", q.Service)
 	}
 	if q.N > 0 {
 		v.Set("n", strconv.Itoa(q.N))
@@ -87,6 +91,12 @@ func (c *Client) Flame(ctx context.Context, q Query) (FlameResponse, error) {
 func (c *Client) Endpoints(ctx context.Context, q Query) (EndpointsResponse, error) {
 	var r EndpointsResponse
 	return r, c.get(ctx, PathEndpoints, q.values(), &r)
+}
+
+// Services returns joules per container, pod and systemd service summed over a window.
+func (c *Client) Services(ctx context.Context, q Query) (ServicesResponse, error) {
+	var r ServicesResponse
+	return r, c.get(ctx, PathServices, q.values(), &r)
 }
 
 // History returns the summaries of the minutes saved in a window (DefaultHistory if none

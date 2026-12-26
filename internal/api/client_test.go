@@ -12,6 +12,7 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
 	"github.com/AkileshD/Eco-BPF-real-/internal/export"
+	"github.com/AkileshD/Eco-BPF-real-/internal/service"
 	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
 )
 
@@ -36,10 +37,11 @@ func server(t *testing.T) *httptest.Server {
 			Start: end.Add(-time.Second), End: end, PackageUJ: 4_000_000,
 			Samples: []attrib.Sample{
 				{TGID: 1, User: []uint64{0x1010, 0x2020}, Weight: 3},
-				{TGID: 2, User: []uint64{0x3010}, Weight: 1},
+				{TGID: 2, CgroupID: 1, User: []uint64{0x3010}, Weight: 1},
 			},
 		}, sym, comm, energy.Options{})
-		meta := export.Meta{Seq: uint64(seq), End: end, Dt: time.Second, Event: "cycles", Source: "mock"}
+		meta := export.Meta{Seq: uint64(seq), End: end, Dt: time.Second, Event: "cycles", Source: "mock",
+			Services: func(id uint64) service.Service { return []service.Service{{Name: "app.service"}, {Name: "db"}}[id] }}
 		ring.Push(export.NewInterval(meta, res))
 		history.Add(meta, res)
 	}
@@ -83,6 +85,11 @@ func TestClient(t *testing.T) {
 	pr, err := c.Processes(ctx, api.Query{Comm: "other"})
 	if err != nil || pr.Count != 1 || pr.Processes[0].EnergyJ != 5 || pr.Processes[0].Pct != 100 {
 		t.Errorf("Processes = %+v, %v", pr, err)
+	}
+
+	sr, err := c.Services(ctx, api.Query{Service: "db"})
+	if err != nil || sr.Count != 1 || sr.Services[0].Name != "db" || sr.Services[0].EnergyJ != 5 {
+		t.Errorf("Services = %+v, %v", sr, err)
 	}
 
 	fl, err := c.Flame(ctx, api.Query{Window: time.Second, N: 7}) // N is dropped for /flame

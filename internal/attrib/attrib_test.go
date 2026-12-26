@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -484,5 +485,27 @@ func TestStacks(t *testing.T) {
 	}
 	if strings.Join(got, " ") != "1:f 1:g 2:g" {
 		t.Errorf("tie order = %v", got)
+	}
+}
+
+// A process that was moved to another cgroup belongs to the one it used most in, and every
+// cgroup still gets the energy that was used in it.
+func TestProcessCgroup(t *testing.T) {
+	r := Compute([]Sample{
+		{TGID: 1, CgroupID: 5, User: []uint64{0x10}, Weight: 1},
+		{TGID: 1, CgroupID: 4, User: []uint64{0x10}, Weight: 2},
+		{TGID: 1, CgroupID: 5, User: []uint64{0x20}, Weight: 2},
+		{TGID: 2, CgroupID: 9, User: []uint64{0x10}, Weight: 2}, // a tie: the smaller number
+		{TGID: 2, CgroupID: 8, User: []uint64{0x10}, Weight: 2},
+		{TGID: 3, User: []uint64{0x10}, Weight: 1},
+	}, 10, 0, nil)
+	want := []ProcessEnergy{{TGID: 1, CgroupID: 5, EnergyUJ: 5, Weight: 5}, {TGID: 2, CgroupID: 8, EnergyUJ: 4, Weight: 4}, {TGID: 3, EnergyUJ: 1, Weight: 1}}
+	if !slices.Equal(r.Processes, want) {
+		t.Errorf("processes %+v, want %+v", r.Processes, want)
+	}
+	for _, c := range r.Cgroups {
+		if want := map[uint64]float64{5: 3, 4: 2, 9: 2, 8: 2, 0: 1}[c.CgroupID]; c.EnergyUJ != want {
+			t.Errorf("cgroup %d: %v µJ, want %v", c.CgroupID, c.EnergyUJ, want)
+		}
 	}
 }

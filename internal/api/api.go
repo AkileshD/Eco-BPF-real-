@@ -19,6 +19,7 @@ const (
 	PathProcesses = Version + "/processes"
 	PathFlame     = Version + "/flame"
 	PathEndpoints = Version + "/endpoints"
+	PathServices  = Version + "/services"
 	PathHealth    = Version + "/health"
 	PathHistory   = Version + "/history"
 )
@@ -44,10 +45,19 @@ type Health struct {
 	MissingStacks int    `json:"missing_stacks"`
 }
 
+// Service is the container, pod or systemd service that a process belongs to (S30). All
+// three are "" in history saved before 2026-12-26.
+type Service struct {
+	Name   string `json:"service"`      // caddy.service, a container's name, namespace/pod, or [unknown]
+	Kind   string `json:"service_kind"` // systemd, container, pod, or cgroup if it is none of them
+	Cgroup string `json:"cgroup"`       // the path of its cgroup, such as /system.slice/caddy.service
+}
+
 // ProcessEnergy is one process's estimated energy.
 type ProcessEnergy struct {
-	PID     uint32  `json:"pid"`
-	Comm    string  `json:"comm"`
+	PID  uint32 `json:"pid"`
+	Comm string `json:"comm"`
+	Service
 	EnergyJ float64 `json:"energy_j"`
 	Pct     float64 `json:"pct"` // of the shown energy (after filters)
 }
@@ -77,21 +87,24 @@ type Interval struct {
 
 // IntervalsResponse is GET /intervals?since=, or ?from=&to=.
 type IntervalsResponse struct {
+	Node      string     `json:"node"`
 	LatestSeq uint64     `json:"latest_seq"` // 0 before the first interval
 	Intervals []Interval `json:"intervals"`  // oldest first
 }
 
-// Filter echoes the pid/comm filter of a request. Filters only choose what is shown:
-// energy is always split over all samples.
+// Filter echoes the filter of a request. Filters only choose what is shown: energy is
+// always split over all samples.
 type Filter struct {
-	PID  uint32 `json:"pid"`  // 0 = all
-	Comm string `json:"comm"` // "" = all
+	PID     uint32 `json:"pid"`     // 0 = all
+	Comm    string `json:"comm"`    // "" = all
+	Service string `json:"service"` // "" = all
 }
 
 // Window describes the intervals a /functions, /processes or /flame answer sums over.
 // An interval belongs to the window when its midpoint is within Seconds of the end of
 // the newest interval, or between the request's from and to.
 type Window struct {
+	Node      string    `json:"node"`      // the machine; see serve -node
 	Seconds   float64   `json:"seconds"`   // requested window length
 	Intervals int       `json:"intervals"` // intervals summed
 	FirstSeq  uint64    `json:"first_seq"`
@@ -123,6 +136,7 @@ type Function struct {
 	Module   string  `json:"module"`
 	PID      uint32  `json:"pid"`
 	Comm     string  `json:"comm"`
+	Service
 	// SelfWeight and TotalWeight are the summed sample weights behind SelfJ and
 	// TotalJ, in the unit of the interval's event: CPU cycles, or ns on cpu-clock.
 	// There is no per-function sample count: the eBPF map sums weight per stack.
@@ -130,15 +144,15 @@ type Function struct {
 	TotalWeight uint64 `json:"total_weight"`
 }
 
-// FunctionsResponse is GET /functions?window=&pid=&comm=&n=. Here and in the next three,
-// from= and to= (RFC 3339 times) ask for a time in the past instead of window=.
+// FunctionsResponse is GET /functions?window=&pid=&comm=&service=&n=. Here and in the next
+// four, from= and to= (RFC 3339 times) ask for a time in the past instead of window=.
 type FunctionsResponse struct {
 	Window    Window     `json:"window"`
 	Count     int        `json:"count"`     // functions before the n cut
 	Functions []Function `json:"functions"` // by self, then total, descending
 }
 
-// ProcessesResponse is GET /processes?window=&pid=&comm=&n=.
+// ProcessesResponse is GET /processes?window=&pid=&comm=&service=&n=.
 type ProcessesResponse struct {
 	Window    Window          `json:"window"`
 	Count     int             `json:"count"` // processes before the n cut
@@ -149,11 +163,12 @@ type ProcessesResponse struct {
 type Stack struct {
 	PID     uint32   `json:"pid"`
 	Comm    string   `json:"comm"`
-	Frames  []string `json:"frames"` // root first, leaf last; the leaf gets EnergyJ as self
+	Service string   `json:"service"` // /processes has the rest about it
+	Frames  []string `json:"frames"`  // root first, leaf last; the leaf gets EnergyJ as self
 	EnergyJ float64  `json:"energy_j"`
 }
 
-// FlameResponse is GET /flame?window=&pid=&comm=. Σ stacks energy_j over all
+// FlameResponse is GET /flame?window=&pid=&comm=&service=. Σ stacks energy_j over all
 // processes = Σ self of all functions.
 type FlameResponse struct {
 	Window Window  `json:"window"`
@@ -161,7 +176,7 @@ type FlameResponse struct {
 	Stacks []Stack `json:"stacks"` // by energy descending
 }
 
-// EndpointsResponse is GET /endpoints?window=&pid=&comm=&n=: joules per request
+// EndpointsResponse is GET /endpoints?window=&pid=&comm=&service=&n=: joules per request
 // handler over a window (S12). Each stack's energy goes to the handler frame found in
 // it (Go net/http servers, and Caddy by module; see internal/endpoint). Σ endpoints
 // energy_j + other_j = window.shown_j.
@@ -176,19 +191,38 @@ type EndpointsResponse struct {
 // EndpointEnergy is one handler of one process, summed over a window. An estimate,
 // like every per-function number.
 type EndpointEnergy struct {
-	Rank     int     `json:"rank"`
-	Endpoint string  `json:"endpoint"` // the handler without its package path, e.g. web.(*Server).search; for Caddy, the module, e.g. file_server
-	Handler  string  `json:"handler"`  // the full handler function name
-	PID      uint32  `json:"pid"`
-	Comm     string  `json:"comm"`
-	EnergyJ  float64 `json:"energy_j"`
-	Pct      float64 `json:"pct"` // of window.shown_j
+	Rank     int    `json:"rank"`
+	Endpoint string `json:"endpoint"` // the handler without its package path, e.g. web.(*Server).search; for Caddy, the module, e.g. file_server
+	Handler  string `json:"handler"`  // the full handler function name
+	PID      uint32 `json:"pid"`
+	Comm     string `json:"comm"`
+	Service
+	EnergyJ float64 `json:"energy_j"`
+	Pct     float64 `json:"pct"` // of window.shown_j
+}
+
+// ServicesResponse is GET /services?window=&pid=&comm=&service=&n=: joules per container,
+// pod and systemd service. Every process is in one of the rows, so Σ services energy_j =
+// window.shown_j.
+type ServicesResponse struct {
+	Window   Window          `json:"window"`
+	Count    int             `json:"count"`    // services before the n cut
+	Services []ServiceEnergy `json:"services"` // by energy descending
+}
+
+// ServiceEnergy is one service, with all its processes, summed over a window.
+type ServiceEnergy struct {
+	Rank int `json:"rank"`
+	Service
+	EnergyJ float64 `json:"energy_j"`
+	Pct     float64 `json:"pct"` // of window.shown_j
 }
 
 // HealthResponse is GET /health.
 type HealthResponse struct {
 	Status     string  `json:"status"` // "ok", or "waiting" before the first interval
 	Version    string  `json:"version"`
+	Node       string  `json:"node"` // the machine; see serve -node
 	Event      string  `json:"event"`
 	Source     string  `json:"source"`
 	IdleWatts  float64 `json:"idle_watts"`
@@ -220,6 +254,7 @@ type HistoryHealth struct {
 // HistoryResponse is GET /history?window=, or ?from=&to=: one summary for each saved
 // minute, to find a past spike in. The minute that is running is not in it yet.
 type HistoryResponse struct {
+	Node       string          `json:"node"`
 	From       time.Time       `json:"from"`
 	To         time.Time       `json:"to"`
 	Minutes    []HistoryMinute `json:"minutes"`    // oldest first

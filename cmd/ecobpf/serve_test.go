@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"io/fs"
 	"math"
 	"net"
 	"net/http"
 	"strings"
+	"syscall"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
@@ -86,7 +89,10 @@ func (r *serveRun) finish(t *testing.T) int {
 func TestServeEndToEnd(t *testing.T) {
 	fake := &fakeSampler{batch: busyBatch()}
 	energyEnv(t, fake, steps)
-	r := startServe(t, "-idle-watts", "0", "-keep", "3")
+	machine := procFS.(fstest.MapFS) // pid 42's cgroup has the number 1000
+	machine["sys/fs/cgroup/cgroup.controllers"] = &fstest.MapFile{}
+	machine["sys/fs/cgroup/system.slice/busyloop.service"] = &fstest.MapFile{Mode: fs.ModeDir, Sys: &syscall.Stat_t{Ino: 1000}}
+	r := startServe(t, "-idle-watts", "0", "-keep", "3", "-node", "victus")
 	r.waitSeq(t, 5)
 	ctx := context.Background()
 
@@ -114,6 +120,12 @@ func TestServeEndToEnd(t *testing.T) {
 	pr, err := r.client.Processes(ctx, api.Query{Window: time.Hour})
 	if err != nil || pr.Count != 2 {
 		t.Errorf("processes: %+v, %v", pr, err)
+	}
+
+	sr, err := r.client.Services(ctx, api.Query{Window: time.Hour})
+	if err != nil || sr.Count != 2 || sr.Services[0].Name != "[unknown]" && sr.Services[1].Name != "[unknown]" ||
+		sr.Services[0].Name != "busyloop.service" && sr.Services[1].Name != "busyloop.service" || sr.Window.Node != "victus" {
+		t.Errorf("services: %+v, %v", sr, err)
 	}
 
 	fl, err := r.client.Flame(ctx, api.Query{Window: time.Hour, PID: 42})
@@ -153,7 +165,7 @@ func TestServeEndToEnd(t *testing.T) {
 		t.Errorf("exit %d: %s", code, r.stderr)
 	}
 	for _, want := range []string{
-		"# serving http://127.0.0.1:", "# dashboard http://127.0.0.1:", "/api/v1/ (intervals, functions, processes, flame, endpoints, health)",
+		"# serving http://127.0.0.1:", "# dashboard http://127.0.0.1:", "/api/v1/ (intervals, functions, processes, services, flame, endpoints, health)",
 		"# energy source script, idle 0.00 W (-idle-watts); event cpu-clock @ 99 Hz on 2 CPUs, interval 100ms, keep 3",
 		"# per-function joules are estimates",
 	} {
@@ -181,6 +193,43 @@ func TestServeMockWorkload(t *testing.T) {
 	}
 	if code := r.finish(t); code != 0 || !strings.Contains(r.stderr.String(), "built-in fake workload") || !strings.Contains(r.stdout.String(), "energy source mock") {
 		t.Errorf("exit %d:\n%s\n%s", code, r.stdout, r.stderr)
+	}
+}
+
+// ecobpf services shows them by name, and says that mock joules are not real.
+func TestServices(t *testing.T) {
+	energyEnv(t, nil, nil)
+	r := startServe(t, "-mock-watts", "15", "-idle-watts", "5", "-node", "victus")
+	r.waitSeq(t, 2)
+	for _, tc := range []struct {
+		args []string
+		code int
+		want []string
+	}{
+		{nil, 0, []string{"victus used ", " W), ESTIMATED per service:", "66.7%", "busyloop.service (systemd)", "33.3%", "webapp (container)", "not real joules"}},
+		{[]string{"-n", "1"}, 0, []string{"and 1 more (-n 2)"}},
+		{[]string{"-json"}, 0, []string{`"service":"webapp","service_kind":"container","cgroup":"/system.slice/docker-webapp.scope"`, `"node":"victus"`}},
+		{[]string{"-n", "0"}, 2, []string{"-n at least 1"}},
+	} {
+		var out bytes.Buffer
+		if code := run(append([]string{"services", "-agent", r.base + "/"}, tc.args...), &out, &out); code != tc.code {
+			t.Errorf("%v: exit %d", tc.args, code)
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("%v: no %q in\n%s", tc.args, want, &out)
+			}
+		}
+	}
+	r.finish(t)
+	var out bytes.Buffer
+	if code := run([]string{"services", "-agent", r.base}, &out, &out); code != 1 || !strings.Contains(out.String(), "no agent answers there") {
+		t.Errorf("no agent: exit %d\n%s", code, &out)
+	}
+	out.Reset()
+	printServices(&out, api.ServicesResponse{}, "mock")
+	if !strings.Contains(out.String(), "nothing yet") {
+		t.Errorf("before the first interval:\n%s", &out)
 	}
 }
 

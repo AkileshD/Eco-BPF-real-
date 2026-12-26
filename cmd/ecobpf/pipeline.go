@@ -9,6 +9,7 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
 	"github.com/AkileshD/Eco-BPF-real-/internal/rapl"
 	"github.com/AkileshD/Eco-BPF-real-/internal/sampler"
+	"github.com/AkileshD/Eco-BPF-real-/internal/service"
 	"github.com/AkileshD/Eco-BPF-real-/internal/top"
 )
 
@@ -56,6 +57,7 @@ type pipeline struct {
 	s          sampler.Sampler
 	sym        energySymbolizer
 	comm       top.CommFunc
+	services   service.Namer
 	source     string  // energy source name
 	idleWatts  float64 // idle baseline in use
 	idleSource string  // where it came from: -idle-watts, a file path, or none
@@ -70,7 +72,7 @@ func openPipeline(f pipelineFlags, stderr io.Writer) (*pipeline, error) {
 	p := &pipeline{warn: newWarner(stderr), stderr: stderr}
 	p.idleWatts, p.idleSource = idleWatts(f.idleWatts, f.calib, p.warn)
 	var err error
-	p.s, p.sym, p.comm, err = openEnergySampler(f, stderr)
+	p.s, p.sym, p.comm, p.services, err = openEnergySampler(f, stderr)
 	if err != nil {
 		return nil, err
 	}

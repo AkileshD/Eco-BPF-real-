@@ -43,6 +43,7 @@ var (
 type serveOptions struct {
 	pipelineFlags
 	addr      string
+	node      string
 	keep      int
 	history   string // folder; "" = save nothing
 	historyMB int
@@ -51,6 +52,7 @@ type serveOptions struct {
 func (o *serveOptions) register(fl *flag.FlagSet) {
 	o.pipelineFlags.register(fl) // -interval, -max-watts, -mock-watts, -freq, -event, -idle-watts
 	fl.StringVar(&o.addr, "addr", defaultServeAddr, "listen address for the JSON API")
+	fl.StringVar(&o.node, "node", "", "this machine's name in the API's answers (default: its host name)")
 	fl.IntVar(&o.keep, "keep", defaultKeep, "intervals kept in memory (ring buffer)")
 	fl.StringVar(&o.history, "history", "", "also save every interval in this folder, to look at past spikes (see ecobpf history)")
 	fl.IntVar(&o.historyMB, "history-mb", defaultHistoryMB, "the most disk space the history may take, in MB; the oldest minutes go first")
@@ -81,6 +83,12 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	var err error
+	if o.node == "" {
+		if o.node, err = os.Hostname(); err != nil {
+			return fail(stderr, "serve", err)
+		}
+	}
 	p, err := openPipeline(o.pipelineFlags, stderr)
 	if err != nil {
 		return fail(stderr, "serve", err)
@@ -111,7 +119,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	var mu sync.Mutex
 	var status export.Status
 	handler := export.NewServer(ring, history, export.Info{
-		Event: p.s.Event().String(), Source: p.source, IdleWatts: p.idleWatts, IdleSource: p.idleSource,
+		Node: o.node, Event: p.s.Event().String(), Source: p.source, IdleWatts: p.idleWatts, IdleSource: p.idleSource,
 		FreqHz: o.freq, CPUs: len(p.s.CPUs()), Interval: o.sf.interval,
 	}, func() export.Status {
 		mu.Lock()
@@ -122,7 +130,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	served := make(chan error, 1)
 	go func() { served <- hs.Serve(ln) }()
 
-	fmt.Fprintf(stdout, "# serving http://%s%s/ (intervals, functions, processes, flame, endpoints, health)\n", ln.Addr(), api.Version)
+	fmt.Fprintf(stdout, "# serving http://%s%s/ (intervals, functions, processes, services, flame, endpoints, health)\n", ln.Addr(), api.Version)
 	fmt.Fprintf(stdout, "# energy source %s, idle %.2f W (%s); event %s @ %d Hz on %d CPUs, interval %v, keep %d\n",
 		p.source, p.idleWatts, p.idleSource, p.s.Event(), o.freq, len(p.s.CPUs()), o.sf.interval, o.keep)
 	if history != nil {
@@ -180,7 +188,7 @@ func collect(ctx context.Context, p *pipeline, every time.Duration, ring *export
 		meta := export.Meta{
 			Seq: seq, End: iv.Report.End, Dt: iv.Report.End.Sub(iv.Report.Start),
 			Event: iv.Event, Source: iv.Source, CPUs: iv.CPUs, IdleWatts: iv.IdleWatts,
-			Health: api.Health(iv.health),
+			Health: api.Health(iv.health), Services: p.services,
 		}
 		ring.Push(export.NewInterval(meta, iv.Result))
 		if history != nil {

@@ -19,6 +19,7 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
 	"github.com/AkileshD/Eco-BPF-real-/internal/rapl"
 	"github.com/AkileshD/Eco-BPF-real-/internal/sampler"
+	"github.com/AkileshD/Eco-BPF-real-/internal/service"
 	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
 	"github.com/AkileshD/Eco-BPF-real-/internal/top"
 )
@@ -155,7 +156,7 @@ func idleWatts(flagW float64, calib string, warn warner) (float64, string) {
 
 // openEnergySampler opens the eBPF sampler and the host symbolizer. With -mock-watts
 // on a system without eBPF (the Mac), it uses a built-in fake workload instead.
-func openEnergySampler(o pipelineFlags, stderr io.Writer) (sampler.Sampler, energySymbolizer, top.CommFunc, error) {
+func openEnergySampler(o pipelineFlags, stderr io.Writer) (sampler.Sampler, energySymbolizer, top.CommFunc, service.Namer, error) {
 	s, err := openSampler(sampler.Config{
 		FreqHz: o.freq,
 		Event:  o.event,
@@ -163,13 +164,13 @@ func openEnergySampler(o pipelineFlags, stderr io.Writer) (sampler.Sampler, ener
 	})
 	if errors.Is(err, sampler.ErrUnsupported) && o.sf.mockWatts > 0 {
 		fmt.Fprintln(stderr, "note: no eBPF sampler here; -mock-watts uses a built-in fake workload (made-up stacks)")
-		s, sym, comm := mockWorkloadOf(o.workload)
-		return s, sym, comm, nil
+		s, sym, comm, services := mockWorkloadOf(o.workload)
+		return s, sym, comm, services, nil
 	}
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
-	return s, openEnergySymbolizer(), top.ProcComm(procFS), nil
+	return s, openEnergySymbolizer(), top.ProcComm(procFS), service.New(procFS).Service, nil
 }
 
 // printEnergy writes one interval as a table.

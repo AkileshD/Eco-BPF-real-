@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +20,7 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
 	"github.com/AkileshD/Eco-BPF-real-/internal/owner"
+	"github.com/AkileshD/Eco-BPF-real-/internal/service"
 	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
 )
 
@@ -251,20 +251,23 @@ func (h *History) Health() *api.HistoryHealth {
 
 // minute is what a history file holds behind its summary.
 type minute struct {
-	Names     [][2]string     `json:"names"`     // every function once, and the file it is in
-	Stacks    []savedStack    `json:"stacks"`    // every stack once
-	Intervals []savedInterval `json:"intervals"` // oldest first
+	Names     [][2]string       `json:"names"`     // every function once, and the file it is in
+	Services  []service.Service `json:"services"`  // every service once; files from before S30 have none
+	Stacks    []savedStack      `json:"stacks"`    // every stack once
+	Intervals []savedInterval   `json:"intervals"` // oldest first
 
-	summary api.HistoryMinute
-	names   map[[2]string]int // number in Names
-	stacks  map[string]int    // number in Stacks
-	joules  []float64         // of each stack, over the minute
+	summary  api.HistoryMinute
+	names    map[[2]string]int       // number in Names
+	services map[service.Service]int // number in Services
+	stacks   map[string]int          // number in Stacks
+	joules   []float64               // of each stack, over the minute
 }
 
 type savedStack struct {
-	PID    uint32 `json:"pid"`
-	Comm   string `json:"comm"`
-	Frames []int  `json:"frames"` // numbers in Names, root first
+	PID     uint32 `json:"pid"`
+	Comm    string `json:"comm"`
+	Service int    `json:"service"` // number in Services
+	Frames  []int  `json:"frames"`  // numbers in Names, root first
 }
 
 // savedInterval is what energy.Compute needs to work the interval out again.
@@ -282,7 +285,7 @@ type savedInterval struct {
 }
 
 func newMinute() *minute {
-	return &minute{names: map[[2]string]int{}, stacks: map[string]int{}}
+	return &minute{names: map[[2]string]int{}, services: map[service.Service]int{}, stacks: map[string]int{}}
 }
 
 func (m *minute) add(meta Meta, res energy.Result) {
@@ -307,9 +310,9 @@ func (m *minute) add(meta Meta, res energy.Result) {
 	for _, r := range res.Rows {
 		module[function{r.PID, r.Function}] = r.Module
 	}
-	comm := make(map[uint32]string, len(res.Processes))
+	process := make(map[uint32]savedStack, len(res.Processes)) // without frames
 	for _, p := range res.Processes {
-		comm[p.PID] = p.Comm
+		process[p.PID] = savedStack{PID: p.PID, Comm: p.Comm, Service: number(&m.Services, m.services, meta.Services.Of(p.CgroupID))}
 	}
 	iv := savedInterval{
 		Seq: meta.Seq, Start: start, End: meta.End, PackageUJ: uint64(res.Report.PackageUJ), IdleWatts: meta.IdleWatts,
@@ -317,16 +320,16 @@ func (m *minute) add(meta Meta, res energy.Result) {
 		Stacks: make([][2]uint64, 0, len(res.Report.Stacks)),
 	}
 	for _, st := range res.Report.Stacks {
-		key := strconv.Itoa(int(st.TGID)) + "\x00" + comm[st.TGID] + "\x00" + strings.Join(st.Frames, "\x00")
+		s := process[st.TGID]
+		key := fmt.Sprint(s.PID, " ", s.Service, " ", s.Comm, "\x00", strings.Join(st.Frames, "\x00"))
 		n, seen := m.stacks[key]
 		if !seen {
 			n = len(m.Stacks)
 			m.stacks[key] = n
-			frames := make([]int, len(st.Frames))
-			for i, f := range st.Frames {
-				frames[i] = m.name([2]string{f, module[function{st.TGID, f}]})
+			for _, f := range st.Frames {
+				s.Frames = append(s.Frames, number(&m.Names, m.names, [2]string{f, module[function{st.TGID, f}]}))
 			}
-			m.Stacks = append(m.Stacks, savedStack{st.TGID, comm[st.TGID], frames})
+			m.Stacks = append(m.Stacks, s)
 			m.joules = append(m.joules, 0)
 		}
 		m.joules[n] += st.EnergyUJ / 1e6
@@ -335,13 +338,13 @@ func (m *minute) add(meta Meta, res energy.Result) {
 	m.Intervals = append(m.Intervals, iv)
 }
 
-// name returns the number of a function in Names.
-func (m *minute) name(function [2]string) int {
-	n, seen := m.names[function]
+// number returns the place of v in the table, and adds it if it is new.
+func number[T comparable](table *[]T, numbers map[T]int, v T) int {
+	n, seen := numbers[v]
 	if !seen {
-		n = len(m.Names)
-		m.names[function] = n
-		m.Names = append(m.Names, function)
+		n = len(*table)
+		numbers[v] = n
+		*table = append(*table, v)
 	}
 	return n
 }
@@ -406,6 +409,13 @@ func (m *minute) between(from, to time.Time) []Interval {
 		}
 	}
 
+	services := func(n uint64) service.Service { // a sample's cgroup is its number in Services
+		if n < uint64(len(m.Services)) {
+			return m.Services[n]
+		}
+		return service.Service{} // saved before S30
+	}
+
 	var out []Interval
 	for _, iv := range m.Intervals {
 		if mid := midpoint(iv.Start, iv.End); !mid.After(from) || mid.After(to) {
@@ -416,14 +426,14 @@ func (m *minute) between(from, to time.Time) []Interval {
 		for i, s := range iv.Stacks {
 			stack := m.Stacks[s[0]]
 			comm[stack.PID] = stack.Comm
-			samples[i] = attrib.Sample{TGID: stack.PID, User: users[s[0]], Weight: s[1]}
+			samples[i] = attrib.Sample{TGID: stack.PID, CgroupID: uint64(stack.Service), User: users[s[0]], Weight: s[1]}
 		}
 		res := energy.Compute(energy.Input{
 			Start: iv.Start, End: iv.End, PackageUJ: iv.PackageUJ, IdleWatts: iv.IdleWatts, Samples: samples,
 		}, names, func(pid uint32) string { return comm[pid] }, energy.Options{})
 		out = append(out, NewInterval(Meta{
 			Seq: iv.Seq, End: iv.End, Dt: iv.End.Sub(iv.Start), Event: iv.Event, Source: iv.Source, CPUs: iv.CPUs,
-			IdleWatts: iv.IdleWatts, Health: iv.Health,
+			IdleWatts: iv.IdleWatts, Health: iv.Health, Services: services,
 		}, res))
 	}
 	return out

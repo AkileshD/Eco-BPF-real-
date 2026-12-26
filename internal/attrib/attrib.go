@@ -75,6 +75,11 @@ func Compute(samples []Sample, pkgUJ uint64, idleUJ float64, sym Symbolizer) Rep
 	stacks := map[stackKey]*StackEnergy{}
 	procs := map[uint32]*ProcessEnergy{}
 	cgs := map[uint64]*CgroupEnergy{}
+	type home struct {
+		tgid   uint32
+		cgroup uint64
+	}
+	homes := map[home]uint64{} // weight of a process in a cgroup
 	fn := func(k funcKey) *FunctionEnergy {
 		f, ok := funcs[k]
 		if !ok {
@@ -122,6 +127,7 @@ func Compute(samples []Sample, pkgUJ uint64, idleUJ float64, sym Symbolizer) Rep
 		}
 		p.EnergyUJ += e
 		p.Weight = addSat(p.Weight, s.Weight)
+		homes[home{s.TGID, s.CgroupID}] = addSat(homes[home{s.TGID, s.CgroupID}], s.Weight)
 
 		c, ok := cgs[s.CgroupID]
 		if !ok {
@@ -130,6 +136,13 @@ func Compute(samples []Sample, pkgUJ uint64, idleUJ float64, sym Symbolizer) Rep
 		}
 		c.EnergyUJ += e
 		c.Weight = addSat(c.Weight, s.Weight)
+	}
+
+	most := map[uint32]uint64{}
+	for h, w := range homes {
+		if p := procs[h.tgid]; w > most[h.tgid] || w == most[h.tgid] && h.cgroup < p.CgroupID {
+			p.CgroupID, most[h.tgid] = h.cgroup, w
+		}
 	}
 
 	r.Functions = sortedFunctions(funcs)

@@ -528,6 +528,30 @@ def cmd_lab(out):
     return v
 
 
+# ---- V25: energy per service ----
+
+def cmd_services(out):
+    v = Verdict()
+    r = load(out + "/v25-services.json") or {}
+    w, rows = r.get("window", {}), r.get("services", [])
+    if not v.need(rows and w.get("shown_j", 0) > 0, "no services (did the agent run? see v25-serve.txt)"):
+        return v
+    for name, kind in (("ecobpf-v25.service", "systemd"), ("ecobpf-v25-box", "container")):
+        mine = [s for s in rows if s["service"] == name and s["service_kind"] == kind]
+        if v.need(len(mine) == 1, "no %s called %s (see v25-setup.txt)" % (kind, name)):
+            v.note("%s: %.2f J (%.1f%%)" % (name, mine[0]["energy_j"], mine[0]["pct"]))
+    total = sum(s["energy_j"] for s in rows)
+    v.need(near(total + w["unattributed_j"], w["active_j"]), "the services add up to %.6f J, active energy is %.6f J" % (total, w["active_j"]))
+    v.note("%d services, %.2f J in all" % (len(rows), total))
+    unknown = sum(s["pct"] for s in rows if not s["service_kind"])
+    if unknown >= 1:
+        v.check("%.1f%% of the energy is in no service that has a name" % unknown)
+    share = hot_share((load(out + "/v25-box.json") or {}).get("functions", []), "self_j")
+    v.need(share is not None and abs(share - HOT_SHARE) <= HOT_TOL, "inside the container, main.hot has %s of hot + warm, want %.0f%%" % (
+        "no share" if share is None else "%.0f%%" % (100 * share), 100 * HOT_SHARE))
+    return v
+
+
 # ---- V18: install as a service ----
 
 
@@ -803,7 +827,7 @@ COMMANDS = {
     "config": cmd_config, "endpoints": cmd_endpoints, "caddy": cmd_caddy, "install": cmd_install, "compare": cmd_compare,
     "ghosts": cmd_ghosts, "served": cmd_served, "cheaper": cmd_cheaper, "predictions": cmd_predictions,
     "predicted": cmd_predicted, "whatif-table": cmd_whatif_table, "whatif": cmd_whatif, "names": cmd_names,
-    "lab": cmd_lab,
+    "lab": cmd_lab, "services": cmd_services,
 }
 
 

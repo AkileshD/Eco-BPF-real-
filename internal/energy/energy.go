@@ -54,9 +54,10 @@ type Row struct {
 
 // Process is one process's estimated energy (all its threads), in joules.
 type Process struct {
-	PID     uint32  `json:"pid"`
-	Comm    string  `json:"comm"`
-	EnergyJ float64 `json:"energy_j"`
+	PID      uint32  `json:"pid"`
+	Comm     string  `json:"comm"`
+	CgroupID uint64  `json:"cgroup_id"` // see internal/service for its name
+	EnergyJ  float64 `json:"energy_j"`
 }
 
 // Result is one attributed interval. Report holds the full attrib result in µJ (for
@@ -121,7 +122,7 @@ func Compute(in Input, sym symbol.Symbolizer, comm top.CommFunc, opt Options) Re
 	for _, p := range rep.Processes {
 		if keep(p.TGID) {
 			shownUJ += p.EnergyUJ
-			res.Processes = append(res.Processes, Process{PID: p.TGID, Comm: commOf(p.TGID), EnergyJ: p.EnergyUJ / 1e6})
+			res.Processes = append(res.Processes, Process{PID: p.TGID, Comm: commOf(p.TGID), CgroupID: p.CgroupID, EnergyJ: p.EnergyUJ / 1e6})
 		}
 	}
 	res.ShownJ = shownUJ / 1e6

@@ -1,6 +1,8 @@
 package export
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,7 +43,7 @@ func randomInput(rng *rand.Rand, seq int) (int, uint64, float64, []attrib.Sample
 	addrs := []uint64{aHot, aWarm, aRound, aMain, aHash, aHandler, aServe}
 	var samples []attrib.Sample
 	for i := rng.Intn(40); i > 0; i-- {
-		s := attrib.Sample{TGID: uint32(40 + rng.Intn(5)), Weight: uint64(rng.Int63n(3_000_000_000 / 99))}
+		s := attrib.Sample{TGID: uint32(40 + rng.Intn(5)), CgroupID: uint64(6 + rng.Intn(3)), Weight: uint64(rng.Int63n(3_000_000_000 / 99))}
 		for d := rng.Intn(6); d > 0; d-- {
 			s.User = append(s.User, addrs[rng.Intn(len(addrs))]+0x10+uint64(rng.Intn(0x80)))
 		}
@@ -131,15 +133,70 @@ func TestHistoryReplaysTheSame(t *testing.T) {
 		if want := Select(live, span); len(past) != len(want) {
 			t.Fatalf("%v to %v: %d intervals, want %d", span.From, span.To, len(past), len(want))
 		}
-		f := api.Filter{PID: []uint32{0, 41}[rng.Intn(2)]}
+		f := []api.Filter{{}, {PID: 41}, {Service: "web"}}[rng.Intn(3)]
 		sameJSON(t, "functions", Functions(past, span, f, 0), Functions(live, span, f, 0))
 		sameJSON(t, "processes", Processes(past, span, f, 0), Processes(live, span, f, 0))
+		sameJSON(t, "services", Services(past, span, f, 0), Services(live, span, f, 0))
 		sameJSON(t, "flame", Flame(past, span, f), Flame(live, span, f))
 		sameJSON(t, "endpoints", Endpoints(past, span, f, 0, endpoint.Default), Endpoints(live, span, f, 0, endpoint.Default))
 		for i, iv := range Select(live, span) {
 			sameJSON(t, "interval", past[i].Interval, iv.Interval)
 		}
 	}
+}
+
+// What was saved before S30 has no services. It is still read, and its joules are the same.
+func TestHistoryFromBeforeServices(t *testing.T) {
+	dir := t.TempDir()
+	h := openHistory(t, dir, 1<<20)
+	for seq := 1; seq <= 5; seq++ {
+		if err := h.Add(resultOf(scriptedInput(seq))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.Close()
+	path := filepath.Join(dir, h.files[0].name)
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	z, err := gzip.NewReader(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var old bytes.Buffer
+	out := gzip.NewWriter(&old)
+	for dec := json.NewDecoder(z); dec.More(); {
+		var v map[string]any
+		if err := dec.Decode(&v); err != nil {
+			t.Fatal(err)
+		}
+		if stacks, ok := v["stacks"].([]any); ok {
+			delete(v, "services")
+			for _, s := range stacks {
+				delete(s.(map[string]any), "service")
+			}
+		}
+		json.NewEncoder(out).Encode(v)
+	}
+	file.Close()
+	out.Close()
+	if err := os.WriteFile(path, old.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	span := Span{From: at(0), To: at(5)}
+	past, err := openHistory(t, dir, 1<<20).Between(span.From, span.To)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, want := Processes(past, span, api.Filter{}, 0), Processes(scriptedRun(5), span, api.Filter{}, 0)
+	for i := range want.Processes {
+		if want.Processes[i].Service.Name == "" {
+			t.Fatalf("the live answer names no service: %+v", want.Processes[i])
+		}
+		want.Processes[i].Service = api.Service{}
+	}
+	sameJSON(t, "processes", got, want)
 }
 
 // The summary of a minute names the program's own functions, with what they called.
@@ -157,7 +214,7 @@ func TestHistoryCallerAndKind(t *testing.T) {
 	} {
 		saved := savedStack{PID: 1, Comm: "app"}
 		for _, f := range s.frames {
-			saved.Frames = append(saved.Frames, m.name([2]string{f, "app"}))
+			saved.Frames = append(saved.Frames, number(&m.Names, m.names, [2]string{f, "app"}))
 		}
 		m.Stacks = append(m.Stacks, saved)
 		m.joules = append(m.joules, s.joules)
@@ -376,7 +433,9 @@ func TestFromTo(t *testing.T) {
 		span := Span{From: at(tc[0]), To: at(tc[1])}
 		var functions api.FunctionsResponse
 		get(t, srv, api.PathFunctions+query(tc[0], tc[1])+"&n=0", 200, &functions)
-		sameJSON(t, "functions", functions, Functions(live, span, api.Filter{}, 0))
+		want := Functions(live, span, api.Filter{}, 0)
+		want.Window.Node = info.Node
+		sameJSON(t, "functions", functions, want)
 		if functions.Window.Seconds != tc[1]-tc[0] || functions.Window.Intervals == 0 {
 			t.Errorf("%v: window %+v", tc, functions.Window)
 		}

@@ -2,11 +2,11 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: **S30** (names for containers, pods and systemd services; the keys node, cgroup and service in /api/v1)
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: **S31** (Prometheus metrics behind the new `Exporter`; no Grafana page)
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: internal/service/, internal/attrib/, internal/energy/, internal/export/, internal/api/, internal/install/, cmd/ecobpf/, README.md, scripts/victus.sh, scripts/victus_check.py, victus/tasks/V25-*, .github/workflows/ci.yml
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: internal/export/, cmd/ecobpf/, README.md, scripts/victus.sh, scripts/victus_check.py, victus/tasks/V26-*, .github/workflows/ci.yml
 
-**Next session (Mac):** S30, then S31, S32, S36's code and S37's script, one at a time. The owner said yes to these on 2026-12-26 (`state/decisions.md`): nothing gets published, and S31's Grafana page waits, because it is UI. Still waiting for the owner: the answers in `docs/sampler-proposal.md` (S27) for S34, S35 and S41–S43, the model for S40, the runner for S38, and the go for anything with a UI (S19, S21, S46, S47).
+**Next session (Mac):** S31, then S32, S36's code and S37's script, one at a time. The owner said yes to these on 2026-12-26 (`state/decisions.md`): nothing gets published, and S31's Grafana page waits, because it is UI. Still waiting for the owner: the answers in `docs/sampler-proposal.md` (S27) for S34, S35 and S41–S43, the model for S40, the runner for S38, and the go for anything with a UI (S19, S21, S46, S47).
 
 **Notes for the Victus (2026-12-23):** your next sessions are S14 and S15 (PLAN.md → "Road to 2027-02-19"). 13 sessions there run on the Victus before 2027-02-13, about two a week.
 1. **Before the next reboot,** copy V16's raw data out of `/tmp`: `bl*.json`, `bl*.perf`, `p2.json`, `p2.turbo`, `p2.err`. V16 saves only the summaries of P1 and P2 in `victus/results/`.
@@ -19,6 +19,7 @@
 8. **V21, then V22 (new, from S24):** "what if" for S25. `sudo scripts/victus.sh V21` writes the predictions (about 6 minutes). Commit `victus/results/`, then run V22, the race (about 12 minutes). V22 always ends in CHECK: write down why the worst prediction is off.
 9. **V23 (new, from S29):** Redis and Postgres with their function names: `sudo scripts/victus.sh V23` (about a minute; needs both, the task file says how). The first run usually ends in CHECK and prints the command that gets the missing names. Run that, then V23 again. S33 needs its result.
 10. **V24 (new, from S39):** lab mode on real joules: `make lab`, then `sudo env "PATH=$PATH" scripts/victus.sh V24` (about 3 minutes). Its good patch turns search Naive into Optimized, so compare it with V19.
+11. **V25 (new, from S30):** energy per service and container, by name: `sudo scripts/victus.sh V25` (under a minute; needs Docker or Podman). S33 needs its result.
 
 The tasks themselves: `scripts/victus.sh` does V1–V9, V11, V12 and V14 in one go (VICTUS.md §0 and §4). V10, V13 and V15 need a browser. V16 (every number the paper needs, 5 repetitions each) runs after V3, V5, V6, V9, V12 and V14 pass. It changes no code; the paper is changed to match the numbers, never the reverse.
 
@@ -287,10 +288,20 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - Redis on 22.04 is built without frame pointers. The function at work is right, but its callers are garbage (backlog).
   - No new dependency, no API change, no dashboard code.
 - **S39 (2026-12-26, Mac):** lab mode: `ecobpf-lab fix.patch` builds On Campus with and without a patch, runs both in a sandbox and compares their estimated joules per request. Victus task V24. Cloud, **mock watts**.
-  - `internal/sandbox` (new, Linux on x86-64): runs a program without root and without a container. Landlock lets it open only the files it was given, a seccomp filter takes away the network, and limits cap memory, CPU time and file size. Trying to connect ends the program, so the lab can say why. 23 tests try to get out; none does, on Ubuntu 24.04 and 22.04.
+  - `internal/sandbox` (new, Linux on x86-64): runs a program without root and without a container. Landlock lets it open only the files it was given, a seccomp filter takes away the network, and limits cap memory, CPU time and file size. Trying to connect ends the program, so the lab can say why. `TestSandbox` has 18 cases, 15 of them try to get out, and none does, on Ubuntu 24.04 and 22.04. Three more tests check the limits. (Corrected in S30: this said 23.)
   - `internal/lab` (new): copies the source, applies the patch (only Go files in `demo/app` may change), builds both copies without a network, compares their answers on 12 pages, then gives both the same requests at the same rate. The joules come from a running agent's API, for the whole program.
   - `cmd/ecobpf-lab` (new) refuses to run as root. `-mix`, `-rate`, `-run` and `-json` as usual. `make lab` builds it.
   - On Campus got `-addr fd:3`: in the sandbox it can't open a socket, so it is given one.
   - **V24 in the cloud: PASS on both Ubuntu versions** (run 51927626458). The good patch (Naive search uses the index) needs 48% fewer joules per request on 24.04 and 35% on 22.04, with mock watts that are the same at any load. A patch that never ends is stopped after 10 s on one page; one that calls a server on the internet is stopped at once. Nothing is left behind.
   - A patch that answers wrongly is not stopped, but the output starts with a warning: finding nothing is the cheapest search.
   - CI: `go test` runs the whole thing on Linux (about 80 s more), and V24's script runs in the `caddy` job. No new dependency, no API change, no dashboard code.
+- **S30 (2026-12-26, Mac):** energy per container, pod and systemd service, by name. Victus task V25. Cloud, **mock watts**.
+  - `internal/service` (new) turns the cgroup number that the sampler already records into a name: a systemd unit, a Docker or Podman container, or a Kubernetes pod (`namespace/pod`). The number is the inode of the cgroup's folder, and the names come from files on the machine. The eBPF program did not change.
+  - `ecobpf services` (new) lists them. `/api/v1/services` is new, and so are the keys `node`, `cgroup`, `service` and `service_kind` and the filter `service=`. `serve -node NAME` sets the machine's name (default: its host name). No key changed or went away.
+  - The history saves the service of every stack. Files from before still work; their services are empty.
+  - **V25 in the cloud: PASS on Ubuntu 24.04 and 22.04** (run 51929470523). The busyloop as a service and in a Docker container: 98.8 J each of 200 J, by name. The services add up to the active energy. Podman, a scope and a cgroup inside a service got their names too, and an answer from the history is the same as the live one (within 2e-15 J).
+  - Eight containers that ran for one second each: 5 or 6 were named, and the rest was in `[unknown]` (1.4% and 1.8% of that half minute).
+  - Reading all names takes about 5 ms for 60 cgroups, and happens only when a new number shows up, at most once a second.
+  - Kubernetes names are tested on made-up files only. S32 checks them on a real cluster.
+  - The ring buffer needs less memory than before: a process's name is stored once per interval, not once per function and stack.
+  - No new dependency, no dashboard code.

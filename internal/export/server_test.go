@@ -19,7 +19,7 @@ import (
 )
 
 var testInfo = Info{
-	Event: "cycles", Source: "script", IdleWatts: 2, IdleSource: "-idle-watts",
+	Node: "node1", Event: "cycles", Source: "script", IdleWatts: 2, IdleSource: "-idle-watts",
 	FreqHz: 99, CPUs: 2, Interval: time.Second,
 }
 
@@ -126,6 +126,24 @@ func TestProcessesEndpoint(t *testing.T) {
 		t.Errorf("webapp: %+v", r)
 	}
 	get(t, srv, api.PathProcesses+"?n=x", 400, nil)
+}
+
+func TestServicesEndpoint(t *testing.T) {
+	srv, _ := newTestServer(t, 300, 4)
+	var r api.ServicesResponse
+	get(t, srv, api.PathServices+"?window=all", 200, &r)
+	if r.Count != 2 || r.Services[0].Name != "busyloop.service" || r.Services[1].Name != "web" || r.Window.Node != "node1" {
+		t.Errorf("services: %+v", r)
+	}
+	get(t, srv, api.PathServices+"?window=all&service=web&n=1", 200, &r)
+	if r.Count != 1 || r.Services[0].Kind != "container" || !near(r.Services[0].Pct, 100) || r.Window.Filter.Service != "web" {
+		t.Errorf("web: %+v", r)
+	}
+	get(t, srv, api.PathServices+"?service=nope", 200, &r)
+	if r.Count != 0 || r.Window.ShownJ != 0 {
+		t.Errorf("no such service: %+v", r)
+	}
+	get(t, srv, api.PathServices+"?n=x", 400, nil)
 }
 
 func TestFlameEndpoint(t *testing.T) {
@@ -256,7 +274,7 @@ func TestHealthEndpoint(t *testing.T) {
 	srv, _ = newTestServer(t, 300, 3)
 	get(t, srv, api.PathHealth, 200, &h)
 	want := api.HealthResponse{
-		Status: "ok", Version: "v1", Event: "cycles", Source: "script", IdleWatts: 2, IdleSource: "-idle-watts",
+		Status: "ok", Version: "v1", Node: "node1", Event: "cycles", Source: "script", IdleWatts: 2, IdleSource: "-idle-watts",
 		FreqHz: 99, CPUs: 2, IntervalMS: 1000, Keep: 300, Held: 3, LastSeq: 3,
 		Sampler: api.Health{CPUSamples: 99, Idle: 1}, Skipped: 3, LastError: "reset",
 	}
@@ -328,9 +346,9 @@ func keyPaths(v any) []string {
 }
 
 var windowKeys = []string{
-	"window", "window.active_j", "window.filter", "window.filter.comm", "window.filter.pid", "window.first_seq",
+	"window", "window.active_j", "window.filter", "window.filter.comm", "window.filter.pid", "window.filter.service", "window.first_seq",
 	"window.from", "window.idle_j", "window.intervals", "window.invariant_err_uj", "window.invariant_ok",
-	"window.last_seq", "window.package_j", "window.seconds", "window.shown_j", "window.to", "window.unattributed_j",
+	"window.last_seq", "window.node", "window.package_j", "window.seconds", "window.shown_j", "window.to", "window.unattributed_j",
 }
 
 // TestJSONKeysPinned pins every key of every endpoint. A failure here means the
@@ -354,34 +372,41 @@ func TestJSONKeysPinned(t *testing.T) {
 			"intervals[].idle_j", "intervals[].idle_watts", "intervals[].interval_ms", "intervals[].invariant_err_uj",
 			"intervals[].invariant_ok", "intervals[].package_j", "intervals[].processes", "intervals[].processes[].comm",
 			"intervals[].processes[].energy_j", "intervals[].processes[].pct", "intervals[].processes[].pid",
+			"intervals[].processes[].cgroup", "intervals[].processes[].service", "intervals[].processes[].service_kind", "node",
 			"intervals[].seq", "intervals[].source", "intervals[].time", "intervals[].unattributed_j", "latest_seq",
 		},
 		api.PathFunctions: append([]string{
 			"count", "functions", "functions[].comm", "functions[].function", "functions[].module", "functions[].pid",
 			"functions[].rank", "functions[].self_j", "functions[].self_pct", "functions[].self_weight", "functions[].total_j",
-			"functions[].total_pct", "functions[].total_weight",
+			"functions[].total_pct", "functions[].total_weight", "functions[].cgroup", "functions[].service", "functions[].service_kind",
 		}, windowKeys...),
 		api.PathProcesses: append([]string{
 			"count", "processes", "processes[].comm", "processes[].energy_j", "processes[].pct", "processes[].pid",
+			"processes[].cgroup", "processes[].service", "processes[].service_kind",
 		}, windowKeys...),
 		api.PathFlame: append([]string{
-			"count", "stacks", "stacks[].comm", "stacks[].energy_j", "stacks[].frames", "stacks[].pid",
+			"count", "stacks", "stacks[].comm", "stacks[].energy_j", "stacks[].frames", "stacks[].pid", "stacks[].service",
 		}, windowKeys...),
 		api.PathEndpoints: append([]string{
 			"count", "endpoints", "endpoints[].comm", "endpoints[].endpoint", "endpoints[].energy_j", "endpoints[].handler",
 			"endpoints[].pct", "endpoints[].pid", "endpoints[].rank", "note", "other_j",
+			"endpoints[].cgroup", "endpoints[].service", "endpoints[].service_kind",
+		}, windowKeys...),
+		api.PathServices: append([]string{
+			"count", "services", "services[].cgroup", "services[].energy_j", "services[].pct", "services[].rank",
+			"services[].service", "services[].service_kind",
 		}, windowKeys...),
 		api.PathHealth: {
 			"cpus", "event", "freq_hz", "held", "history", "history.last_error", "history.limit_bytes", "history.minutes",
 			"history.oldest", "history.used_bytes", "idle_source", "idle_watts", "interval_ms", "keep", "last_error",
-			"last_interval", "last_seq", "sampler", "sampler.cpu_samples", "sampler.dropped", "sampler.idle",
+			"last_interval", "last_seq", "node", "sampler", "sampler.cpu_samples", "sampler.dropped", "sampler.idle",
 			"sampler.missing_stacks", "sampler.stack_errors", "skipped", "source", "status", "version",
 		},
 		api.PathHistory + "?from=2026-12-04T10:00:00Z&to=2026-12-04T11:00:00Z": {
 			"from", "minutes", "minutes[].active_j", "minutes[].from", "minutes[].functions", "minutes[].functions[].comm",
 			"minutes[].functions[].caller", "minutes[].functions[].energy_j", "minutes[].functions[].function", "minutes[].functions[].kind",
 			"minutes[].package_j", "minutes[].peak_watts",
-			"minutes[].seconds", "minutes[].to", "to", "unreadable",
+			"minutes[].seconds", "minutes[].to", "node", "to", "unreadable",
 		},
 	}
 	for path, want := range cases {
@@ -414,7 +439,7 @@ func TestConcurrentReads(t *testing.T) {
 	}()
 	paths := []string{
 		api.PathIntervals + "?since=3", api.PathFunctions + "?window=5s", api.PathProcesses,
-		api.PathFlame + "?window=all", api.PathEndpoints, api.PathHealth,
+		api.PathFlame + "?window=all", api.PathEndpoints, api.PathServices, api.PathHealth,
 	}
 	for g := 0; g < 6; g++ {
 		wg.Add(1)
