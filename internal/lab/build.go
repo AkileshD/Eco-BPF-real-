@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -187,6 +188,17 @@ func Build(ctx context.Context, folder, cache string) (string, error) {
 		return "", fmt.Errorf("it does not build: %w\n%s", sandbox.Why(err), bytes.TrimSpace(said))
 	}
 	return program, nil
+}
+
+// Compile says whether the package with a file of the copy builds. It is for a computer
+// without a sandbox: the compiler only reads the code and nothing runs it.
+func Compile(ctx context.Context, folder, file string) error {
+	cmd := exec.CommandContext(ctx, "go", "build", "-buildvcs=false", "-o", os.DevNull, "./"+path.Dir(file))
+	cmd.Dir, cmd.Env = folder, append(os.Environ(), "CGO_ENABLED=0", "GOFLAGS=-mod=readonly", "GOWORK=off")
+	if said, err := cmd.CombinedOutput(); err != nil {
+		return &PatchError{fmt.Errorf("it does not build: %w\n%s", err, bytes.TrimSpace(said))}
+	}
+	return nil
 }
 
 // system lists the folders with the machine's own programs and libraries. Go from

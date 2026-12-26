@@ -103,7 +103,7 @@ func run(ctx context.Context, args []string, uid int, stdin io.Reader, stdout, s
 		fmt.Fprintln(stderr, "ecobpf-lab:", err)
 		return 1
 	case !tried:
-		fmt.Fprintf(stdout, "This computer can't try the patch out: lab mode needs Linux on x86-64. On one that can:\n\n  bin/ecobpf-lab %s\n", s.save)
+		fmt.Fprintf(stdout, "The patch builds. This computer can't try it out: lab mode needs Linux on x86-64. On one that can:\n\n  bin/ecobpf-lab %s\n", s.save)
 		return 0
 	}
 	if *asJSON {

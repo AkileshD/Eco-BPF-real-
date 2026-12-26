@@ -67,3 +67,13 @@ func TestSaving(t *testing.T) {
 		t.Error("no joules, no saving")
 	}
 }
+
+func TestCrash(t *testing.T) {
+	got := crash("2026/12/26 http: panic serving 127.0.0.1:4: runtime error: index out of range [12]\ngoroutine 34 [running]:\nnet/http.f()\n\t/go/net/http/server.go:19 +0x1\nx/demo/app/search.rankNaive(0x1)\n\t/tmp/a/demo/app/search/rank_naive.go:31 +0x2\n")
+	if want := "panic serving 127.0.0.1:4: runtime error: index out of range [12]\n/tmp/a/demo/app/search/rank_naive.go:31 +0x2"; got != want {
+		t.Errorf("got %q", got)
+	}
+	if got := crash("listening"); got != "it did not say why" {
+		t.Errorf("got %q", got)
+	}
+}

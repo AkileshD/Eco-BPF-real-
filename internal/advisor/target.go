@@ -19,6 +19,7 @@ const app = "demo/app" // where a patch may change something: see internal/lab
 type Target struct {
 	Function string // as EcoBPF shows it, such as search.rankNaive
 	File     string // relative to the repository
+	Head     string // its first line, such as "func rankNaive(c *Corpus, query string, limit int) []Result {"
 	Source   string // that file
 	Uses     string // what the file uses from the other files of its package
 
@@ -53,9 +54,10 @@ func Find(src, function string) (Target, error) {
 	}
 	for i, f := range files {
 		for _, d := range f.decls {
-			if fn, ok := d.node.(*ast.FuncDecl); ok && nameOf(fn) == name {
+			if fn, ok := d.node.(*ast.FuncDecl); ok && nameOf(fn) == name && fn.Body != nil {
 				t.File, t.Source = filepath.ToSlash(filepath.Join(app, pkg, f.name)), f.source
 				t.Uses = uses(files, i)
+				t.Head = f.source[d.body:f.offset(fn.Body.Lbrace)] + "{"
 				t.files, t.at = files, i
 				return t, nil
 			}

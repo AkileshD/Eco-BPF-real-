@@ -178,7 +178,26 @@ func (p *Program) ask(ctx context.Context, c *http.Client, path string, form url
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
-	return "", p.explain(fmt.Errorf("it gave no answer for %s within %v", path, answerTimeout))
+	if slow, ok := err.(net.Error); ok && slow.Timeout() {
+		return "", p.explain(fmt.Errorf("it gave no answer for %s within %v", path, answerTimeout))
+	}
+	return "", p.explain(fmt.Errorf("it broke off the answer for %s: %s", path, crash(p.said.String())))
+}
+
+// crash is what Go says when it stops a request: the reason, and the places in On Campus.
+func crash(said string) string {
+	i := strings.LastIndex(said, "panic serving")
+	if i < 0 {
+		return "it did not say why"
+	}
+	lines := strings.Split(said[i:], "\n")
+	out := lines[:1]
+	for _, l := range lines[1:] {
+		if strings.Contains(l, "/"+app+"/") && strings.HasPrefix(l, "\t") && len(out) < 4 {
+			out = append(out, strings.TrimSpace(l))
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 // tail keeps the end of what a program says.

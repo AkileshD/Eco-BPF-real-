@@ -131,6 +131,23 @@ func TestMergeKeepsComment(t *testing.T) {
 	}
 }
 
+func TestAgain(t *testing.T) {
+	folder := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(folder, "demo/app/search"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "demo/app/search/x.go"), []byte("package search\n\tavg := 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := Again("it does not build\ndemo/app/search/x.go:2:2: declared and not used: avg\ndemo/app/search/gone.go:1:1: what", folder)
+	if !strings.Contains(got, "declared and not used: avg\n    in the line: avg := 1\ndemo/app/search/gone.go:1:1: what\n") {
+		t.Errorf("got\n%s", got)
+	}
+	if got := Again(strings.Repeat("x", 9000), folder); len(got) > 2500 {
+		t.Errorf("a message of %d characters", len(got))
+	}
+}
+
 func TestOllama(t *testing.T) {
 	var asked struct {
 		Model     string

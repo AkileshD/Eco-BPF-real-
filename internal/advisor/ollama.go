@@ -47,7 +47,9 @@ func (o Ollama) Ask(ctx context.Context, chat []Message, words io.Writer) (strin
 	body, err := json.Marshal(map[string]any{
 		"model": o.Name, "messages": chat,
 		"keep_alive": 0, // unload the model right after the answer
-		"options":    map[string]any{"temperature": 0, "seed": 1, "num_ctx": context8K, "num_predict": longest},
+		// The first answer is the most likely one. After a mistake, a little chance keeps the
+		// model from saying the same again.
+		"options": map[string]any{"temperature": min(0.3*float64(len(chat)/2), 0.9), "seed": 1, "num_ctx": context8K, "num_predict": longest},
 	})
 	if err != nil {
 		return "", err

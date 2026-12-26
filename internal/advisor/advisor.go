@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -26,19 +28,45 @@ func (t Target) Question(profile string) string {
 	if t.Uses != "" {
 		fmt.Fprintf(&q, "Other files of the package have this already. You can use it, but not change it:\n\n```go\n%s\n```\n\n", t.Uses)
 	}
-	q.WriteString(`Look for work that is done again for every request although its result stays the same, for results that are there already, and for work that nobody needs.
-
-Rules:
-- Keep the function's name, parameters and results, and the line //go:noinline above it.
+	q.WriteString(`Rules:
+- The new function starts with these two lines, because other files call it:
+//go:noinline
+` + t.Head + `
 - Use only what is shown here and Go's standard library.
 - Requests run at the same time: protect everything that they share, also when you only read it.
-- First say in one sentence what you change. Then give one block that starts with ` + "```go" + ` and has the import lines, the complete new function, and what you add or change in its file. Leave out what stays the same.`)
+
+Answer in four steps:
+1. Say in one sentence what the function works out again for every request although it stays the same.
+2. Say in one sentence where the program has that already, for example in a field that is shown above, or where the function can keep it.
+3. Say in at most five short lines how a new function gets the answer from what you named in 2, without the work that you named in 1.
+4. Write that new function. Give one block that starts with ` + "```go" + ` and has the import lines, the complete function, and what you add to its file.`)
 	return q.String()
 }
 
-// Again is the message after an answer that does not work.
-func Again(problem string) string {
+// Again is the message after an answer that does not work. folder has the patched copy, if the
+// answer got that far.
+func Again(problem, folder string) string {
+	problem = quote(problem, folder)
+	if len(problem) > 2000 {
+		problem = problem[:2000] + " ..."
+	}
 	return "This does not work:\n\n" + problem + "\n\nSay in one sentence what was wrong. Then give one block that starts with ```go and has the import lines and the complete corrected code."
+}
+
+var place = regexp.MustCompile(`(?m)^.*?(` + app + `/\S+\.go):([0-9]+).*$`)
+
+// quote adds the line of code to every place in an error: the model sees no line numbers.
+func quote(problem, folder string) string {
+	return place.ReplaceAllStringFunc(problem, func(said string) string {
+		at := place.FindStringSubmatch(said)
+		n, _ := strconv.Atoi(at[2])
+		source, err := os.ReadFile(filepath.Join(folder, filepath.FromSlash(at[1])))
+		lines := strings.Split(string(source), "\n")
+		if err != nil || !filepath.IsLocal(at[1]) || n < 1 || n > len(lines) {
+			return said
+		}
+		return said + "\n    in the line: " + strings.TrimSpace(lines[n-1])
+	})
 }
 
 // Patch turns an answer into a patch for the repository. An error says what is wrong with the

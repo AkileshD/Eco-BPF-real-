@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/AkileshD/Eco-BPF-real-/demo/app/variant"
@@ -62,25 +63,26 @@ func (s suggestion) run(ctx context.Context, w workshop, race lab.Race, src stri
 		if err != nil {
 			return res, false, err
 		}
+		name := fmt.Sprintf("patched-%d", try)
 		patch, problem := target.Patch(ctx, answer)
 		if problem == nil {
 			if err := os.WriteFile(s.save, patch, 0o644); err != nil {
 				return res, false, err
 			}
 			s.say("the patch is in " + s.save)
-			if !sandboxed {
-				return res, false, nil
-			}
-			name := fmt.Sprintf("patched-%d", try)
 			changed, err := w.patch(ctx, patch, name)
 			if err != nil {
 				return res, false, err
 			}
-			res, err = w.compare(ctx, race, original, name)
+			if sandboxed {
+				res, err = w.compare(ctx, race, original, name)
+			} else {
+				err = lab.Compile(ctx, filepath.Join(w.dir, name), target.File)
+			}
 			var bad *lab.PatchError
 			if !errors.As(err, &bad) {
 				res.Changed = changed
-				return res, true, err
+				return res, sandboxed, err
 			}
 			problem = bad.Err
 		}
@@ -91,7 +93,7 @@ func (s suggestion) run(ctx context.Context, w workshop, race lab.Race, src stri
 		if try == s.tries {
 			return res, false, errors.New("the model found nothing that works, so there are no joules to compare")
 		}
-		chat = append(chat, advisor.Message{Role: "assistant", Content: answer}, advisor.Message{Role: "user", Content: advisor.Again(problem.Error())})
+		chat = append(chat, advisor.Message{Role: "assistant", Content: answer}, advisor.Message{Role: "user", Content: advisor.Again(problem.Error(), filepath.Join(w.dir, name))})
 	}
 }
 

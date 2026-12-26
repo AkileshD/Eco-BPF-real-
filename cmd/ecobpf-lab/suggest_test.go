@@ -120,9 +120,9 @@ func TestSuggest(t *testing.T) {
 		return m, res, tried, err, string(patch)
 	}
 
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" { // no sandbox: it asks, but does not try
-		m, _, tried, err, patch := try("I don't know.", good)
-		if err != nil || tried || len(m.asked) != 2 || !strings.Contains(patch, "+\treturn rankOptimized(") {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" { // no sandbox: it builds the patch but does not run it
+		m, _, tried, err, patch := try("I don't know.", broken, good)
+		if err != nil || tried || len(m.asked) != 3 || !strings.Contains(m.asked[2], "undefined: faster") || !strings.Contains(patch, "+\treturn rankOptimized(") {
 			t.Errorf("tried %v, %v, asked %d times, the patch is\n%s", tried, err, len(m.asked), patch)
 		}
 		return
