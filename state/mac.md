@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: none
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S47, the new dashboard (mockup A, "Energy flows into code"): first what the API is missing, then the pages, then the Staff Room in the same look
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: none
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `web/`, `internal/flow/` (new), `internal/api/`, `internal/export/`, `cmd/ecobpf/serve.go`, `cmd/ecobpf/mock*.go`, `demo/app/web/`, `docs/screenshots/`
 
 **Next session (Mac):** S47, build mockup A, "Energy flows into code" (the owner's pick of 2026-12-26; last Done entry). Not started. Everything else waits for an answer: the owner's in `docs/sampler-proposal.md` (S27) for S34, S35 and S41–S43, the model for S40, the runner for S38, S31's Grafana page, and the terminal view (S19, S21).
 
