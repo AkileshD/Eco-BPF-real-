@@ -81,7 +81,7 @@ Added on 2026-12-23: the owner wants these built before February 13 too. Each is
 | S43 | K | **Victus** | Idea 19 | Noisy neighbour (needs S27's OK): cache misses next to cycles, for the same load alone and next to a cache-heavy program | The extra energy per request is given with its spread over 5 repetitions | — |
 | S44 | K | **Victus** | Idea 20 | Power model for machines without RAPL: a new `EnergySource` trained on the Victus's committed runs, after S15 | Its error on loads it was not trained on is committed and shown next to its numbers; it also runs in the cloud, where there is no RAPL | — |
 | S45 | K | Either | Idea 5 | Repeat V16 on a second Linux machine with RAPL: borrowed, or a rented bare-metal server. **Needs the owner to get one** | The same numbers as for the Victus, with committed logs | V16 |
-| S46 | U | Mac | Idea 3 | Dashboard mockups with the owner, including the `status.json` question. The owner gave the go on 2026-12-26 | The owner has approved one | — |
+| S46 | U | Mac | Idea 3 | Dashboard mockups with the owner, including the `status.json` question. Three were shown on 2026-12-26, the pick is open | The owner has approved one | — |
 | S47 | U | Mac | Idea 3 | Build the approved mockup | Everything listed under "What exists today" in "Dashboard direction" still works, plus before/after and presentation mode; browser pass in both themes | new |
 
 **Checkpoints** (proposal). 13 of the sessions before the rehearsal run on the Victus (S45 not counted), about two a week from now on. That is the tightest part, because the Victus has pushed no results yet.
@@ -104,7 +104,7 @@ Added on 2026-12-23: the owner wants these built before February 13 too. Each is
 ## Dashboard direction
 The owner's decision (2026-12-23). It replaces the look in "S11 dashboard design" below (Hotspot-style tool UI, amber accent, dense bordered rows). This is idea 3.
 
-**Process:** the owner gave the go for mockups on 2026-12-26 (S46). Claude studies similar tools, tries ideas on its own, and shows only the two or three it stands behind, with the reasons. No dashboard code before the owner has picked one (S47).
+**Process:** the owner gave the go for mockups on 2026-12-26 (S46). Claude studies similar tools, tries ideas on its own, and shows only the two or three it stands behind, with the reasons. No dashboard code before the owner has picked one (S47). Three were shown on 2026-12-26: what each is good and weak at, and what S47 needs from the API, is in `state/mac.md`, S46.
 
 **What the owner asked for on 2026-12-26:** the dashboard and all pages, in our own style: a hybrid of real tools like this one and our own identity. Nothing glassy, centred or boxy that looks made by an AI. Every page is thought through from its user's side: why, what and how.
 
