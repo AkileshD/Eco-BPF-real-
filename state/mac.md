@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: —
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: **S30** (names for containers, pods and systemd services; the keys node, cgroup and service in /api/v1)
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: —
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: internal/service/, internal/attrib/, internal/energy/, internal/export/, internal/api/, internal/install/, cmd/ecobpf/, README.md, scripts/victus.sh, scripts/victus_check.py, victus/tasks/V25-*, .github/workflows/ci.yml
 
 **Next session (Mac):** S30, then S31, S32, S36's code and S37's script, one at a time. The owner said yes to these on 2026-12-26 (`state/decisions.md`): nothing gets published, and S31's Grafana page waits, because it is UI. Still waiting for the owner: the answers in `docs/sampler-proposal.md` (S27) for S34, S35 and S41–S43, the model for S40, the runner for S38, and the go for anything with a UI (S19, S21, S46, S47).
 
