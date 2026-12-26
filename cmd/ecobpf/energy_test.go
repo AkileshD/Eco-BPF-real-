@@ -12,6 +12,7 @@ import (
 	"testing/fstest"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/calibrate"
+	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
 	"github.com/AkileshD/Eco-BPF-real-/internal/rapl"
 	"github.com/AkileshD/Eco-BPF-real-/internal/sampler"
 )
@@ -142,6 +143,21 @@ func TestEnergyTable(t *testing.T) {
 }
 
 // The -json shape: exact top-level and row keys, and the invariant on the numbers.
+func TestUnnamed(t *testing.T) {
+	row := func(function, module string, pct float64) energy.Row {
+		return energy.Row{Function: function, Module: module, SelfPct: pct}
+	}
+	redis, libc := "/usr/bin/redis-server", "/usr/lib/x86_64-linux-gnu/libc.so.6"
+	rows := []energy.Row{row("main.hot", "/bin/app", 60), row("[unknown] libc.so.6+0x10", libc, 4), row("[unknown] redis-server+0x10", redis, 3),
+		row("[unknown] redis-server+0x20", redis, 2.4), row("[unknown] 0x7f00", "", 20), row("[unknown] x+0x1", "/tmp/x", 9), row("[unknown] y+0x1", "/usr/bin/y (deleted)", 8), row("[unknown] z+0x1", "/usr/local/bin/z", 8), row("[kernel]", "[kernel]", 1.6)}
+	if got, want := unnamed(rows), "9% of this is in code without function names."; !strings.HasPrefix(got, want) || !strings.HasSuffix(got, "debugfiles.sh "+redis+" "+libc) {
+		t.Errorf("got %q", got)
+	}
+	if got := unnamed(rows[:2]); got != "" {
+		t.Errorf("4%% is not worth a hint, got %q", got)
+	}
+}
+
 func TestEnergyJSON(t *testing.T) {
 	energyEnv(t, &fakeSampler{batch: busyBatch()}, steps)
 	out, errOut, code := runEnergyCLI("-idle-watts", "0", "-json", "-count", "2", "-n", "50")

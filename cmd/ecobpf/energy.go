@@ -1,20 +1,25 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"os/signal"
 	"path"
+	"regexp"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
 
+	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
 	"github.com/AkileshD/Eco-BPF-real-/internal/calibrate"
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
 	"github.com/AkileshD/Eco-BPF-real-/internal/rapl"
@@ -91,6 +96,11 @@ func runEnergy(args []string, stdout, stderr io.Writer) int {
 			p.source, p.idleWatts, p.idleSource, p.s.Event(), o.freq, len(p.s.CPUs()), o.sf.interval)
 		fmt.Fprintln(stdout, "# per-function joules are estimates (cycle share of active package energy)")
 	}
+	show := energy.Options{PID: o.pid, Comm: o.comm, N: o.n}
+	if !o.json {
+		show.N = 0 // all: printEnergy cuts the list, and unnamed has to see the rest
+	}
+	hinted := false
 	tick := time.NewTicker(o.sf.interval)
 	defer tick.Stop()
 	for i := 0; o.count == 0 || i < o.count; i++ {
@@ -99,7 +109,7 @@ func runEnergy(args []string, stdout, stderr io.Writer) int {
 			return 0
 		case <-tick.C:
 		}
-		iv, err := p.next(energy.Options{PID: o.pid, Comm: o.comm, N: o.n})
+		iv, err := p.next(show)
 		if errors.Is(err, rapl.ErrImplausible) {
 			continue // skipped; next printed the warning
 		}
@@ -115,8 +125,34 @@ func runEnergy(args []string, stdout, stderr io.Writer) int {
 			continue
 		}
 		printEnergy(stdout, iv, o)
+		if hint := unnamed(iv.Rows); hint != "" && !hinted {
+			fmt.Fprintln(stdout, hint)
+			hinted = true
+		}
 	}
 	return 0
+}
+
+// packaged matches files that a distribution's package installed: only those have debug
+// files to get.
+var packaged = regexp.MustCompile(`^/(usr/(s?bin|lib[^/]*)|s?bin|lib[^/]*)/.*[^)]$`)
+
+// unnamed says how to get the function names of installed programs that came without them,
+// or "" if hardly any energy is in such code.
+func unnamed(rows []energy.Row) string {
+	files, sum := map[string]float64{}, 0.0
+	for _, r := range rows {
+		if strings.HasPrefix(r.Function, attrib.UnknownFrame) && packaged.MatchString(r.Module) {
+			files[r.Module] += r.SelfPct
+			sum += r.SelfPct
+		}
+	}
+	if sum < 5 {
+		return ""
+	}
+	names := slices.SortedFunc(maps.Keys(files), func(a, b string) int { return cmp.Compare(files[b], files[a]) })
+	return fmt.Sprintf("%.0f%% of this is in code without function names. For installed packages this gets them (see the README): sudo scripts/debugfiles.sh %s",
+		sum, strings.Join(names[:min(3, len(names))], " "))
 }
 
 // energyInterval is the -json output: one attributed interval plus sampler health.
@@ -194,7 +230,7 @@ func printEnergy(w io.Writer, iv energyInterval, o energyOptions) {
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "rank\t  self J\t total J\t self%\tfunction\tmodule\tpid/comm")
-	for _, r := range iv.Rows {
+	for _, r := range iv.Rows[:min(o.n, len(iv.Rows))] {
 		mod := r.Module
 		if strings.HasPrefix(mod, "/") {
 			mod = path.Base(mod)
