@@ -168,7 +168,7 @@ type Function struct {
 
 // FunctionsResponse is GET /functions?window=&pid=&comm=&service=&function=&points=&n=. Here
 // and in the next five, from= and to= (RFC 3339 times) ask for a time in the past instead of
-// window=. function= is a full name; with points=, everything comes with a curve.
+// window=. function= is a full name and can be there several times; with points=, everything comes with a curve.
 type FunctionsResponse struct {
 	Window    Window     `json:"window"`
 	Count     int        `json:"count"`     // functions before the n cut

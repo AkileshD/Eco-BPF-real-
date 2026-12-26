@@ -39,7 +39,7 @@ func TestCurves(t *testing.T) {
 		{10 * time.Second, 1, api.Filter{}, 2},
 	} {
 		span := Last(tc.window)
-		r := Functions(ivs, span, tc.filter, "", 3)
+		r := Functions(ivs, span, tc.filter, nil, 3)
 		Curves(&r, ivs, span, tc.filter, tc.points)
 		c := r.Window.Curve
 		if len(c.Times) != tc.parts || len(c.Package) != tc.parts || len(c.Idle) != tc.parts || len(c.Shown) != tc.parts {
@@ -74,7 +74,7 @@ func TestCurves(t *testing.T) {
 	}
 	// One second later, the curve has moved and kept its shape.
 	curve := func(n int) *api.Curve {
-		r := Functions(ivs[:n], Last(60*time.Second), api.Filter{}, "", 1)
+		r := Functions(ivs[:n], Last(60*time.Second), api.Filter{}, nil, 1)
 		Curves(&r, ivs[:n], Last(60*time.Second), api.Filter{}, 6)
 		return r.Window.Curve
 	}
@@ -89,8 +89,8 @@ func TestCurves(t *testing.T) {
 }
 
 func TestFunctionsByName(t *testing.T) {
-	r := Functions(scriptedRun(20), Last(10*time.Second), api.Filter{}, "main.round", 0)
-	all := Functions(scriptedRun(20), Last(10*time.Second), api.Filter{}, "", 0)
+	r := Functions(scriptedRun(20), Last(10*time.Second), api.Filter{}, []string{"main.round"}, 0)
+	all := Functions(scriptedRun(20), Last(10*time.Second), api.Filter{}, nil, 0)
 	i := slices.IndexFunc(all.Functions, func(f api.Function) bool { return f.Function == "main.round" })
 	if r.Count != 1 || r.Functions[0].TotalJ != all.Functions[i].TotalJ || r.Window.ShownJ != all.Window.ShownJ {
 		t.Errorf("main.round alone: %+v", r)
@@ -138,6 +138,10 @@ func TestDashboardEndpoints(t *testing.T) {
 	get(t, srv, api.PathFunctions+"?window=1m&points=60&function=main.hot&comm=busyloop", 200, &functions)
 	if len(functions.Functions) != 1 || len(functions.Functions[0].TotalCurve) != 60 || len(functions.Window.Curve.Shown) != 60 {
 		t.Errorf("/functions with points: %+v", functions)
+	}
+	get(t, srv, api.PathFunctions+"?window=1m&function=main.hot&function=main.main&function=&comm=busyloop", 200, &functions)
+	if len(functions.Functions) != 2 {
+		t.Errorf("/functions with two names: %+v", functions)
 	}
 
 	var programs api.ProgramsResponse

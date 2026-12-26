@@ -37,7 +37,7 @@ func heavyRing(t testing.TB, n int) []export.Interval {
 // every run, and keeps the invariant over a 10 s window.
 func TestHeavyWorkload(t *testing.T) {
 	ivs := heavyRing(t, 10)
-	fr := export.Functions(ivs, export.Last(10*time.Second), api.Filter{}, "", 0)
+	fr := export.Functions(ivs, export.Last(10*time.Second), api.Filter{}, nil, 0)
 	flame := export.Flame(ivs, export.Last(10*time.Second), api.Filter{})
 	procs := export.Processes(ivs, export.Last(10*time.Second), api.Filter{}, 0)
 	if services := export.Services(ivs, export.Last(10*time.Second), api.Filter{}, 0); services.Count != 31 || services.Window.ShownJ != fr.Window.ShownJ {
@@ -57,7 +57,7 @@ func TestHeavyWorkload(t *testing.T) {
 		t.Errorf("deepest stack %d frames, want >= 20", deep)
 	}
 	// Deterministic: a second build gives the same answer.
-	again := export.Functions(heavyRing(t, 10), export.Last(10*time.Second), api.Filter{}, "", 0)
+	again := export.Functions(heavyRing(t, 10), export.Last(10*time.Second), api.Filter{}, nil, 0)
 	a, _ := json.Marshal(fr.Functions)
 	b, _ := json.Marshal(again.Functions)
 	if string(a) != string(b) {
@@ -107,9 +107,9 @@ func BenchmarkHeavyRefresh(b *testing.B) {
 	ivs := heavyRing(b, 300)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		export.Functions(ivs, export.Last(10*time.Second), api.Filter{}, "", 10)
-		export.Functions(ivs, export.Last(time.Second), api.Filter{}, "", 500)
-		export.Functions(ivs, export.Last(10*time.Second), api.Filter{}, "", 0)
+		export.Functions(ivs, export.Last(10*time.Second), api.Filter{}, nil, 10)
+		export.Functions(ivs, export.Last(time.Second), api.Filter{}, nil, 500)
+		export.Functions(ivs, export.Last(10*time.Second), api.Filter{}, nil, 0)
 		export.Flame(ivs, export.Last(10*time.Second), api.Filter{})
 	}
 }

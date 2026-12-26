@@ -89,6 +89,7 @@ func (s *Server) staffRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /staff-room", s.requireAdmin(s.staffRoomPage))
 	mux.HandleFunc("GET "+StatusPath, s.statusJSON) // public, read-only (status.go)
 	mux.HandleFunc("GET /staff-room/api/state", s.staffGet(s.apiState))
+	mux.HandleFunc("GET /staff-room/api/lanes", s.staffGet(s.apiLanes))
 	mux.HandleFunc("GET /staff-room/api/source", s.staffGet(s.apiSource))
 	mux.HandleFunc("POST /staff-room/api/variant", s.staffPost(s.apiVariant))
 	mux.HandleFunc("POST /staff-room/api/knobs", s.staffPost(s.apiKnobs))

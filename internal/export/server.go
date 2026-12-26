@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -120,7 +121,8 @@ func (s *Server) functions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if q, ivs, ok := s.ask(w, r, true); ok {
-		resp := Functions(ivs, q.span, q.filter, r.URL.Query().Get("function"), q.n)
+		names := slices.DeleteFunc(r.URL.Query()["function"], func(name string) bool { return name == "" })
+		resp := Functions(ivs, q.span, q.filter, names, q.n)
 		if points > 0 {
 			Curves(&resp, ivs, q.span, q.filter, points)
 		}

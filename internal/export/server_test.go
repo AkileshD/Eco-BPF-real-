@@ -94,7 +94,7 @@ func TestFunctionsEndpoint(t *testing.T) {
 	if r.Window.Intervals != 10 || r.Window.FirstSeq != 21 || r.Window.Seconds != 10 || r.Count != 8 || len(r.Functions) != 8 {
 		t.Fatalf("default: %+v", r.Window)
 	}
-	want := Functions(ring.Snapshot(), Last(10*time.Second), api.Filter{}, "", api.DefaultN)
+	want := Functions(ring.Snapshot(), Last(10*time.Second), api.Filter{}, nil, api.DefaultN)
 	if !reflect.DeepEqual(r.Functions[0], want.Functions[0]) || !near(r.Window.ActiveJ, want.Window.ActiveJ) || !r.Window.InvariantOK {
 		t.Errorf("served %+v, direct %+v", r.Functions[0], want.Functions[0])
 	}

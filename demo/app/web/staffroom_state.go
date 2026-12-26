@@ -189,6 +189,57 @@ func (s *Server) apiState(w http.ResponseWriter, r *http.Request) {
 
 func ms(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
 
+// GET /staff-room/api/lanes: the estimated watts of every feature over the last five
+// minutes, for the curves beside the versions.
+
+const (
+	lanesWindow = 5 * time.Minute
+	lanesPoints = 150
+)
+
+type lanesJSON struct {
+	Times []time.Time          `json:"times"` // when each value ends; empty without EcoBPF
+	Slots map[string][]float64 `json:"slots"` // no entry = no samples
+}
+
+func (s *Server) apiLanes(w http.ResponseWriter, r *http.Request) {
+	out := lanesJSON{Times: []time.Time{}, Slots: map[string][]float64{}}
+	if s.opts.Energy == nil {
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
+	// All versions of a feature count, so that the curve goes on when it is switched.
+	q := api.Query{Window: lanesWindow, PID: uint32(os.Getpid()), Points: lanesPoints}
+	slot := map[string]string{} // function: whose feature it is
+	for _, sw := range s.reg.Switches() {
+		for _, v := range sw.Variants() {
+			for _, name := range append([]string{v.Func}, v.Helpers...) {
+				slot[name] = sw.Name()
+				q.Functions = append(q.Functions, name)
+			}
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), healthWait)
+	defer cancel()
+	resp, err := s.opts.Energy.Functions(ctx, q)
+	if err == nil && resp.Window.Curve != nil {
+		out.Times = resp.Window.Curve.Times
+		for _, f := range resp.Functions {
+			name := slot[f.Function]
+			if name == "" || len(f.TotalCurve) != len(out.Times) {
+				continue
+			}
+			if out.Slots[name] == nil {
+				out.Slots[name] = make([]float64, len(out.Times))
+			}
+			for i, watts := range f.TotalCurve {
+				out.Slots[name][i] += watts
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 // liveEnergy asks EcoBPF for On Campus's functions over the last liveWindow and sums
 // each slot's active version (its function and helpers). Nil if EcoBPF does not
 // answer in time.

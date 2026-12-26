@@ -2,6 +2,7 @@ package export
 
 import (
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -185,7 +186,7 @@ func invariant(selfs []float64, unattributedJ, activeJ float64) (diffJ float64, 
 // returns them by self, then total, descending; n > 0 keeps the first n rows, and name
 // keeps only the functions with that name.
 // Percentages are of the window's shown energy. Comm, service and module are the newest seen.
-func Functions(ivs []Interval, span Span, f api.Filter, name string, n int) api.FunctionsResponse {
+func Functions(ivs []Interval, span Span, f api.Filter, names []string, n int) api.FunctionsResponse {
 	sel := Select(ivs, span)
 	resp := api.FunctionsResponse{Window: windowOf(sel, span, f), Functions: []api.Function{}}
 	type key struct {
@@ -197,7 +198,7 @@ func Functions(ivs []Interval, span Span, f api.Filter, name string, n int) api.
 		procs := iv.byPID()
 		for _, fn := range iv.Funcs {
 			p := procs[fn.PID]
-			if !keep(f, p) || name != "" && fn.Name != name {
+			if !keep(f, p) || len(names) > 0 && !slices.Contains(names, fn.Name) {
 				continue
 			}
 			k := key{fn.PID, fn.Name}

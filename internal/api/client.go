@@ -32,6 +32,10 @@ type Query struct {
 	Comm     string
 	Service  string
 	N        int // ignored by /flame
+
+	// Only for /functions:
+	Functions []string // full names; none = all
+	Points    int      // with curves of at most this many points
 }
 
 func (q Query) values() url.Values {
@@ -54,6 +58,12 @@ func (q Query) values() url.Values {
 	}
 	if q.N > 0 {
 		v.Set("n", strconv.Itoa(q.N))
+	}
+	for _, name := range q.Functions {
+		v.Add("function", name)
+	}
+	if q.Points > 0 {
+		v.Set("points", strconv.Itoa(q.Points))
 	}
 	return v
 }

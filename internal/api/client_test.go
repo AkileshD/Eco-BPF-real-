@@ -65,6 +65,9 @@ func TestClient(t *testing.T) {
 	}
 
 	fr, err := c.Functions(ctx, api.Query{Window: 2 * time.Second, PID: 1, N: 1})
+	if one, err := c.Functions(ctx, api.Query{Window: 2 * time.Second, Functions: []string{fr.Functions[0].Function, "no such function"}, Points: 10}); err != nil || len(one.Functions) == 0 || one.Functions[0].Function != fr.Functions[0].Function || one.Window.Curve == nil {
+		t.Errorf("one function with a curve: %+v, %v", one, err)
+	}
 	if err != nil || fr.Window.Intervals != 2 || fr.Count != 2 || len(fr.Functions) != 1 ||
 		fr.Functions[0].Function != "main.hot" || fr.Functions[0].SelfJ != 6 || fr.Window.Filter.PID != 1 {
 		t.Errorf("Functions = %+v, %v", fr, err)

@@ -1,487 +1,294 @@
-// The Staff Room page (M2): one Preact app over /staff-room/api/. It polls the state
-// once a second; every button posts one change and polls again at once. Pure helpers
-// (formatting, rates, the race verdict) live in logic.js as window.SR.
+// app.js: the Staff Room, a small Preact page over /staff-room/api/. It asks for the state
+// once a second; every button sends one change and asks again at once. It has three pages:
+// Versions, Traffic and Settings. Numbers and sentences are made in logic.js (window.SR).
 import { html, render, useState, useEffect, useRef, useCallback } from "/static/vendor/htm-preact-3.1.1.module.js";
 
 const SR = window.SR;
-const HIST = 60; // points in each sparkline (one a second)
-const POLL_MS = 1000;
+const PAGES = [["versions", "Versions"], ["traffic", "Traffic"], ["settings", "Settings"]];
 
-// api GETs (no body) or POSTs JSON. A lost session goes back to the login page.
+// api asks (no body) or sends JSON. Without a login it goes to the login page.
 async function api(path, body) {
-  const opts = body === undefined ? {} :
-    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
   const r = await fetch("/staff-room/api/" + path, opts);
   if (r.status === 401) {
     location.href = "/login?next=/staff-room";
     throw new Error("Logged out.");
   }
-  const j = await r.json().catch(function () { return { error: "Odd answer from On Campus (" + r.status + ")." }; });
+  const j = await r.json().catch(function () { return { error: "On Campus gave an odd answer (" + r.status + ")." }; });
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
 }
 
-// usePersisted is useState saved in localStorage.
-function usePersisted(key, initial) {
-  const [v, setV] = useState(function () {
-    try { return localStorage.getItem(key) || initial; } catch (e) { return initial; }
-  });
-  const set = useCallback(function (x) {
-    setV(x);
-    try { localStorage.setItem(key, x); } catch (e) { /* private mode */ }
-  }, [key]);
-  return [v, set];
+const pageOf = function () { const p = location.hash.slice(1); return PAGES.some(function (x) { return x[0] === p; }) ? p : "versions"; };
+
+// Pick is a list to choose from, in the middle of a sentence.
+function Pick({ label, value, options, set, disabled }) {
+  return html`<select aria-label=${label} value=${value} disabled=${disabled} onChange=${function (e) { set(e.target.value); }}>
+    ${options.map(function (o) { return html`<option value=${o[0]} disabled=${!!o[2]}>${o[1]}</option>`; })}</select>`;
 }
 
-// Spark draws a history; marks is where the active version changed (index list).
-function Spark({ values, cls, marks }) {
-  if (!values || values.every(function (v) { return v == null; })) return html`<svg class="spark" viewBox="0 0 120 28" aria-hidden="true"></svg>`;
-  const step = values.length > 1 ? 120 / (values.length - 1) : 0;
-  return html`<svg class=${"spark " + (cls || "")} viewBox="0 0 120 28" preserveAspectRatio="none" aria-hidden="true">
-    ${(marks || []).map(function (i) { return html`<line class="mark" x1=${i * step} x2=${i * step} y1="0" y2="28" />`; })}
-    <path d=${SR.sparkPath(values, 120, 28)} /></svg>`;
+// Choice is a row of words, one of them chosen.
+function Choice({ label, value, options, set, disabled }) {
+  return html`<div class="choice" role="radiogroup" aria-label=${label}>${options.map(function (o) {
+    const on = o[0] === value;
+    return html`<button role="radio" aria-checked=${on} disabled=${disabled} title=${o[2]} onClick=${function () { if (!on) set(o[0]); }}>${o[1]}</button>`;
+  })}</div>`;
 }
 
-// --- Top bar ---
+// --- Header ---
 
-function TopBar({ st, live, mode, setMode, theme, setTheme, act }) {
-  const e = st.energy;
-  const cores = live.cores;
-  const le = st.live_energy;
-  const t = st.traffic;
-  const busy = st.busy !== "";
-  return html`<header class="top">
-    <a class="brand" href="/" title="Back to On Campus"><img src="/static/crest.svg" alt="" /><span>Staff Room</span></a>
-    <dl class="readouts">
-      <div title=${e.text + (e.url ? " (" + e.url + ")" : "")}><dt>EcoBPF</dt><dd class=${e.ok ? "ok" : "bad"}>${e.url
-        ? html`<a href=${e.url.replace(/\/+$/, "") + "/"} target="_blank" rel="noopener" title="Open the EcoBPF dashboard">${e.ok ? "ok" : "down"}</a>`
-        : e.ok ? "ok" : "down"}</dd></div>
-      <div title="CPU time On Campus used in the last second, built-in traffic included"><dt>CPU</dt>
-        <dd>${cores != null ? cores.toFixed(1) : "—"}<small>/${st.cores}</small></dd></div>
-      <div title="EcoBPF's estimate for the whole On Campus process, last 5 s"><dt>App</dt><dd>${SR.seen(le) ? SR.fmtW(le.app_w) : "—"}</dd></div>
-      <div title="Requests a second from the built-in traffic"><dt>Load</dt>
-        <dd>${t.running ? Math.round(t.req_per_s) + "/s" : "off"}${t.running ? html`<small class="who"> ${t.users} users</small>` : null}</dd></div>
-      ${t.errors ? html`<div><dt>Errors</dt><dd class="bad">${SR.fmtInt(t.errors)}</dd></div>` : null}
-    </dl>
-    <span class="grow"></span>
-    <${ScenarioMenu} st=${st} act=${act} />
-    ${t.running
-      ? html`<button class="btn" disabled=${st.busy === "race"} onClick=${function () { act("traffic", { action: "stop" }); }}>Stop</button>`
-      : html`<button class="btn" disabled=${busy} onClick=${function () { act("traffic", { action: "start", users: t.users, rate: t.rate, mix: t.mix }); }}>Start</button>`}
-    <button class=${"btn" + (mode === "advanced" ? " on" : "")} aria-pressed=${mode === "advanced"}
-      title="Show the traffic mixer, knobs, data size and recent switches"
-      onClick=${function () { setMode(mode === "advanced" ? "simple" : "advanced"); }}>Advanced</button>
-    <button class="btn" title="Switch the theme" onClick=${function () { setTheme(theme === "dark" ? "light" : "dark"); }}>
-      ${theme === "dark" ? "Light" : "Dark"}</button>
+function Header({ st, page, theme, setTheme }) {
+  const e = st.energy, says = SR.eco(e);
+  return html`<header>
+    <a class="brand" href="/" title="Back to On Campus">On Campus</a><span>Staff Room</span>
+    <nav>${PAGES.map(function (p) { return html`<a href=${"#" + p[0]} aria-current=${p[0] === page ? "page" : null}>${p[1]}</a>`; })}</nav>
+    <span class="sp"></span>
+    ${e.url ? html`<a href=${e.url.replace(/\/+$/, "") + "/"} target="_blank" rel="noopener" title="Open EcoBPF's dashboard">${says}</a>` : html`<span class="dim">${says}</span>`}
+    <button onClick=${function () { setTheme(theme === "dark" ? "light" : "dark"); }}>${theme === "dark" ? "Light" : "Dark"}</button>
   </header>`;
 }
 
-// ScenarioMenu picks a scenario (traffic, knobs, report scope; never versions). Its
-// value is the scenario that is running, or "by hand" after a manual change.
-function ScenarioMenu({ st, act }) {
-  const t = st.traffic;
-  const cur = t.running ? (st.scenario || "_hand") : "";
-  return html`<select class="scn-menu" aria-label="Scenario" value=${cur} disabled=${st.busy !== ""}
-      title=${SR.scenarioTitle(st.scenarios.find(function (x) { return x.name === cur; }))}
-      onChange=${function (e) { if (e.target.value && e.target.value !== "_hand") act("scenario", { name: e.target.value }); }}>
-    <option value="" disabled>Scenario…</option>
-    ${cur === "_hand" ? html`<option value="_hand" disabled>Set by hand</option>` : null}
-    ${st.scenarios.map(function (sc) {
-      return html`<option value=${sc.name} title=${SR.scenarioTitle(sc)}>${sc.label}</option>`;
-    })}
-  </select>`;
+// says is the headline of a page. What the whole server is busy with comes first.
+function says(st, page, err) {
+  if (err) return { title: "On Campus does not answer", sub: err };
+  if (st.busy === "reseed") return { title: "Loading " + SR.int(st.reseed.target) + " students, " + st.reseed.pct + "% done", sub: "Traffic waits, and every page of On Campus says “try again” meanwhile." };
+  if (st.busy === "race") return SR.racing(st.compare);
+  if (st.reseed.error) return { title: "The data could not be loaded", sub: st.reseed.error };
+  if (page === "traffic") return SR.traffic(st);
+  if (page === "settings") return { title: SR.int(st.students) + " students, password strength " + st.knobs.cost, sub: "These settings change how much work one request is." };
+  return SR.headline(st);
 }
 
-function BusyBanner({ st }) {
-  if (st.busy === "reseed") {
-    const r = st.reseed;
-    return html`<div class="banner">
-      <b>Reloading the data with ${SR.fmtInt(r.target)} students</b>
-      <span class="bar"><i style=${"width:" + r.pct + "%"}></i></span>
-      <span>${r.pct}% · ${Math.round(r.seconds)} s · traffic paused, pages answer "try again" meanwhile</span>
-    </div>`;
-  }
-  if (st.busy === "race") {
-    return html`<div class="banner race-on"><b>A race is running.</b><span>${SR.stageText(st.compare)}. Versions switch by themselves until it ends.</span></div>`;
-  }
-  if (st.reseed.error) return html`<div class="banner bad"><b>The last reload failed:</b> <span>${st.reseed.error}</span></div>`;
-  return null;
+// --- Versions ---
+
+const LANE = 90; // how high a row is
+
+function Lane({ lanes, name, hot, K }) {
+  const values = lanes.slots[name];
+  if (!values || values.length < 2) return null;
+  const p = SR.lane(lanes.times, values, lanes.at, 300, LANE, K), line = "M" + p.map(function (q) { return q.join(" "); }).join("L");
+  return html`<svg viewBox=${"0 0 300 " + LANE} preserveAspectRatio="none" aria-hidden="true">
+    <path class=${hot ? "mark" : "grey"} d=${line + "V" + LANE + "H" + p[0][0] + "z"} />${hot ? html`<path class="edge" d=${line} />` : null}</svg>`;
 }
 
-// --- Features (the version switcher) ---
-
-// FeatureRow is one feature: its versions as an inline switch, then its live numbers.
-function FeatureRow({ slot, st, live, hist, advanced, showSource, pending, switchTo }) {
-  const a = slot.active;
-  const p = pending[slot.name]; // { variant, error } while a switch is on its way or just failed
-  const shown = p && !p.error ? p.variant : a.name;
-  const r = live.endpoints[slot.endpoint] || {};
-  const h = hist[slot.endpoint] || {};
-  const le = SR.seen(st.live_energy);
-  const racing = st.busy === "race";
-  return html`<tr>
-    <th scope="row" title=${a.about}>${slot.label}
-      ${advanced ? html`<code title=${(a.helpers || []).length ? "Also counts: " + a.helpers.map(SR.shortFunc).join(", ") : ""}>${SR.shortFunc(a.func)}</code>` : null}</th>
-    <td class="sw">
-      <div class="switch" role="radiogroup" aria-label=${slot.label + " version"}>
-        ${slot.variants.map(function (v) {
-          const on = v.name === shown;
-          const k = SR.kind(v.kind);
-          return html`<button role="radio" aria-checked=${on} class=${(on ? "on" : "") + (on && p && !p.error ? " wait" : "")}
-            disabled=${racing} title=${k.label + ": " + v.about}
-            onClick=${function () { if (!on) switchTo(slot, v.name); }}>
-            ${SR.chipLabel(v.label)}<i class=${"kind " + k.cls}>${k.short}</i></button>`;
-        })}
-      </div>
-      ${p && p.error ? html`<span class="row-err">${p.error}</span>` : null}
+function Feature({ slot, st, live, lanes, K, hot, pending, switchTo, showSource }) {
+  const p = pending[slot.name]; // {variant, error} while a switch is on its way, or just failed
+  const shown = p && !p.error ? p.variant : slot.active.name, v = slot.variants.find(function (x) { return x.name === shown; }) || slot.active;
+  const r = live.endpoints[slot.endpoint] || {}, le = SR.seen(st.live_energy);
+  return html`<tr class=${hot ? "hot" : ""}>
+    <th scope="row">${slot.label}</th>
+    <td class="versions">
+      <${Choice} label=${slot.label + ", version in use"} value=${shown} disabled=${st.busy === "race"} set=${function (name) { switchTo(slot, name); }}
+        options=${slot.variants.map(function (x) { return [x.name, SR.version(x.label), x.about]; })} />
+      <small>${p && p.error ? html`<b>${p.error}</b>` : v.about} <button class="link" onClick=${function () { showSource(slot, v); }}>Show its code</button></small>
     </td>
-    <td class="num">${SR.fmtRate(r.reqPerSec)}</td>
-    <td class="num">${SR.fmtMs(r.msPerReq)}</td>
-    <td class="num" title="EcoBPF's estimate for this version (its function and helpers), last 5 s">${le ? SR.fmtW(le.slots[slot.name]) : "—"}</td>
-    <td class="trend"><${Spark} values=${h.ms} cls="ms" marks=${SR.changes(h.v)} /></td>
-    <td><button class="link" onClick=${function () { showSource(slot, a); }}>Code</button></td>
+    <td class="num" data-name="Requests/s">${SR.rate(r.reqPerSec)}</td>
+    <td class="num" data-name="Milliseconds">${SR.millis(r.msPerReq)}</td>
+    <td class="num" data-name="Watts" title="EcoBPF's estimate for this version, in the last 5 seconds">${le ? SR.watts(le.slots[slot.name]) : "–"}</td>
+    <td class="lane"><${Lane} lanes=${lanes} name=${slot.name} hot=${hot} K=${K} /></td>
   </tr>`;
 }
 
-function Features(props) {
-  return html`<section class="block">
-    <div class="head">
-      <h2>Features</h2>
-      <div class="legend">
-        ${["efficient", "baseline", "redundant"].map(function (k) {
-          const x = SR.kind(k);
-          return html`<span title=${x.hint}><i class=${"kind " + x.cls}>${x.short}</i> ${x.label}</span>`;
-        })}
-      </div>
-    </div>
+function Versions(props) {
+  const st = props.st, hot = SR.headline(st).hot, K = Math.min(13, (LANE - 8) / (SR.highest(props.lanes.slots) || 1)), drawn = props.lanes.times.length > 1;
+  return html`
     <table class="features">
-      <thead><tr><th>Feature</th><th>Version</th><th class="num">Req/s</th><th class="num">ms / req</th>
-        <th class="num" title="Estimate from EcoBPF">Power</th><th class="trend" title="Time per request, last 60 s">Trend, 60 s</th><th></th></tr></thead>
-      <tbody>${props.st.slots.map(function (s) { return html`<${FeatureRow} key=${s.name} slot=${s} ...${props} />`; })}</tbody>
+      <thead><tr><th>Feature</th><th>Version in use</th><th class="num">Requests/s</th><th class="num">Milliseconds</th><th class="num">Watts</th><th class="lane">${drawn ? "Last five minutes" : ""}</th></tr></thead>
+      <tbody>${st.slots.map(function (s) { return html`<${Feature} key=${s.name} slot=${s} hot=${s.name === hot} K=${K} ...${props} />`; })}</tbody>
     </table>
-  </section>`;
+    <${Race} ...${props} />
+    <${TrafficLine} ...${props} />
+    <div class="ctl"><b>All of On Campus</b><p>${SR.whole(st, props.live.cores)}</p></div>`;
 }
 
-function SourceDrawer({ src, close }) {
-  const [body, setBody] = useState(null);
-  useEffect(function () {
-    setBody(null);
-    api("source?slot=" + encodeURIComponent(src.slot.name) + "&variant=" + encodeURIComponent(src.v.name))
-      .then(setBody, function (e) { setBody({ source: e.message }); });
-    function esc(ev) { if (ev.key === "Escape") close(); }
-    addEventListener("keydown", esc);
-    return function () { removeEventListener("keydown", esc); };
-  }, [src.slot.name, src.v.name]);
-  return html`<div class="drawer-back" onClick=${close}>
-    <aside class="drawer" role="dialog" aria-label="Source code" onClick=${function (e) { e.stopPropagation(); }}>
-      <div class="drawer-head">
-        <div><h3>${src.slot.label}: ${src.v.label}</h3>
-          <small>${body ? body.file : ""} · EcoBPF names it <code>${SR.shortFunc(src.v.func)}</code></small></div>
-        <button class="icon" onClick=${close} title="Close (Esc)">✕</button>
-      </div>
-      <pre><code>${body ? body.source : "Loading…"}</code></pre>
-    </aside>
-  </div>`;
-}
-
-// --- Race ---
-
-const LENGTHS = [{ label: "Quick", run: 10 }, { label: "Standard", run: 20 }, { label: "Long", run: 60 }];
-
-function Race({ st, act, advanced }) {
-  const slots = st.slots;
-  const c = st.compare;
-  const [slotName, setSlotName] = useState(slots[2] ? slots[2].name : slots[0].name);
-  const slot = slots.find(function (s) { return s.name === slotName; }) || slots[0];
+function Race({ st, act }) {
+  const slots = st.slots, c = st.compare, L = st.limits;
+  const [name, setName] = useState((slots.find(function (s) { return s.name === "search"; }) || slots[0]).name);
   const [a, setA] = useState("");
   const [b, setB] = useState("");
-  const [run, setRun] = useState(st.limits.run);
-  const [settle, setSettle] = useState(st.limits.settle);
-  const [timing, setTiming] = useState({ settle: st.limits.settle, run: st.limits.run });
+  const [run, setRun] = useState(L.run);
+  const [settle, setSettle] = useState(L.settle);
+  const slot = slots.find(function (s) { return s.name === name; });
+  // At first the plain version against the first other one.
+  const va = slot.variants.some(function (v) { return v.name === a; }) ? a : slot.variants[0].name;
+  const others = slot.variants.filter(function (v) { return v.name !== va; }), vb = others.some(function (v) { return v.name === b; }) ? b : others[0].name;
+  const words = function (list) { return list.map(function (v) { return [v.name, SR.version(v.label)]; }); };
+  const seconds = function (list, now) { return Array.from(new Set(list.concat(now))).sort(function (x, y) { return x - y; }).map(function (s) { return [String(s), SR.count(s, "second")]; }); };
 
-  // Default pair: the baseline against the first other version.
-  const va = slot.variants.find(function (v) { return v.name === a; }) ? a : slot.variants[0].name;
-  const vb = slot.variants.find(function (v) { return v.name === b && v.name !== va; }) ? b :
-    (slot.variants.find(function (v) { return v.name !== va; }) || slot.variants[0]).name;
-
-  const pair = SR.parsePair(c.pair);
-  const shown = c.running ? pair : (c.last ? { slot: c.last.slot } : null);
-  const shownSlot = shown && slots.find(function (s) { return s.name === shown.slot; });
-  const prog = SR.raceProgress(c, timing.settle, timing.run);
-  const last = c.last;
-  const sendsNone = st.traffic.mix[slot.endpoint] === 0;
-
-  function start() {
-    setTiming({ settle: settle, run: run });
-    act("race", { slot: slot.name, a: va, b: vb, settle: settle, run: run });
+  if (c.running) {
+    const p = SR.progress(c, settle, run);
+    return html`<div class="ctl"><b>Race</b><div><p>${SR.rivals(c.pair, slots)}</p><div class="track" role="img" aria-label=${"Round 1 " + Math.round(100 * p.a) + "%, round 2 " + Math.round(100 * p.b) + "%"}><i><i style=${"width:" + 100 * p.a + "%"}></i></i><i><i style=${"width:" + 100 * p.b + "%"}></i></i></div></div>
+      <button class="do quiet" onClick=${function () { act("race/cancel", {}); }}>Stop the race</button></div>`;
   }
-  function label(s, name) {
-    const v = s && s.variants.find(function (x) { return x.name === name; });
-    return v ? v.label : name;
-  }
-
-  return html`<section class="block race">
-    <div class="head"><h2 title="Two versions take turns under the same traffic; EcoBPF estimates the energy each one uses per request">Race</h2></div>
-    <div class="race-form">
-      <select aria-label="Feature" value=${slot.name} disabled=${c.running} onChange=${function (e) { setSlotName(e.target.value); setA(""); setB(""); }}>
-        ${slots.map(function (s) { return html`<option value=${s.name}>${s.label}</option>`; })}
-      </select>
-      <select aria-label="Version A" value=${va} disabled=${c.running} onChange=${function (e) { setA(e.target.value); }}>
-        ${slot.variants.map(function (v) { return html`<option value=${v.name}>${v.label}</option>`; })}
-      </select>
-      <span class="vs">vs</span>
-      <select aria-label="Version B" value=${vb} disabled=${c.running} onChange=${function (e) { setB(e.target.value); }}>
-        ${slot.variants.filter(function (v) { return v.name !== va; }).map(function (v) { return html`<option value=${v.name}>${v.label}</option>`; })}
-      </select>
-      ${advanced
-        ? html`<label>Warm-up <input type="number" min="0" max=${st.limits.settle_max} value=${settle} disabled=${c.running}
-                  onInput=${function (e) { setSettle(+e.target.value); }} /> s</label>
-               <label>Run <input type="number" min=${st.limits.run_min} max=${st.limits.run_max} value=${run} disabled=${c.running}
-                  onInput=${function (e) { setRun(+e.target.value); }} /> s</label>`
-        : html`<div class="seg" role="group" aria-label="Length of each run">
-                 ${LENGTHS.map(function (l) {
-                   return html`<button class=${run === l.run ? "on" : ""} disabled=${c.running} title=${l.label} onClick=${function () { setRun(l.run); }}>${l.run} s</button>`;
-                 })}</div>`}
-      ${c.running
-        ? html`<button class="btn danger" onClick=${function () { act("race/cancel", {}); }}>Stop race</button>`
-        : html`<button class="btn primary" disabled=${st.busy !== ""} onClick=${start}>Start · ~${2 * (settle + run + 2)} s</button>`}
+  const last = c.last, of = last && slots.find(function (s) { return s.name === last.slot; });
+  return html`<div class="ctl"><b>Race</b><div>
+      <p><${Pick} label="Feature" value=${name} set=${function (x) { setName(x); setA(""); setB(""); }} options=${slots.map(function (s) { return [s.name, s.label]; })} />:${" "}
+        <${Pick} label="First version" value=${va} set=${setA} options=${words(slot.variants)} /> against <${Pick} label="Second version" value=${vb} set=${setB} options=${words(others)} />,${" "}
+        <${Pick} label="Length of a run" value=${String(run)} set=${function (x) { setRun(+x); }} options=${seconds([10, 20, 60], L.run)} /> each, after <${Pick} label="Time to warm up" value=${String(settle)} set=${function (x) { setSettle(+x); }} options=${seconds([0, 2, 5, 10, 30].filter(function (s) { return s <= L.settle_max; }), L.settle)} /> to warm up</p>
+      ${st.traffic.mix[slot.endpoint] === 0 ? html`<p class="dim">The traffic sends no ${SR.nouns(slot.endpoint)} now, so there would be nothing to compare. Pick a scenario that does.</p>` : null}
+      ${c.error ? html`<p>${SR.broken(c.error)}</p>` : last ? html`<p class="dim">Last time, at ${new Date(last.finished).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}: ${SR.verdict(last, of ? of.endpoint : "")}${" "}
+        ${last.winner && st.energy.url ? html`<a href=${st.energy.url.replace(/\/+$/, "") + "/#compare;kind=versions"} target="_blank" rel="noopener">Show it in EcoBPF</a>` : null}</p>` : null}
     </div>
-    ${sendsNone && !c.running ? html`<p class="warn">The traffic sends no ${SR.nouns(slot.endpoint)} now. Pick a scenario that does, or give ${slot.endpoint} a share under Advanced → Traffic.</p>` : null}
-
-    ${c.running && pair ? html`<table class="grid race-run">
-      <tbody>${[["A", pair.a, prog.a, c.phase === 1], ["B", pair.b, prog.b, c.phase === 2]].map(function (x) {
-        return html`<tr class=${x[3] ? "now" : ""}>
-          <th scope="row">${x[0]}</th><td>${label(shownSlot, x[1])}</td>
-          <td class="w"><span class="lane-bar"><i style=${"width:" + Math.round(100 * x[2]) + "%"}></i></span></td>
-          <td class="num">${Math.round(100 * x[2])}%</td>
-        </tr>`;
-      })}</tbody>
-    </table>
-    <p class="stage">${SR.stageText(c)}</p>` : null}
-
-    ${!c.running && c.error ? html`<p class="warn">The last race stopped: ${c.error}.</p>` : null}
-    ${!c.running && last ? html`<${RaceResult} last=${last} slot=${shownSlot} />` : null}
-  </section>`;
+    <button class="do" disabled=${st.busy !== ""} onClick=${function () { act("race", { slot: name, a: va, b: vb, settle: settle, run: run }); }}>Start the race</button></div>`;
 }
 
-function RaceResult({ last, slot }) {
-  const ph = last.phases;
-  const v = SR.verdict(last, slot ? slot.endpoint : "");
-  const n = slot ? SR.noun(slot.endpoint) : "request";
-  const anyJ = ph.some(function (p) { return p.j_per_request > 0; });
-  return html`<div class="result">
-    <table class="grid">
-      <thead><tr><th>Version</th><th class="num">${SR.cap(slot ? SR.nouns(slot.endpoint) : "requests")}</th>
-        <th class="num">ms / ${n}</th><th class="num" title="Estimate from EcoBPF">J / ${n}</th><th></th></tr></thead>
-      <tbody>${ph.map(function (p) {
-        const win = last.winner === p.variant.label;
-        const k = SR.kind(p.variant.kind);
-        return html`<tr class=${win ? "win" : ""}>
-          <td title=${p.variant.label}>${SR.chipLabel(p.variant.label)}<i class=${"kind " + k.cls}>${k.short}</i></td>
-          <td class="num">${SR.fmtInt(p.requests)}</td>
-          <td class="num">${SR.fmtMs(p.ms_per_request)}</td>
-          <td class="num">${SR.fmtJ(p.j_per_request)}</td>
-          <td>${win ? "winner" : p.note && anyJ ? html`<span class="muted">${p.note}</span>` : ""}</td>
-        </tr>`;
-      })}</tbody>
-    </table>
-    <p class="fine">${v || (anyJ ? last.note : "No energy estimate: EcoBPF saw none of these functions (expected with mock energy on the Mac)")}
-      · ${slot ? slot.label : last.slot_label}, finished ${new Date(last.finished).toLocaleTimeString()}</p>
-  </div>`;
+// TrafficLine is the short form of the page Traffic.
+function TrafficLine({ st, act }) {
+  const t = st.traffic, now = t.running ? st.scenario || "hand" : "", busy = st.busy !== "";
+  const options = [["", "No traffic", true]].concat(now === "hand" ? [["hand", "Your own mix", true]] : [], st.scenarios.map(function (s) { return [s.name, s.label]; }));
+  return html`<div class="ctl"><b>Traffic</b><p><${Pick} label="Scenario" value=${now} disabled=${busy} options=${options} set=${function (x) { act("scenario", { name: x }); }} />${t.running ?
+      ": " + SR.count(t.users, "visitor") + ", " + SR.int(t.req_per_s) + " requests a second" + (t.errors ? ", " + SR.count(t.errors, "error") : "") : ". Pick a scenario, or start the last mix again."}</p>
+    ${t.running ? html`<button class="do quiet" disabled=${st.busy === "race"} onClick=${function () { act("traffic", { action: "stop" }); }}>Stop</button>` :
+      html`<button class="do quiet" disabled=${busy} onClick=${function () { act("traffic", { action: "start", users: t.users, rate: t.rate, mix: t.mix }); }}>Start</button>`}</div>`;
 }
 
-// --- Advanced: traffic mixer, knobs, data size, swaps ---
+function Source({ src, close }) {
+  const [body, setBody] = useState(null);
+  const button = useRef(null);
+  useEffect(function () {
+    setBody(null);
+    api("source?slot=" + encodeURIComponent(src.slot.name) + "&variant=" + encodeURIComponent(src.v.name)).then(setBody, function (e) { setBody({ source: e.message }); });
+    const back = document.activeElement, esc = function (e) { if (e.key === "Escape") close(); };
+    button.current.focus();
+    addEventListener("keydown", esc);
+    return function () { removeEventListener("keydown", esc); if (back) back.focus(); };
+  }, [src.slot.name, src.v.name]);
+  return html`<div class="cover" onClick=${close}><aside role="dialog" aria-modal="true" aria-label="Code" onClick=${function (e) { e.stopPropagation(); }}>
+    <button ref=${button} onClick=${close}>Close</button>
+    <h2>${src.slot.label}: ${SR.version(src.v.label)}</h2>
+    <p class="dim">${body && body.file ? body.file + ". " : ""}EcoBPF shows it as ${SR.shortFunc(src.v.func)}${(src.v.helpers || []).length ? ", and counts " + src.v.helpers.map(SR.shortFunc).join(", ") + " for it too" : ""}.</p>
+    <pre tabindex="0">${body ? body.source : "…"}</pre>
+  </aside></div>`;
+}
 
-function TrafficMixer({ st, act }) {
-  const t = st.traffic;
-  const [form, setForm] = useState(null); // null = follow the server
-  const f = form || { users: t.users, rate: t.rate, mix: Object.assign({}, t.mix) };
-  const share = SR.mixShare(f.mix);
-  const busy = st.busy !== "";
-  function set(k, v) { setForm(Object.assign({}, f, { [k]: v })); }
-  function setMix(a, v) { setForm(Object.assign({}, f, { mix: Object.assign({}, f.mix, { [a]: v }) })); }
-  function send(action) { act("traffic", Object.assign({ action: action }, f)).then(function (ok) { if (ok) setForm(null); }); }
-  const stats = {};
+// --- Traffic ---
+
+function Traffic({ st, act }) {
+  const t = st.traffic, busy = st.busy !== "", now = t.running ? st.scenario : "";
+  return html`
+    <table class="plain"><thead><tr><th>Scenario</th><th class="wide">What happens</th><th class="num">Visitors</th><th class="num">At most</th><th></th></tr></thead>
+      <tbody>${st.scenarios.map(function (s) {
+        const on = s.name === now;
+        return html`<tr key=${s.name}><th scope="row"><span class=${on ? "hl" : ""}>${s.label}</span></th><td class="wide dim">${s.about}</td><td class="num">${s.users}</td><td class="num">${s.rate ? s.rate + "/s" : "no limit"}</td>
+          <td class="num">${on ? html`<button class="link" disabled=${st.busy === "race"} onClick=${function () { act("traffic", { action: "stop" }); }}>Stop</button>` : html`<button class="link" disabled=${busy} onClick=${function () { act("scenario", { name: s.name }); }}>Start</button>`}</td></tr>`;
+      })}</tbody></table>
+    <${Mixer} st=${st} act=${act} />`;
+}
+
+// Mixer sets the traffic by hand. What is changed there counts once it is sent.
+function Mixer({ st, act }) {
+  const t = st.traffic, busy = st.busy !== "";
+  const [form, setForm] = useState(null); // null = what the server has
+  const f = form || { users: t.users, rate: t.rate, mix: t.mix }, share = SR.mixShare(f.mix), stats = {};
+  const set = function (more) { setForm(Object.assign({}, f, more)); };
+  const send = function (action) { act("traffic", Object.assign({ action: action }, f)).then(function (ok) { if (ok) setForm(null); }); };
   for (const a of t.actions) stats[a.action] = a;
-  return html`<div class="panel">
-    <h3>Traffic</h3>
-    <div class="row2">
-      <label>Fake users <b>${f.users}</b><input type="range" min="1" max=${st.limits.users_max} value=${f.users}
-        onInput=${function (e) { set("users", +e.target.value); }} /></label>
-      <label>Rate limit (requests/s, 0 = none)<input type="number" min="0" max=${st.limits.rate_max} value=${f.rate}
-        onInput=${function (e) { set("rate", +e.target.value); }} /></label>
-    </div>
-    <table class="mix">
-      <thead><tr><th>Action</th><th>Share</th><th></th><th>Now</th><th>Mean</th><th>p95</th><th>Errors</th></tr></thead>
+  return html`<section><h2>By hand</h2>
+    <div class="ctl"><b>Visitors</b><label><input type="range" min="1" max=${st.limits.users_max} value=${f.users} aria-label="Visitors at the same time" onInput=${function (e) { set({ users: +e.target.value }); }} /> ${f.users} at the same time</label></div>
+    <div class="ctl"><b>Limit</b><label><input type="number" min="0" max=${st.limits.rate_max} value=${f.rate} aria-label="Requests a second at most" onInput=${function (e) { set({ rate: +e.target.value }); }} /> requests a second at most, 0 for no limit</label></div>
+    <table class="plain mix"><thead><tr><th>They ask for</th><th>Share</th><th class="num"></th><th class="num">Requests/s</th><th class="num wide">Mean, ms</th><th class="num wide">95% below, ms</th><th class="num">Errors</th></tr></thead>
       <tbody>${st.actions.map(function (a) {
-        const s = stats[a];
-        return html`<tr>
-          <td>${a}</td>
-          <td class="w"><input type="range" min="0" max="10" value=${f.mix[a]} onInput=${function (e) { setMix(a, +e.target.value); }} /></td>
-          <td class="num">${Math.round(share[a])}%</td>
-          <td class="num">${s ? SR.fmtRate(s.req_per_s) : "—"}</td>
-          <td class="num">${s && s.requests ? SR.fmtMs(s.mean_ms) : "—"}</td>
-          <td class="num">${s && s.requests ? SR.fmtMs(s.p95_ms) : "—"}</td>
-          <td class="num" title=${s && s.last_error ? s.last_error : ""}>${s ? SR.fmtInt(s.errors) : "—"}</td>
-        </tr>`;
-      })}</tbody>
-    </table>
-    <div class="actions">
-      <button class="btn primary" disabled=${busy} onClick=${function () { send(t.running ? "apply" : "start"); }}>${t.running ? "Apply" : "Start"}</button>
-      ${!t.running ? html`<button class="btn" disabled=${busy} onClick=${function () { send("apply"); }}>Save without starting</button>` : null}
-      ${form ? html`<button class="link" onClick=${function () { setForm(null); }}>Undo changes</button>` : null}
-    </div>
-  </div>`;
+        const s = stats[a], name = SR.nouns(a);
+        return html`<tr key=${a}><th scope="row">${name.charAt(0).toUpperCase() + name.slice(1)}</th>
+          <td><input type="range" min="0" max="10" value=${f.mix[a]} aria-label=${"Share of " + name} onInput=${function (e) { set({ mix: Object.assign({}, f.mix, { [a]: +e.target.value }) }); }} /></td>
+          <td class="num">${Math.round(share[a])}%</td><td class="num">${s ? SR.rate(s.req_per_s) : "–"}</td>
+          <td class="num wide">${s && s.requests ? SR.millis(s.mean_ms) : "–"}</td><td class="num wide">${s && s.requests ? SR.millis(s.p95_ms) : "–"}</td><td class="num" title=${s && s.last_error || null}>${s ? SR.int(s.errors) : "–"}</td></tr>`;
+      })}</tbody></table>
+    <p class="buttons"><button class="do" disabled=${busy} onClick=${function () { send(t.running ? "apply" : "start"); }}>${t.running ? "Use this mix" : "Start"}</button>
+      ${t.running ? null : html`<button class="do quiet" disabled=${busy} onClick=${function () { send("apply"); }}>Keep it for later</button>`}
+      ${form ? html`<button class="link" onClick=${function () { setForm(null); }}>Undo my changes</button>` : null}</p></section>`;
 }
 
-function Knobs({ st, act }) {
-  const k = st.knobs, L = st.limits;
-  const busy = st.busy !== "";
-  return html`<div class="panel">
-    <h3>Knobs</h3>
-    <label>Password strength (bcrypt cost) <b>${k.cost}</b>
-      <input type="range" min=${L.cost_min} max=${L.cost_max} value=${k.cost} disabled=${busy}
-        onChange=${function (e) { act("knobs", { cost: +e.target.value }); }} />
-      <small>Each step doubles the work of every login.</small></label>
-    <label>Search results shown <b>${k.limit}</b>
-      <input type="range" min="1" max=${L.limit_max} value=${k.limit} disabled=${busy}
-        onChange=${function (e) { act("knobs", { limit: +e.target.value }); }} /></label>
-    <div class="seg" role="group" aria-label="Reports">
-      ${[["college", "College reports"], ["course", "Course reports"]].map(function (x) {
-        return html`<button class=${k.scope === x[0] ? "on" : ""} disabled=${busy} onClick=${function () { act("knobs", { scope: x[0] }); }}>${x[1]}</button>`;
-      })}
-    </div>
-  </div>`;
+// --- Settings ---
+
+function Settings({ st, act }) {
+  const k = st.knobs, L = st.limits, busy = st.busy !== "", swaps = st.swaps.slice(-10).reverse();
+  const label = function (name) { const s = st.slots.find(function (x) { return x.name === name; }); return s ? s.label : name; };
+  return html`
+    <div class="ctl"><b>Password strength</b><label><input type="range" min=${L.cost_min} max=${L.cost_max} value=${k.cost} disabled=${busy} aria-label="Password strength" onChange=${function (e) { act("knobs", { cost: +e.target.value }); }} /> ${k.cost}. Each step doubles the work of every login.</label></div>
+    <div class="ctl"><b>Search results</b><label><input type="range" min="1" max=${L.limit_max} value=${k.limit} disabled=${busy} aria-label="Search results on a page" onChange=${function (e) { act("knobs", { limit: +e.target.value }); }} /> ${k.limit} on a page.</label></div>
+    <div class="ctl"><b>Reports</b><${Choice} label="Reports" value=${k.scope} disabled=${busy} set=${function (x) { act("knobs", { scope: x }); }} options=${[["college", "About the whole college"], ["course", "About one course"]]} /></div>
+    <div class="ctl"><b>Students</b><div><${Choice} label="Students" value=${st.students} disabled=${busy} set=${function (n) { act("reseed", { students: n }); }} options=${L.sizes.map(function (n) { return [n, SR.int(n)]; })} />
+      <p class="dim">Another number loads all data again, and traffic waits meanwhile.${st.reseed.finished && !st.reseed.error ? " The last time took " + st.reseed.seconds.toFixed(1) + " seconds." : ""}</p></div></div>
+    <div class="ctl"><b>Switched lately</b>${swaps.length ? html`<div>${swaps.map(function (w) { return html`<p class="swap"><i>${new Date(w.time).toLocaleTimeString("en-GB")}</i>${label(w.slot)}: ${SR.version(w.to)} <span class="dim">instead of ${SR.version(w.from)}${w.by === "compare" ? ", by a race" : ""}</span></p>`; })}</div>` : html`<p class="dim">No version was switched since On Campus started.</p>`}</div>
+    <div class="ctl"><b>Process</b><p class="dim">Number ${st.pid}. Times are from On Campus's own clock, watts are EcoBPF's estimates.</p></div>`;
 }
 
-function DataSize({ st, act }) {
-  return html`<div class="panel">
-    <h3>Data size</h3>
-    <p class="muted">${SR.fmtInt(st.students)} students now. A reload rebuilds every table and pauses traffic.</p>
-    <div class="seg" role="group" aria-label="Students">
-      ${st.limits.sizes.map(function (n) {
-        return html`<button class=${st.students === n ? "on" : ""} disabled=${st.busy !== "" || st.students === n}
-          onClick=${function () { act("reseed", { students: n }); }}>${SR.fmtInt(n)}</button>`;
-      })}
-    </div>
-    ${st.reseed.finished && !st.reseed.error ? html`<small class="muted">Last reload: ${SR.fmtInt(st.reseed.target)} students in ${st.reseed.seconds.toFixed(1)} s.</small>` : null}
-  </div>`;
-}
-
-function Swaps({ st }) {
-  const list = st.swaps.slice(-8).reverse();
-  return html`<div class="panel">
-    <h3>Recent switches</h3>
-    ${list.length === 0 ? html`<p class="muted">No version switched yet.</p>` : html`<ul class="swaps">
-      ${list.map(function (w) {
-        return html`<li><time>${new Date(w.time).toLocaleTimeString()}</time> ${w.slot}: ${w.from} → <b>${w.to}</b>
-          <small>${w.by === "compare" ? "race" : ""}</small></li>`;
-      })}</ul>`}
-  </div>`;
-}
-
-function Advanced(props) {
-  return html`<section class="block">
-    <div class="head"><h2>Advanced</h2></div>
-    <div class="panels">
-      <${TrafficMixer} ...${props} />
-      <div class="stack"><${Knobs} ...${props} /><${DataSize} ...${props} /><${Swaps} ...${props} /></div>
-    </div>
-    <p class="fine">On Campus pid ${props.st.pid}. Energy figures are estimates from EcoBPF; times are On Campus's own clock.</p>
-  </section>`;
-}
-
-// --- App ---
+// --- The page ---
 
 function App() {
   const [st, setSt] = useState(null);
   const [err, setErr] = useState("");
+  const [page, setPage] = useState(pageOf());
   const [live, setLive] = useState({ endpoints: {}, cores: null });
-  const [hist, setHist] = useState({});
-  const [toast, setToast] = useState(null);
+  const [lanes, setLanes] = useState({ times: [], slots: {}, at: 0 });
+  const [note, setNote] = useState(null);
   const [src, setSrc] = useState(null);
   const [pending, setPending] = useState({});
-  const [mode, setMode] = usePersisted("oncampus.staffroom.mode", "simple");
-  const [theme, setTheme] = usePersisted("oncampus.staffroom.theme", "dark");
-  const prev = useRef(null);
-  const toastTimer = useRef(0);
+  const [theme, setTheme] = useState(document.documentElement.dataset.theme);
+  const prev = useRef(null), timer = useRef(0), seq = useRef({ sent: 0, shown: 0 });
 
-  useEffect(function () { document.documentElement.dataset.theme = theme; }, [theme]);
-
-  const seq = useRef({ sent: 0, shown: 0 });
   const poll = useCallback(async function () {
-    // A poll that answers after a newer one would undo a switch on screen: drop it.
-    const my = ++seq.current.sent;
+    const mine = ++seq.current.sent; // an answer that is older than the one on the screen doesn't count
     try {
       const s = await api("state");
-      if (my < seq.current.shown) return;
-      seq.current.shown = my;
-      const cur = { t: performance.now(), hot: s.hot, cpu_s: s.cpu_s };
-      const r = SR.rates(prev.current, cur);
-      prev.current = cur;
+      if (mine < seq.current.shown) return;
+      seq.current.shown = mine;
+      const now = { t: performance.now(), hot: s.hot, cpu_s: s.cpu_s };
+      setLive(SR.rates(prev.current, now));
+      prev.current = now;
       setSt(s);
-      setLive(r);
       setErr("");
-      setHist(function (h) {
-        const n = { cores: SR.push(h.cores, r.cores, HIST) };
-        for (const sl of s.slots) {
-          const e = sl.endpoint, x = h[e] || {}, er = r.endpoints[e];
-          n[e] = {
-            ms: SR.push(x.ms, er ? er.msPerReq : null, HIST),
-            v: SR.push(x.v, sl.active.name, HIST),
-          };
-        }
-        return n;
-      });
+      if (mine % 2 === 1 && pageOf() === "versions") setLanes(Object.assign(await api("lanes"), { at: Date.now() }));
     } catch (e) {
-      setErr(e.message === "Failed to fetch" ? "On Campus is not answering. Is it still running?" : e.message);
+      setErr(e instanceof TypeError ? "Is it still running? This page asks again every second." : e.message);
     }
   }, []);
 
   useEffect(function () {
     poll();
-    const id = setInterval(function () { if (!document.hidden) poll(); }, POLL_MS);
-    return function () { clearInterval(id); };
+    const id = setInterval(function () { if (!document.hidden) poll(); }, 1000), go = function () { setPage(pageOf()); };
+    addEventListener("hashchange", go);
+    return function () { clearInterval(id); removeEventListener("hashchange", go); };
   }, [poll]);
 
-  const say = useCallback(function (text, bad) {
-    clearTimeout(toastTimer.current);
-    setToast({ text: text, bad: !!bad });
-    toastTimer.current = setTimeout(function () { setToast(null); }, bad ? 7000 : 4000);
+  const paint = function (t) {
+    document.documentElement.dataset.theme = t;
+    try { localStorage.setItem("oncampus.staffroom.theme", t); } catch (e) { /* storage is blocked */ }
+    setTheme(t);
+  };
+
+  const say = useCallback(function (text, long) {
+    clearTimeout(timer.current);
+    setNote(text);
+    timer.current = setTimeout(function () { setNote(null); }, long ? 8000 : 4000);
   }, []);
 
+  // act sends a change. It is true if the server made it; the reason why not is shown.
   const act = useCallback(function (path, body) {
-    // Resolves to true when the change was made (errors are shown in the toast).
-    return api(path, body).then(function (j) { say(j.message); poll(); return true; },
-      function (e) { say(e.message, true); poll(); return false; });
+    return api(path, body).then(function (j) { say(j.message); poll(); return true; }, function (e) { say(e.message, true); poll(); return false; });
   }, [poll, say]);
 
-  // switchTo shows the new version at once, then lets the server's answer confirm it
-  // (and polls at once) or put the old one back with the reason on that row.
-  const switchTo = useCallback(function (slot, variant) {
-    setPending(function (p) { return Object.assign({}, p, { [slot.name]: { variant: variant } }); });
-    function clear() { setPending(function (p) { const n = Object.assign({}, p); delete n[slot.name]; return n; }); }
-    api("variant", { slot: slot.name, variant: variant }).then(function () { return poll(); }).then(clear, function (e) {
-      setPending(function (p) { return Object.assign({}, p, { [slot.name]: { error: e.message } }); });
+  // switchTo shows the new version at once. The server confirms it, or the old one comes back
+  // with the reason.
+  const switchTo = useCallback(function (slot, name) {
+    const put = function (x) { setPending(function (p) { const n = Object.assign({}, p, { [slot.name]: x }); if (!x) delete n[slot.name]; return n; }); };
+    put({ variant: name });
+    api("variant", { slot: slot.name, variant: name }).then(poll).then(function () { put(null); }, function (e) {
+      put({ error: e.message });
       poll();
-      setTimeout(clear, 6000);
+      setTimeout(function () { put(null); }, 6000);
     });
   }, [poll]);
 
-  if (!st) return html`<p class="boot">${err || "Loading the Staff Room…"}</p>`;
-  const props = { st: st, live: live, hist: hist, act: act, advanced: mode === "advanced", pending: pending, switchTo: switchTo,
-    showSource: function (slot, v) { setSrc({ slot: slot, v: v }); } };
+  if (!st) return html`<p class="boot">${err || "Opening the Staff Room…"}</p>`;
+  const words = says(st, page, err), Page = { versions: Versions, traffic: Traffic, settings: Settings }[page];
   return html`
-    <${TopBar} st=${st} live=${live} act=${act} mode=${mode} setMode=${setMode} theme=${theme} setTheme=${setTheme} />
-    <main>
-      ${err ? html`<div class="banner bad"><b>${err}</b></div>` : null}
-      <${BusyBanner} st=${st} />
-      <${Features} ...${props} />
-      <${Race} ...${props} />
-      ${mode === "advanced" ? html`<${Advanced} ...${props} />` : null}
-    </main>
-    ${src ? html`<${SourceDrawer} src=${src} close=${function () { setSrc(null); }} />` : null}
-    ${toast ? html`<div class=${"toast" + (toast.bad ? " bad" : "")} role="status">${toast.text}</div>` : null}`;
+    <${Header} st=${st} page=${page} theme=${theme} setTheme=${paint} />
+    <main><h1>${words.title}</h1><p class="sub">${words.sub}</p>
+      <${Page} st=${st} live=${live} lanes=${lanes} act=${act} pending=${pending} switchTo=${switchTo} showSource=${function (slot, v) { setSrc({ slot: slot, v: v }); }} /></main>
+    ${src ? html`<${Source} src=${src} close=${function () { setSrc(null); }} />` : null}
+    <div class="note" role="status">${note ? html`<p>${note}</p>` : null}</div>`;
 }
 
 render(html`<${App} />`, document.getElementById("app"));

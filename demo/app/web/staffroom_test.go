@@ -492,6 +492,9 @@ func (f *fakeEcoBPF) Health(ctx context.Context) (api.HealthResponse, error) {
 func (f *fakeEcoBPF) Functions(ctx context.Context, q api.Query) (api.FunctionsResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.down {
+		return api.FunctionsResponse{}, errors.New("down")
+	}
 	f.queries = append(f.queries, q)
 	now := time.Now()
 	var r api.FunctionsResponse
@@ -502,7 +505,14 @@ func (f *fakeEcoBPF) Functions(ctx context.Context, q api.Query) (api.FunctionsR
 	for _, v := range search.Variants()[:2] {
 		fn := "github.com/AkileshD/Eco-BPF-real-/demo/app/search." + map[string]string{"naive": "rankNaive", "optimized": "rankOptimized"}[v.Name]
 		bill[fn] = fakePrice[v.Name] * searches
-		r.Functions = append(r.Functions, api.Function{Function: fn, PID: q.PID, TotalJ: bill[fn], SelfJ: bill[fn]})
+		f := api.Function{Function: fn, PID: q.PID, TotalJ: bill[fn], SelfJ: bill[fn]}
+		if q.Points > 0 {
+			f.TotalCurve = []float64{0, bill[fn]}
+		}
+		r.Functions = append(r.Functions, f)
+	}
+	if q.Points > 0 {
+		r.Window.Curve = &api.Curve{Times: []time.Time{now.Add(-time.Second), now}}
 	}
 	return r, nil
 }
@@ -526,6 +536,12 @@ func TestStaffRoomLiveEnergy(t *testing.T) {
 	if w := s.Live.Slots["search"]; w < 1.9 || w > 2.1 || s.Live.Slots["report"] != 0 || s.Live.AppW < w || len(s.Live.Top) == 0 || s.Live.Top[0].Function != "search.rankNaive" {
 		t.Errorf("live energy %+v", s.Live)
 	}
+	// The lanes: what both versions of the search used, in one curve.
+	var lanes lanesJSON
+	code, _, body := c.get("/staff-room/api/lanes")
+	if err := json.Unmarshal([]byte(body), &lanes); code != 200 || err != nil || len(lanes.Times) != 2 || len(lanes.Slots) != 1 || len(lanes.Slots["search"]) != 2 || lanes.Slots["search"][1] < 10 {
+		t.Errorf("lanes: %d %s, %v", code, body, err)
+	}
 	if s.Cores < 1 || (s.CPUS <= 0 && processCPUWorks()) {
 		t.Errorf("cores %d, cpu %v s", s.Cores, s.CPUS)
 	}
@@ -534,6 +550,9 @@ func TestStaffRoomLiveEnergy(t *testing.T) {
 	eco.mu.Unlock()
 	if s := c.state(); s.Energy.OK || s.Energy.Text != "EcoBPF not running" || s.Live != nil {
 		t.Errorf("down: %+v %+v", s.Energy, s.Live)
+	}
+	if code, _, body := c.get("/staff-room/api/lanes"); code != 200 || !strings.Contains(body, `"times":[]`) {
+		t.Errorf("lanes without EcoBPF: %d %s", code, body)
 	}
 }
 
