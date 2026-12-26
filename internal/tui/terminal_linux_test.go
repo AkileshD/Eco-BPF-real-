@@ -80,9 +80,26 @@ func TestScreen(t *testing.T) {
 	if after := settings(); after != before {
 		t.Errorf("the settings were %+v and are %+v", before, after)
 	}
-	out := make([]byte, 1000)
-	n, _ := person.Read(out)
-	if got := string(out[:n]); !strings.HasPrefix(got, "\x1b[?1049h\x1b[?25l") || !strings.HasSuffix(got, "picture\x1b[?25h\x1b[?1049l") {
+	pieces := make(chan string, 100) // the terminal can pass it on in several
+	go func() {
+		for out := make([]byte, 1000); ; {
+			n, err := person.Read(out)
+			if err != nil {
+				return
+			}
+			pieces <- string(out[:n])
+		}
+	}()
+	got := ""
+	for !strings.HasSuffix(got, "picture\x1b[?25h\x1b[?1049l") {
+		select {
+		case piece := <-pieces:
+			got += piece
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%q", got)
+		}
+	}
+	if !strings.HasPrefix(got, "\x1b[?1049h\x1b[?25l") {
 		t.Errorf("%q", got)
 	}
 }
