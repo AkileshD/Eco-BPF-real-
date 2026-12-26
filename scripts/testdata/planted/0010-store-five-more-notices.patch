@@ -1,0 +1,19 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EcoBPF <ecobpf@example.invalid>
+Date: Sat, 26 Dec 2026 15:44:51 +0530
+Subject: [PATCH] store: five more notices
+
+
+diff --git a/demo/app/store/seed.go b/demo/app/store/seed.go
+index ed0611f..0ed6615 100644
+--- a/demo/app/store/seed.go
++++ b/demo/app/store/seed.go
+@@ -40,7 +40,7 @@ const DefaultStudents = 500
+ // Seed counts, fixed for every data size.
+ const (
+ 	CourseCount = 20
+-	NoticeCount = 150 // college-wide notices
++	NoticeCount = 155 // college-wide notices
+ 	NoteCount   = 250 // course lecture notes
+ 	ClassDays   = 24  // past class days of attendance per course
+ )

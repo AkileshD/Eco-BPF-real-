@@ -1,0 +1,18 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EcoBPF <ecobpf@example.invalid>
+Date: Sat, 26 Dec 2026 15:44:51 +0530
+Subject: [PATCH] web: send a Referrer-Policy header
+
+
+diff --git a/demo/app/web/server.go b/demo/app/web/server.go
+index 6db3d6f..f85bff5 100644
+--- a/demo/app/web/server.go
++++ b/demo/app/web/server.go
+@@ -205,6 +205,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name
+ 		return
+ 	}
+ 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
++	w.Header().Set("Referrer-Policy", "same-origin")
+ 	w.WriteHeader(status)
+ 	fmt.Fprint(w, b.String())
+ }

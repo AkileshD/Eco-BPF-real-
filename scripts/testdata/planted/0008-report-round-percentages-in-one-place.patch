@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EcoBPF <ecobpf@example.invalid>
+Date: Sat, 26 Dec 2026 15:44:51 +0530
+Subject: [PATCH] report: round percentages in one place
+
+
+diff --git a/demo/app/report/report.go b/demo/app/report/report.go
+index 8d92890..d17e566 100644
+--- a/demo/app/report/report.go
++++ b/demo/app/report/report.go
+@@ -115,9 +115,11 @@ func pct(n, total int) float64 {
+ 	if total == 0 {
+ 		return 0
+ 	}
+-	return 100 * float64(n) / float64(total)
++	return percent(float64(n) / float64(total))
+ }
+ 
++func percent(share float64) float64 { return 100 * share }
++
+ // bucket is the Histogram index for a percentage.
+ func bucket(p float64) int {
+ 	switch {

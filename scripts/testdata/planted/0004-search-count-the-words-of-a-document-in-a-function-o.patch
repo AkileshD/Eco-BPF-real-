@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EcoBPF <ecobpf@example.invalid>
+Date: Sat, 26 Dec 2026 15:44:51 +0530
+Subject: [PATCH] search: count the words of a document in a function of its
+ own
+
+
+diff --git a/demo/app/search/rank_naive.go b/demo/app/search/rank_naive.go
+index 71466ab..aa7c596 100644
+--- a/demo/app/search/rank_naive.go
++++ b/demo/app/search/rank_naive.go
+@@ -22,13 +22,7 @@ func rankNaive(c *Corpus, query string, limit int) []Result {
+ 	df := map[string]int{}
+ 	total := 0
+ 	for i, d := range docs {
+-		tf := map[string]int{}
+-		for _, t := range Tokenize(d.Title) {
+-			tf[t] += titleWeight
+-		}
+-		for _, t := range Tokenize(d.Body) {
+-			tf[t]++
+-		}
++		tf := countWords(d)
+ 		for t, n := range tf {
+ 			df[t]++
+ 			lens[i] += n
+@@ -65,3 +59,17 @@ func rankNaive(c *Corpus, query string, limit int) []Result {
+ 	}
+ 	return out
+ }
++
++// countWords is how often each word is in a document.
++//
++//go:noinline
++func countWords(d Doc) map[string]int {
++	tf := map[string]int{}
++	for _, t := range Tokenize(d.Title) {
++		tf[t] += titleWeight
++	}
++	for _, t := range Tokenize(d.Body) {
++		tf[t]++
++	}
++	return tf
++}

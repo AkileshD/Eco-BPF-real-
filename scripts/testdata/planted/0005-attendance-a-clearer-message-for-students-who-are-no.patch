@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EcoBPF <ecobpf@example.invalid>
+Date: Sat, 26 Dec 2026 15:44:51 +0530
+Subject: [PATCH] attendance: a clearer message for students who are not in the
+ course
+
+
+diff --git a/demo/app/attendance/attendance.go b/demo/app/attendance/attendance.go
+index 83822b5..6336be9 100644
+--- a/demo/app/attendance/attendance.go
++++ b/demo/app/attendance/attendance.go
+@@ -14,7 +14,7 @@ import (
+ )
+ 
+ // ErrNotEnrolled means the student is not in the course (or the course does not exist).
+-var ErrNotEnrolled = errors.New("attendance: student is not enrolled in this course")
++var ErrNotEnrolled = errors.New("attendance: this student does not take this course")
+ 
+ // Course is one course with its enrolment count.
+ type Course struct {

@@ -61,3 +61,4 @@ Both machines append here: one line per item, `- (from <session>) <what>. Plugs 
 - ~~(from S39) Lab mode runs each copy once. Several rounds in the order A B B A, with the spread between them, would show which small differences count. S40 needs that too.~~ Done on 2026-12-26 (`ecobpf-lab -runs`).
 - (from S30) A container that is renamed while it runs keeps its old name in EcoBPF until the agent restarts. Plugs into `internal/service`.
 - (from S36) `ecobpf odd` looks at whole programs. A miner inside a known program (a bad library in a Node.js server, for example) is not found. Comparing the functions of each program over time could find it, but every update of the program would be a false alarm.
+- (from S37) `scripts/blame.py` knows only On Campus. Two flags, one with the command that builds and starts a version and one with the load, would make it work for any server.

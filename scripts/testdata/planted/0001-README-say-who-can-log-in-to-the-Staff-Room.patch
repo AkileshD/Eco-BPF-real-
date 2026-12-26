@@ -1,0 +1,19 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EcoBPF <ecobpf@example.invalid>
+Date: Sat, 26 Dec 2026 15:44:51 +0530
+Subject: [PATCH] README: say who can log in to the Staff Room
+
+
+diff --git a/README.md b/README.md
+index aaf7cf7..fa1cf8a 100644
+--- a/README.md
++++ b/README.md
+@@ -20,7 +20,7 @@ bin/oncampus &                             # demo college portal on http://127.0
+ bin/loadgen -duration 5m &                 # fake students and a teacher
+ ```
+ 
+-Open `http://127.0.0.1:7070/`: Live (power now, what uses energy), Flamegraph, Functions, Processes (with joules per endpoint), Variants. On Campus's Staff Room (admin / admin, or click the crest 5 times) switches function versions and races them on joules per request.
++Open `http://127.0.0.1:7070/`: Live (power now, what uses energy), Flamegraph, Functions, Processes (with joules per endpoint), Variants. On Campus's Staff Room (only admin / admin can log in; or click the crest 5 times) switches function versions and races them on joules per request.
+ 
+ On a Mac (no eBPF, no RAPL), the same pages run on mock energy and a made-up workload:
+ 

@@ -20,7 +20,10 @@ type Options struct {
 }
 
 // Energy is what one thing used in both runs: watts, or joules per request.
-type Energy struct{ Before, After float64 }
+type Energy struct {
+	Before float64 `json:"before"`
+	After  float64 `json:"after"`
+}
 
 // Change is negative when the thing used less in the second run.
 func (e Energy) Change() float64 { return e.After - e.Before }
@@ -30,23 +33,24 @@ func (e *Energy) add(x Energy) {
 	e.After += x.After
 }
 
-// Diff is what changed between two runs.
+// Diff is what changed between two runs. `ecobpf compare -json` prints it.
 type Diff struct {
-	Name       string // the program compared, or "all programs"
-	PerRequest bool
-	Energy     // of everything compared
+	Name       string `json:"name"` // the program compared, or "all programs"
+	PerRequest bool   `json:"per_request"`
+	Energy            // of everything compared
 	// Rows say where the change is, the biggest first. Every stack is in exactly one row,
 	// so their changes add up to the change of the whole.
-	Rows []Row
-	Tree *Node // both runs' call trees in one, for the flamegraph
+	Rows []Row `json:"rows"`
+	Tree *Node `json:"-"` // both runs' call trees in one, for the flamegraph
 }
 
 // Row is a function of the program's own code with all the library code it called, or
 // work that none of its own functions asked for (package owner).
 type Row struct {
-	Program, Function string
-	Caller            string // the program's own function that called it, or ""
-	Kind              string // for work that is not the program's own: whose it is (owner.Kind)
+	Program  string `json:"program"`
+	Function string `json:"function"`
+	Caller   string `json:"caller,omitempty"` // the program's own function that called it, or ""
+	Kind     string `json:"kind,omitempty"`   // for work that is not the program's own: whose it is (owner.Kind)
 	Energy
 }
 

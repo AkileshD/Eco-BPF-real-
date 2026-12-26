@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EcoBPF <ecobpf@example.invalid>
+Date: Sat, 26 Dec 2026 15:44:51 +0530
+Subject: [PATCH] auth: keep only a hash of each session token
+
+
+diff --git a/demo/app/auth/auth.go b/demo/app/auth/auth.go
+index a0e3a20..8708113 100644
+--- a/demo/app/auth/auth.go
++++ b/demo/app/auth/auth.go
+@@ -8,7 +8,9 @@
+ package auth
+ 
+ import (
++	"crypto/pbkdf2"
+ 	"crypto/rand"
++	"crypto/sha256"
+ 	"database/sql"
+ 	"encoding/hex"
+ 	"errors"
+@@ -74,7 +76,8 @@ func LoginWith(db *sql.DB, username, password string, check CheckFunc) (User, er
+ 	return u, nil
+ }
+ 
+-// Sessions maps random tokens (the session cookie) to users. Safe for concurrent use.
++// Sessions maps hashes of random tokens (the session cookie) to users, so nobody can take
++// a token out of the app's memory. Safe for concurrent use.
+ // Sessions live until logout or restart; fine for a local demo.
+ type Sessions struct {
+ 	mu sync.Mutex
+@@ -84,29 +87,38 @@ type Sessions struct {
+ // NewSessions returns an empty store.
+ func NewSessions() *Sessions { return &Sessions{m: map[string]User{}} }
+ 
++// sessionKey is what a token is stored as.
++func sessionKey(token string) string {
++	key, _ := pbkdf2.Key(sha256.New, token, []byte("session"), 10_000, sha256.Size) // never fails with these numbers
++	return string(key)
++}
++
+ // Start creates a session for u and returns its token.
+ func (s *Sessions) Start(u User) string {
+ 	b := make([]byte, 16)
+ 	rand.Read(b) // never fails (crypto/rand)
+ 	tok := hex.EncodeToString(b)
++	key := sessionKey(tok)
+ 	s.mu.Lock()
+-	s.m[tok] = u
++	s.m[key] = u
+ 	s.mu.Unlock()
+ 	return tok
+ }
+ 
+ // Get returns the session's user.
+ func (s *Sessions) Get(token string) (User, bool) {
++	key := sessionKey(token)
+ 	s.mu.Lock()
+ 	defer s.mu.Unlock()
+-	u, ok := s.m[token]
++	u, ok := s.m[key]
+ 	return u, ok
+ }
+ 
+ // End deletes a session.
+ func (s *Sessions) End(token string) {
++	key := sessionKey(token)
+ 	s.mu.Lock()
+-	delete(s.m, token)
++	delete(s.m, key)
+ 	s.mu.Unlock()
+ }
+ 

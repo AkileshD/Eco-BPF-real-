@@ -1,7 +1,7 @@
 // Package scripts holds the repo's shell and Python tools; it has no Go code. This
-// test runs their checks from `go test ./...`, so `make check` and CI cover them:
-// the Python unit tests of the Victus runner's pass/fail checks, and a syntax check
-// of every shell script.
+// test runs their checks from `go test ./...`, so `make check` and CI cover them: the
+// Python unit tests of the Victus runner's pass/fail checks and of the energy git blame,
+// and a syntax check of every shell script.
 package scripts
 
 import (
@@ -23,7 +23,12 @@ func readScripts(t *testing.T) {
 	}
 }
 
-func TestVictusCheckPy(t *testing.T) {
+func TestVictusCheckPy(t *testing.T) { runPython(t, "victus_check_test.py") }
+
+func TestBlamePy(t *testing.T) { runPython(t, "blame_test.py") }
+
+func runPython(t *testing.T, file string) {
+	t.Helper()
 	readScripts(t)
 	py, err := exec.LookPath("python3")
 	if err != nil {
@@ -32,10 +37,10 @@ func TestVictusCheckPy(t *testing.T) {
 		}
 		t.Skip("python3 not found")
 	}
-	cmd := exec.Command(py, "-B", "victus_check_test.py")
+	cmd := exec.Command(py, "-B", file)
 	cmd.Env = append(os.Environ(), "PYTHONDONTWRITEBYTECODE=1")
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("victus_check_test.py: %v\n%s", err, out)
+		t.Fatalf("%s: %v\n%s", file, err, out)
 	}
 }
 

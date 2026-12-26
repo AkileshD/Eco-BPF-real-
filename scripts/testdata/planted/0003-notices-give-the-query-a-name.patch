@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EcoBPF <ecobpf@example.invalid>
+Date: Sat, 26 Dec 2026 15:44:51 +0530
+Subject: [PATCH] notices: give the query a name
+
+
+diff --git a/demo/app/notices/latest.go b/demo/app/notices/latest.go
+index b904ceb..eca68a0 100644
+--- a/demo/app/notices/latest.go
++++ b/demo/app/notices/latest.go
+@@ -10,7 +10,8 @@ import "database/sql"
+ //
+ //go:noinline
+ func Latest(db *sql.DB, kind string, limit int) ([]Notice, error) {
+-	rows, err := db.Query(`SELECT `+columns+` WHERE ? = '' OR n.kind = ? ORDER BY n.posted DESC, n.id DESC LIMIT ?`, kind, kind, limit)
++	const newestFirst = `SELECT ` + columns + ` WHERE ? = '' OR n.kind = ? ORDER BY n.posted DESC, n.id DESC LIMIT ?`
++	rows, err := db.Query(newestFirst, kind, kind, limit)
+ 	if err != nil {
+ 		return nil, err
+ 	}

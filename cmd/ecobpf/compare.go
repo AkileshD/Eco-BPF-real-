@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -118,6 +119,7 @@ func runCompare(args []string, stdout, stderr io.Writer) int {
 	fl.StringVar(&opt.Comm, "comm", "", "only this program (its command name)")
 	n := fl.Int("n", 10, "the most functions to list")
 	svg := fl.String("svg", "", "also draw both runs as flamegraphs into this SVG file")
+	asJSON := fl.Bool("json", false, "print JSON, with every function")
 	fl.Func("rps", "requests per second in each run, `before,after`: compares energy per request", func(s string) (err error) {
 		opt.RateBefore, opt.RateAfter, err = parseRates(s)
 		return err
@@ -141,15 +143,23 @@ func runCompare(args []string, stdout, stderr io.Writer) int {
 	if len(d.Rows) == 0 {
 		return fail(stderr, "compare", fmt.Errorf("no program is called %q in either run", opt.Comm))
 	}
-	compare.WriteList(stdout, d, *n)
+	about := stdout // what is said beside the comparison itself
+	if *asJSON {
+		if err := json.NewEncoder(stdout).Encode(d); err != nil {
+			return fail(stderr, "compare", err)
+		}
+		about = stderr
+	} else {
+		compare.WriteList(stdout, d, *n)
+	}
 	for _, w := range compare.Warnings(runs[0], runs[1], opt) {
-		fmt.Fprintf(stdout, "Note: %s.\n", w)
+		fmt.Fprintf(about, "Note: %s.\n", w)
 	}
 	if *svg != "" {
 		if err := writeSVG(*svg, d, fl.Arg(0), fl.Arg(1)); err != nil {
 			return fail(stderr, "compare", err)
 		}
-		fmt.Fprintf(stdout, "Flamegraphs: %s (open it in a browser)\n", *svg)
+		fmt.Fprintf(about, "Flamegraphs: %s (open it in a browser)\n", *svg)
 	}
 	return 0
 }

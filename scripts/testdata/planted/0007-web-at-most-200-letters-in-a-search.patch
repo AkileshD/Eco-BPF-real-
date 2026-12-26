@@ -1,0 +1,18 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EcoBPF <ecobpf@example.invalid>
+Date: Sat, 26 Dec 2026 15:44:51 +0530
+Subject: [PATCH] web: at most 200 letters in a search
+
+
+diff --git a/demo/app/web/server.go b/demo/app/web/server.go
+index f85bff5..2849cae 100644
+--- a/demo/app/web/server.go
++++ b/demo/app/web/server.go
+@@ -363,6 +363,7 @@ func safeNext(next string) string {
+ 
+ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
+ 	q := strings.TrimSpace(r.URL.Query().Get("q"))
++	q = q[:min(len(q), 200)]
+ 	var results []search.Result
+ 	if q != "" {
+ 		rank := s.reg.Search.Get() // the active variant, read once per request

@@ -134,6 +134,33 @@ oncampus: 49.33 mJ per request before, 3.85 mJ per request after. That is 92% le
 - `diff.svg` holds both runs as flamegraphs with the same scale: green uses less, red uses more, grey is about the same.
 - Two recordings of the same program differ too: by up to 10% for one function in our cloud test. Record twice before you trust a small change.
 
+## Which commit did it?
+
+The app uses more energy than a month ago, and nobody knows since when. `scripts/blame.py` builds On Campus at every commit of a range, gives each version the same requests five times, and compares it with the version before:
+
+```sh
+make build loadgen
+scripts/blame.py HEAD~10..HEAD                                   # with the agent running; about 15 minutes for 10 commits
+scripts/blame.py -again blame.json                               # the same answer again, from the log
+scripts/blame.py -again blame.json -function search.rankNaive    # for one function
+```
+
+Ten commits made for this test, one of which wastes energy (cloud, mock watts, some lines left out here):
+
+```
+COMMIT    mJ/REQUEST, ESTIMATED    CHANGE                  SUBJECT
+45b0ea3   103.97 (101.52 to 111.67) -1%     about the same  search: count the words of a document in a function of its own
+3cffeea   104.64 (102.18 to 109.05) +1%     about the same  attendance: a clearer message for students who are not in the course
+1b00d70   140.92 (140.35 to 144.48) +35%    MORE            auth: keep only a hash of each session token
+          +36.46 mJ  auth.(*Sessions).Get, called by web.(*Server).user
+322cef6   144.66 (139.87 to 146.11) +3%     about the same  web: at most 200 letters in a search
+
+1 of 10 commits uses more energy:
+  1b00d70 auth: keep only a hash of each session token
+```
+
+A commit is blamed if functions clearly use more with it: more in each of its runs than in any run of the version before, and together at least 5% of what a request costs. Code that only moved to another function is not blamed. Go puts small functions into the ones that call them, so a new small function shows up as its caller, like here. The script works for On Campus only, and it can't see a change in something that your requests (`-mix`) hardly use.
+
 ## Ghost joules
 
 Energy a server uses, but no user ever gets something for it. `ecobpf ghosts` shows what a server spends outside its requests, and lists the part that is its own background work. It needs no root.
@@ -292,5 +319,5 @@ Under `sudo`, `~` is usually root's home.
 | `deploy/` | The container image, and the agent on Kubernetes |
 | `demo/` | On Campus demo app (with the Staff Room), load generator, busyloop (a known 70/30 split) |
 | `web/` | Dashboard |
-| `scripts/` | `doctor.sh` (doctor plus machine context), `victus.sh` (one-shot hardware run of the Victus tasks) |
+| `scripts/` | `doctor.sh` (doctor plus machine context), `debugfiles.sh` (function names of installed programs), `blame.py` (which commit made On Campus use more energy), `victus.sh` (one-shot hardware run of the Victus tasks) |
 | `state/`, `victus/` | Two-machine handoff: each machine's log, decisions, backlog; Victus task files and raw results |

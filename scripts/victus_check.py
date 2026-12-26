@@ -14,6 +14,8 @@ import re
 import statistics
 import sys
 
+import blame
+
 # busyloop's main.hot : main.warm self split is 70:30 by construction (demo/busyloop).
 HOT_SHARE, HOT_TOL = 0.70, 0.08
 
@@ -878,13 +880,52 @@ def cmd_whatif(out, predicted):
     return v
 
 
+# ---- V29: energy git blame ----
+
+PLANTED = "auth: keep only a hash of each session token"  # scripts/testdata/planted/0006*
+# The patch's own function is so small that Go inlines it into the one that calls it, and
+# inlined code counts for the function it is in.
+WASTED_IN = ("auth.(*Sessions).Get", "auth.sessionKey")
+
+
+def cmd_blame(out):
+    """The answer for ten commits, worked out again from the log: only the planted one is to blame."""
+    v = Verdict()
+    try:
+        with blame.opened(out + "/v29-blame.json.gz", "rt") as f:
+            log = json.load(f)
+    except (OSError, ValueError):
+        v.need(False, "no log: " + (read(out + "/v29-range.txt") + read(out + "/v29-progress.txt")).strip()[-300:])
+        return v
+    judged = blame.judge(log)
+    if len(judged) != 11:
+        v.check("only %d commits, and the test needs all 10" % (len(judged) - 1))
+    more = [c["subject"] for c in judged if c["what"] == "MORE"]
+    v.need(more == [PLANTED], "it blames %s, and only %r wastes energy" % (more or "nobody", PLANTED))
+    odd = [c["subject"] for c in judged if c["what"] == "less"]
+    v.need(not odd, "it says that these use less: %s" % odd)
+    change = lambda c: statistics.median(c["after"]) / statistics.median(c["before"]) - 1
+    for c in judged:
+        if c["subject"] == PLANTED and c.get("functions"):
+            (function, _, _), joules = c["functions"][0]
+            v.note("the planted commit: %.2f > %.2f mJ per request (%+.0f%%), %+.2f mJ of it in %s" % (
+                1000 * statistics.median(c["before"]), 1000 * statistics.median(c["after"]), 100 * change(c), 1000 * joules, blame.short(function)))
+            v.need(blame.short(function) in WASTED_IN, "the biggest change is in %s, not in %s" % (blame.short(function), WASTED_IN[0]))
+    rest = [100 * change(c) for c in judged if c["subject"] != PLANTED and "after" in c]
+    if rest:
+        v.note("the other %d: %+.0f%% to %+.0f%%" % (len(rest), min(rest), max(rest)))
+    v.need(PLANTED in read(out + "/v29-blame.txt").split("more energy:")[-1], "v29-blame.txt does not name the commit")
+    v.note("source %s" % log["agent"]["source"])
+    return v
+
+
 COMMANDS = {
     "doctor": cmd_doctor, "power": cmd_power, "calibrate": cmd_calibrate, "sampler": cmd_sampler, "top": cmd_top,
     "energy": cmd_energy, "frames": cmd_frames, "serve": cmd_serve, "race": cmd_race, "loadgen": cmd_loadgen,
     "config": cmd_config, "endpoints": cmd_endpoints, "caddy": cmd_caddy, "install": cmd_install, "compare": cmd_compare,
     "ghosts": cmd_ghosts, "served": cmd_served, "cheaper": cmd_cheaper, "predictions": cmd_predictions,
     "predicted": cmd_predicted, "whatif-table": cmd_whatif_table, "whatif": cmd_whatif, "names": cmd_names,
-    "lab": cmd_lab, "services": cmd_services, "metrics": cmd_metrics,
+    "lab": cmd_lab, "services": cmd_services, "metrics": cmd_metrics, "blame": cmd_blame,
 }
 
 

@@ -2,11 +2,11 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: **S37** (energy git blame: the script and its test; the run on real joules is the Victus's part)
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: **S46** (dashboard mockups; the drafts stay out of the repo until the owner has picked one)
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: scripts/, cmd/ecobpf/compare.go, cmd/ecobpf/compare_test.go, internal/compare/, demo/loadgen/, README.md, victus/tasks/V29-*, .github/workflows/
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: none
 
-**Next session (Mac):** S37's script. After that, nothing on the Mac is left that needs no answer from the owner. Waiting for the owner: the answers in `docs/sampler-proposal.md` (S27) for S34, S35 and S41–S43, the model for S40, the runner for S38, S31's Grafana page, and the go for anything with a UI (S19, S21, S46, S47).
+**Next session (Mac):** S46, the dashboard mockups: the owner gave the go on 2026-12-26. Everything else waits for an answer: the owner's in `docs/sampler-proposal.md` (S27) for S34, S35 and S41–S43, the model for S40, the runner for S38, S31's Grafana page, the terminal view (S19, S21), and one approved mockup for S47.
 
 **Notes for the Victus (2026-12-23):** your next sessions are S14 and S15 (PLAN.md → "Road to 2027-02-19"). 13 sessions there run on the Victus before 2027-02-13, about two a week.
 1. **Before the next reboot,** copy V16's raw data out of `/tmp`: `bl*.json`, `bl*.perf`, `p2.json`, `p2.turbo`, `p2.err`. V16 saves only the summaries of P1 and P2 in `victus/results/`.
@@ -23,6 +23,7 @@
 12. **V26 (new, from S31):** the Prometheus page on real joules: `sudo scripts/victus.sh V26` (under a minute, needs no Prometheus).
 13. **V27 (new, from S32):** the agent itself in a container, on real joules: `make image DOCKER="sudo podman"`, then `sudo scripts/victus.sh V27` (under a minute, no Kubernetes needed).
 14. **V28 (new, from S36), start it early:** it has to record for 3 days next to everything else: `sudo bin/ecobpf install` with this version, then use the laptop as usual. After that, `ecobpf odd` and a hidden busyloop (30 minutes). The task file has the commands.
+15. **V29 (new, from S37): this is S37 itself**, so its result belongs in the paper. `sudo env "PATH=$PATH" scripts/victus.sh V29` (about 17 minutes, leave the laptop alone), then a real range from this repo's history.
 
 The tasks themselves: `scripts/victus.sh` does V1–V9, V11, V12 and V14 in one go (VICTUS.md §0 and §4). V10, V13 and V15 need a browser. V16 (every number the paper needs, 5 repetitions each) runs after V3, V5, V6, V9, V12 and V14 pass. It changes no code; the paper is changed to match the numbers, never the reverse.
 
@@ -336,3 +337,12 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
 - **Small follow-ups (2026-12-26, Mac)**, two items of the backlog:
   - Lab mode (S39) can run each copy several times: `ecobpf-lab -runs 5 fix.patch`, in the order original, patched, patched, original. It then says whether the difference can be chance. `-json` lists all runs (`runs`); `original` and `patched` are the middle ones. Cloud, **mock watts**, five runs each on Ubuntu 22.04 and 24.04 (run 51934109354): with S39's good patch a request needed 91.9 and 94.5% fewer joules, and every run was below every run of the original. A patch that saves nothing came out 4.2 and 3.4% higher, and lab mode said that this can be chance.
   - If at least 5% of the energy is in installed programs without function names, `ecobpf energy` says once which command gets them (`scripts/debugfiles.sh`, S29).
+- **S37, the Mac's part (2026-12-26, Mac):** energy git blame: `scripts/blame.py RANGE` finds the commit that made On Campus use more energy. The run on real joules is the Victus's: V29. Cloud, **mock watts**.
+  - It builds On Campus at every commit, runs every version once per round, five rounds, and compares each version with the one before (S20's `ecobpf compare`). A commit that doesn't change the program needs no run, and one that doesn't build is skipped.
+  - **The rule:** a function counts as changed if all its runs are above, or all below, those of the version before, and by at least 1% of what a request costs. A commit is blamed if its changed functions add up to at least 5% more. So code that only moved to another function is not blamed.
+  - `blame.json` holds all that the answer needs: `-again` gives it again without running anything, `-function NAME` answers for one function, and Ctrl+C keeps the rounds that were done.
+  - **The test range:** ten commits in `scripts/testdata/planted/`. Nine are harmless. One hashes the session cookie 10,000 times on every request, under the message "auth: keep only a hash of each session token".
+  - **Result (cloud, mock watts, every CPU busy, run 51933627570):** on Ubuntu 22.04 and 24.04 it blames that commit and no other: from 87.56 to 115.80 and from 104.64 to 140.92 mJ per request (+32% and +35%). Eight of the others moved by -4% to +5%, and the last one only changes the README, so it needs no run. It took 13 minutes, and the log is 29 kB.
+  - **A wrong expectation of mine:** both runs said FAIL at first, because the check looked for `auth.sessionKey`. Go inlines that small function into `auth.(*Sessions).Get`, and inlined code counts for the function it is in. The check, its test and V29 are fixed, and both logs pass when replayed.
+  - New flags: `ecobpf compare -json`, and `loadgen -seed` (the same seed, the same requests: without it the number of expensive reports differs from run to run). CI runs a short version with two commits.
+  - No new dependency, no API change, no dashboard code.

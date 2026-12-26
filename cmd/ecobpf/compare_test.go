@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"math"
 	"os"
 	"path/filepath"
@@ -44,6 +45,18 @@ func TestRecordAndCompare(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, out)
 		}
+	}
+	var d compare.Diff
+	out, errOut, _ = runCLI("compare", "-json", "-comm", "busyloop", "-rps", "1,2", before, after)
+	if err := json.Unmarshal([]byte(out), &d); err != nil || !d.PerRequest || len(d.Rows) == 0 || d.Rows[0].Program != "busyloop" {
+		t.Fatalf("-json: %v\n%s%s", err, out, errOut)
+	}
+	sum := 0.0
+	for _, r := range d.Rows {
+		sum += r.After
+	}
+	if d.After <= 0 || math.Abs(sum-d.After) > 1e-9*d.After {
+		t.Errorf("-json: the rows add up to %v J per request, the total is %v", sum, d.After)
 	}
 	if b, err := os.ReadFile(svg); err != nil || !strings.Contains(string(b), "Before: before.json") {
 		t.Errorf("svg: %v", err)

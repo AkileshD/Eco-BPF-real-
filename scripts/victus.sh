@@ -15,6 +15,7 @@
 #   sudo scripts/victus.sh V25         # energy per service and container, by name (~1 min; needs Docker or Podman)
 #   sudo scripts/victus.sh V26         # the Prometheus page against the API (under a minute)
 #   sudo scripts/victus.sh V27         # the agent itself in a container (~1 min; needs `make image`)
+#   sudo env "PATH=$PATH" scripts/victus.sh V29   # energy git blame: ten commits, one wastes energy (~17 min; needs your Go)
 #   sudo scripts/victus.sh V2 V4       # any subset, in the order given
 #
 # Every command's output goes to victus/results/<UTC time>-<commit>/, plus summary.md:
@@ -27,7 +28,7 @@ set -u
 
 cd "$(dirname "$0")/.." || exit 1
 REPO=$PWD
-CHECK="python3 $REPO/scripts/victus_check.py"
+CHECK="python3 -B $REPO/scripts/victus_check.py"
 U=http://127.0.0.1:8080
 API=http://127.0.0.1:7070/api/v1
 DEFAULT_TASKS="V1 V2 V3 V4 V5 V6 V7 V8 V9 V11 V14 V10 V13 V15"
@@ -497,6 +498,27 @@ V24() { # lab mode: three patches for On Campus, tried as the user who called su
 	record V24 "$($CHECK lab "$OUT")"
 }
 
+V29() { # energy git blame: ten commits for On Campus, and one of them wastes energy
+	if [ -z "$USER_NAME" ] || ! command -v go >/dev/null; then
+		record V29 $'FAIL\tit builds On Campus as the user who called sudo: sudo env "PATH=$PATH" scripts/victus.sh V29'
+		return
+	fi
+	local dir base=b21f165258bf12b56d6748b40826654a6990611a # the commit that the patches are for
+	dir=$(mktemp -d)
+	chown "$USER_NAME:" "$dir"
+	sudo -H -u "$USER_NAME" sh -c 'git clone -q --shared . "$1/repo" && cd "$1/repo" && git checkout -q -b planted "$2" &&
+		git -c user.name=EcoBPF -c user.email=ecobpf@example.invalid am -q "$3"/scripts/testdata/planted/*.patch' \
+		sh "$dir" $base "$REPO" >"$OUT/v29-range.txt" 2>&1
+	serve_up v29-serve.txt
+	# BLAME: other options and another range, for a shorter run in CI
+	sudo -H -u "$USER_NAME" env "PATH=$PATH" python3 -B scripts/blame.py -repo "$dir/repo" -out "$dir/blame.json.gz" ${BLAME:-$base..planted} \
+		>"$OUT/v29-blame.txt" 2>"$OUT/v29-progress.txt"
+	stop "$SV"
+	cp "$dir/blame.json.gz" "$OUT/v29-blame.json.gz" 2>>"$OUT/v29-progress.txt"
+	rm -rf "$dir"
+	record V29 "$($CHECK blame "$OUT")"
+}
+
 busy_twice() { # busy_twice TASK: the busyloop as a systemd service and in a container, while the agent looks
 	local t=$1
 	# An image with nothing but the busyloop in it, so nothing has to be downloaded.
@@ -688,7 +710,7 @@ V22() { # the check: the same pairs at the same request rate, and what RAPL show
 }
 # ---- run ----
 for t in $TASKS; do
-	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 V18 V19 V20 V21 V22 V23 V24 V25 V26 V27)"
+	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 to V27, V29; V16 and V28 are done by hand)"
 done
 {
 	echo "# Victus run $(date -u +%Y-%m-%dT%H:%M:%SZ), commit $COMMIT"

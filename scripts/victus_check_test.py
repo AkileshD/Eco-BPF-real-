@@ -3,6 +3,7 @@
 `go test ./scripts` (skipped without python3), or directly: python3 victus_check_test.py"""
 import contextlib
 import io
+import gzip
 import json
 import os
 import sys
@@ -279,6 +280,33 @@ class CheckTest(unittest.TestCase):
         ):
             self.setUp()
             self.assertResult(self.lab(**change), "FAIL", why)
+
+    def test_blame(self):
+        def answer(wasteful, joules=0.02, function="auth.(*Sessions).Get", said=vc.PLANTED, first=0):
+            """Ten commits, one of which costs more in a function. They all have the same length of history."""
+            subjects = ["start", "docs"] + ["change %d" % i for i in range(9)]
+            subjects[6] = vc.PLANTED
+            listed = [{"commit": "c%d" % i, "subject": s, "version": "v%d" % max(i, 1)} for i, s in enumerate(subjects)]
+            row = lambda f, b, a: {"program": "app", "function": "github.com/a/b/" + f, "before": b, "after": a}
+            diffs = {}
+            for i in range(2, 11):
+                b, a = (joules if subjects[i - 1] == wasteful else 0), (joules if subjects[i] == wasteful else 0)
+                rows = [row("web.serve", 0.05, 0.0501), row(function, 0, a)] if a else [row("web.serve", 0.05, 0.0499)]
+                diffs["v%d v%d" % (i - 1, i)] = [{"before": 0.05, "after": sum(r["after"] for r in rows), "rows": rows}] * 5
+            with gzip.open(self.f.dir + "/v29-blame.json.gz", "wt") as f:
+                json.dump({"agent": {"source": "package-0"}, "commits": listed[first:], "diffs": diffs}, f)
+            self.f.put("v29-blame.txt", "1 of 10 commits uses more energy:\n  c6 %s\n" % said)
+            return vc.cmd_blame(self.f.dir)
+        self.assertResult(answer(vc.PLANTED), "PASS", "50.00 > 70.10 mJ per request (+40%), +20.00 mJ of it in auth.(*Sessions).Get; the other 8: -0% to -0%")
+        self.assertResult(answer(vc.PLANTED, function="auth.sessionKey"), "PASS", "in auth.sessionKey")  # not inlined
+        self.assertResult(answer(vc.PLANTED, first=4), "CHECK", "only 6 commits")
+        self.assertResult(answer("change 8"), "FAIL", "it blames ['change 8'], and only")
+        self.assertResult(answer("nobody"), "FAIL", "it blames nobody, and only")
+        self.assertResult(answer(vc.PLANTED, function="web.render"), "FAIL", "the biggest change is in web.render")
+        self.assertResult(answer(vc.PLANTED, said="another one"), "FAIL", "does not name the commit")
+        self.setUp()
+        self.f.put("v29-progress.txt", "blame.py: no agent answers")
+        self.assertResult(vc.cmd_blame(self.f.dir), "FAIL", "no log: blame.py: no agent answers")
 
     def test_services(self):
         row = lambda name, kind, j: {"service": name, "service_kind": kind, "energy_j": j, "pct": 100 * j / 20}

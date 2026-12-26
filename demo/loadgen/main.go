@@ -34,6 +34,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	rate := fl.Float64("rate", 0, "total requests per second over all users (0 = as fast as the app answers)")
 	students := fl.Int("students", load.DefaultStudents, "seeded students to log in as (match the app's data size)")
 	scope := fl.String("report", load.ScopeCollege, "report size the teacher pulls: college or course")
+	seed := fl.Uint64("seed", 0, "the same number gives the same requests in the same order (0 = different ones every time)")
 	every := fl.Duration("every", 5*time.Second, "progress line interval (0 = none)")
 	if err := fl.Parse(args); err != nil {
 		return 2
@@ -47,13 +48,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "loadgen: -users and -students must be > 0, -rate and -duration ≥ 0")
 		return 2
 	}
+	if *seed == 0 {
+		*seed = uint64(time.Now().UnixNano())
+	}
 	if *duration > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, *duration)
 		defer cancel()
 	}
 	r, err := load.Start(ctx, load.Config{BaseURL: *url, Users: *users, Mix: mix, Rate: *rate,
-		Students: *students, ReportScope: *scope, Seed: uint64(time.Now().UnixNano())})
+		Students: *students, ReportScope: *scope, Seed: *seed})
 	if err != nil {
 		fmt.Fprintln(stderr, "loadgen:", err)
 		return 2

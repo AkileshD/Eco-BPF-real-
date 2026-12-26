@@ -139,6 +139,30 @@ jobs:
           name: caddy-run-mock-watts
           path: victus/results
 
+  # S37: two commits for On Campus, and one of them wastes energy. With every CPU busy, mock
+  # joules follow the CPU time. Informational.
+  blame:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the two commits go on top of an older one
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: make build busyloop demo loadgen
+      - name: energy git blame, two commits (mock watts)
+        continue-on-error: true
+        run: |
+          for i in $(seq "$(nproc)"); do nice -n 19 bin/busyloop -duration 10m >/dev/null & done
+          sudo env "PATH=$PATH" VICTUS_SELFTEST_MOCK_WATTS=20 BLAME="-runs 4 -seconds 3 planted~6..planted~4" scripts/victus.sh V29 || failed=1
+          cat victus/results/*/v29-blame.txt
+          exit ${failed:-0}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: blame-run-mock-watts
+          path: victus/results
+
   # S29: Redis and Postgres as Ubuntu ships them, without names. V23 says which debug files
   # it needs; with them it must name the functions. Mock watts, informational.
   redis-postgres:

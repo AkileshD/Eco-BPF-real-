@@ -2,6 +2,8 @@
 
 Both machines add decisions here: one bullet per decision, `- YYYY-MM-DD (<session>, <machine>): ...`, inserted right under this header. Git merges this file with the `union` driver (`.gitattributes`), so two machines adding at the same time never conflict; after a pull, re-sort if two new bullets landed in the wrong order. Locked decisions are in CLAUDE.md and need the owner's OK to change.
 
+- 2026-12-26 (S37, Mac): **"Clearly more" means that every run is above every run before,** and not a test with a p-value. Anybody can check it on five numbers. If nothing changed, it happens by chance once in 252 times with five runs each.
+- 2026-12-26 (S37, Mac): **The git blame is a script, not a command of the agent.** It has to build old versions of an app and know how to start and load it, and the agent should know nothing about that. It knows On Campus only.
 - 2026-12-26 (S36, Mac): **`ecobpf odd` looks for new programs, not for more power.** Power goes up and down with the visitors, so every busy day would be a false alarm. A miner is a program that was not there before, and it can't work without using a lot of power for a long time.
 - 2026-12-26 (S36, Mac): **By default it checks the newer half of what is saved, at most a week.** A fixed day would call a miner normal that started two days ago. The price: software that somebody installed is listed for a while, too.
 - 2026-12-26 (S32, Mac): **The agent's container is privileged.** Without that, containerd and Docker hide the energy counter (`/sys/class/powercap`), and the agent could not read other programs' files. It is started by hand by whoever runs the cluster, and it does not use the Kubernetes API.
