@@ -2,6 +2,7 @@
 """Tests of blame.py's judgement, on made-up runs: go test ./scripts runs them."""
 import contextlib
 import io
+import json
 import os
 import subprocess
 import tempfile
@@ -56,6 +57,14 @@ class Judge(unittest.TestCase):
         r = rounds(f=(STEADY, STEADY), g=([0] * 5, [2] * 5))
         r[3]["rows"].pop()
         self.assertEqual(judged(r), ["about the same"])
+
+    def test_answer_for_the_dashboard(self):
+        a = blame.answer(blame.judge(log(rounds(f=(STEADY, STEADY), g=([0] * 5, [2] * 5)))))
+        self.assertEqual([c["what"] for c in a], ["start", "MORE"])
+        self.assertIsNone(a[0]["before"])
+        self.assertEqual((len(a[1]["before"]), len(a[1]["after"])), (5, 5))
+        self.assertEqual(a[1]["functions"], [{"function": "github.com/a/b/g", "caller": "", "kind": "", "j": 2}])
+        self.assertEqual(json.loads(json.dumps(a)), a)
 
     def test_commits_without_a_new_program(self):
         l = log(rounds(f=(STEADY, [20] * 5)))

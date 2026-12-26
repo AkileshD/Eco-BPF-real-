@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"math"
+	"os"
+	"os/exec"
 	"testing"
 	"time"
 
@@ -75,6 +77,48 @@ func TestCampusDay(t *testing.T) {
 	}
 	if n := len(now.Curve.Times); !kernel || n < 40 || n > 91 || now.Unreadable != 0 {
 		t.Errorf("the last day: %d programs, %d parts", len(now.Programs), len(now.Curve.Times))
+	}
+}
+
+// Every page of the dashboard can be drawn from what a running agent answers. The made-up
+// college server has something to show on all of them; web/pages_test.js looks at the result.
+func TestDashboardPages(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		if os.Getenv("ECOBPF_REQUIRE_NODE") == "1" {
+			t.Fatal("node not found and ECOBPF_REQUIRE_NODE=1")
+		}
+		t.Skip("node not installed")
+	}
+	// A past with last night's new program in it and a night before. serve makes up a longer
+	// one only if there is none.
+	began, dir := time.Now(), t.TempDir()
+	d, err := newCampusDay(began, campusWatts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := export.OpenHistory(dir, 64<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	night := time.Date(began.Year(), began.Month(), began.Day(), 1, 30, 0, 0, time.Local)
+	if began.Hour() < 6 {
+		night = night.AddDate(0, 0, -1)
+	}
+	if err := errors.Join(d.remember(h, night.AddDate(0, 0, -1), night.AddDate(0, 0, -1).Add(time.Hour)), d.remember(h, night, night.Add(3*time.Hour)), h.Close()); err != nil {
+		t.Fatal(err)
+	}
+
+	energyEnv(t, nil, nil)
+	r := startServe(t, "-mock-watts", "15.6", "-idle-watts", "3.6", "-mock-workload", "campus", "-history", dir)
+	r.waitSeq(t, 8)
+	out, err := exec.Command(node, "../../web/pages_test.js", r.base).CombinedOutput()
+	if err != nil {
+		t.Errorf("pages_test.js: %v\n%s", err, out)
+	}
+	t.Logf("%s", out)
+	if code := r.finish(t); code != 0 {
+		t.Errorf("exit %d:\n%s", code, r.stderr)
 	}
 }
 

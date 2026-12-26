@@ -1,0 +1,387 @@
+// flow.js: follows the energy through the programs, for the pictures (S47). It turns answers
+// of /api/v1/flow and /flame into trees of watts, and says which steps are worth a name. No
+// page and no network here; web/logic_test.js tests it. Every watt below the total is an
+// estimate.
+(function (root) {
+  "use strict";
+  const L = root.EcoLogic || require("./logic.js");
+
+  const sum = function (list, of) { return list.reduce(function (a, x) { return a + (of ? of(x) : x); }, 0); };
+
+  // secondsOf is the time that a window really covers.
+  function secondsOf(win) {
+    const s = (Date.parse(win.to) - Date.parse(win.from)) / 1000;
+    return s > 0 ? s : win.seconds || 1;
+  }
+
+  // steady sorts by watts, but lets two that are about equal keep their order, so that a
+  // picture that is drawn every second does not jump.
+  function steady(a, b) {
+    const size = function (x) { return x.w > 0 ? Math.round(3 * Math.log2(x.w)) : -99; };
+    return size(b) - size(a) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  }
+
+  // read turns a /flow answer into watts: what the processor draws, what of it is idle, and
+  // the programs with their steps.
+  function read(answer) {
+    const win = answer.window, sec = secondsOf(win);
+    const step = function (s) {
+      return {
+        name: s.name, label: s.label || s.name, kind: s.kind, by: s.started_by || "", w: s.energy_j / sec, more: s.more,
+        steps: s.steps.map(step).sort(steady),
+        burned: (s.burned || []).map(function (b) { return { name: b.function, w: b.energy_j / sec }; }),
+      };
+    };
+    const programs = answer.programs.map(function (p) {
+      const out = step({ name: p.comm, kind: "program", energy_j: p.energy_j, steps: p.steps, more: p.more });
+      out.comm = p.comm;
+      out.service = p.service;
+      out.pids = p.pids;
+      return out;
+    });
+    return {
+      total: win.package_j / sec, idle: win.idle_j / sec, active: win.active_j / sec, unsplit: win.unattributed_j / sec,
+      seconds: sec, intervals: win.intervals, from: Date.parse(win.from), to: Date.parse(win.to), programs: programs.sort(steady),
+    };
+  }
+
+  // PASS: a function that hands on this part of its energy to one other function only passes
+  // it on. The other one says more.
+  const PASS = 0.9;
+
+  function settle(step) {
+    let s = step;
+    while (s.kind === "function" && s.steps.length) {
+      const next = s.steps.reduce(function (a, b) { return b.w > a.w ? b : a; });
+      if (next.w < PASS * s.w) break;
+      s = next;
+    }
+    return s;
+  }
+
+  // pieces are the steps after a step, without those that only pass energy on, and the rest:
+  // what the step used itself, with everything that is too small to be listed. Together they
+  // are exactly the step.
+  function pieces(step) {
+    const out = step.steps.map(settle);
+    const rest = step.w - sum(out, function (x) { return x.w; });
+    if (rest > 1e-6 * step.w && rest > 1e-6) {
+      out.push({ name: step.name, label: step.label, kind: "rest", of: step, w: rest, steps: [], burned: step.burned, more: step.more });
+    }
+    return out;
+  }
+
+  // leaves are the functions that burned the energy of a step, wherever below it. What is too
+  // small to be listed is one entry with few set.
+  function leaves(step) {
+    const by = new Map();
+    let more = 0;
+    (function walk(s) {
+      more += s.more || 0;
+      for (const b of s.burned) by.set(b.name, (by.get(b.name) || 0) + b.w);
+      s.steps.forEach(walk);
+    })(step);
+    const out = Array.from(by, function (e) { return { name: e[0], w: e[1] }; }).sort(steady);
+    const rest = step.w - sum(out, function (x) { return x.w; });
+    if (rest > 1e-3 * step.w && rest > 1e-6) out.push({ name: "", few: Math.max(1, more), w: rest });
+    return out;
+  }
+
+  // group puts everything that is less than min watts into one entry, with an honest sum.
+  function group(list, min) {
+    const big = [], small = [];
+    for (const x of list) (x.few || x.w < min ? small : big).push(x);
+    if (small.length === 1 && !small[0].few) return list.slice();
+    if (small.length) big.push({ name: "", kind: "few", few: sum(small, function (x) { return x.few || 1; }), w: sum(small, function (x) { return x.w; }) });
+    return big;
+  }
+
+  const same = function (p, want) {
+    return !!want && (want.pid ? p.pids.includes(want.pid) : p.comm === want.comm && (!want.service || p.service === want.service));
+  };
+
+  // KEEP: the function in the headline stays there until another one uses clearly more.
+  const KEEP = 0.85;
+  const biggest = function (list, keep, wanted) {
+    const chosen = wanted && list.find(function (x) { return x.name === wanted; });
+    if (chosen) return chosen;
+    let best = null;
+    for (const x of list) if (x.kind !== "rest" && (!best || x.w > best.w)) best = x;
+    const old = keep && list.find(function (x) { return x.kind !== "rest" && x.name === keep; });
+    return old && old.w >= KEEP * best.w ? old : best || list[0] || null;
+  };
+
+  // subject picks what a page talks about: the program that uses the most, the biggest way
+  // through it, and the function where that way splits up. want asks for another program
+  // (comm and service, or pid) and for steps in it (their names). last is the subject of a
+  // moment ago.
+  //   way: the columns of the picture, each a list with the chosen entry first
+  //   fn:  the chosen function, or null if the program has no names at all
+  function subject(programs, want, last) {
+    const program = programs.find(function (p) { return same(p, want); }) || (want ? null : programs[0]);
+    if (!program) return null;
+    const keep = last && same(program, last.program) ? last.names : [];
+    const server = program.steps.some(function (s) { return s.kind === "request"; });
+    const way = [];
+    let at = program, fn = null;
+    for (let depth = 0; depth < 2; depth++) {
+      const list = depth === 0 && server ? withRest(at) : pieces(at);
+      if (!list.length || list.length === 1 && list[0].kind === "rest") break;
+      const chosen = biggest(list, keep[depth], want && want.steps && want.steps[depth]);
+      if (chosen.kind === "rest") break;
+      way.push([chosen].concat(list.filter(function (x) { return x !== chosen; }).sort(steady)));
+      at = chosen;
+      if (chosen.kind !== "request" && chosen.kind !== "outside") fn = chosen;
+    }
+    return { program: program, way: way, fn: fn, step: way.length ? way[0][0] : null, server: server,
+      names: way.map(function (c) { return c[0].name; }) };
+  }
+
+  // withRest is like pieces, for the requests of a server: none of them is passed over.
+  function withRest(step) {
+    const rest = step.w - sum(step.steps, function (x) { return x.w; });
+    const out = step.steps.slice();
+    if (rest > 1e-3 * step.w) out.push({ name: step.name, label: step.name, kind: "rest", of: step, w: rest, steps: [], burned: [], more: step.more });
+    return out;
+  }
+
+  // --- One function: what it calls (from /flame) ---
+
+  // callsOf is the tree below a function: everything it calls, with watts. Stacks without it
+  // don't count. In a recursion the first call counts.
+  function callsOf(stacks, fn, seconds) {
+    const top = { name: fn, w: 0, self: 0, kids: new Map() };
+    for (const s of stacks) {
+      const i = s.frames.indexOf(fn);
+      if (i < 0) continue;
+      const w = s.energy_j / seconds;
+      let at = top;
+      top.w += w;
+      for (const f of s.frames.slice(i + 1)) {
+        let k = at.kids.get(f);
+        if (!k) at.kids.set(f, k = { name: f, w: 0, self: 0, kids: new Map() });
+        k.w += w;
+        at = k;
+      }
+      at.self += w;
+    }
+    return top;
+  }
+
+  // calls are the callees of a node, without those that only pass energy on, and what it used
+  // itself. via is the function that was called, if the entry shows a later one.
+  function calls(node) {
+    const out = Array.from(node.kids.values()).map(function (k) {
+      let at = k;
+      for (;;) {
+        const next = Array.from(at.kids.values()).find(function (x) { return x.w >= 0.98 * at.w; });
+        if (!next) break;
+        at = next;
+      }
+      return { name: at.name, via: at === k ? "" : k.name, w: k.w, self: at.self, kids: at.kids };
+    });
+    if (node.self > 1e-6) out.push({ name: node.name, itself: true, w: node.self, self: node.self, kids: new Map() });
+    return out.sort(steady);
+  }
+
+  // --- All stacks, for the page Stacks ---
+
+  // fold puts a chain of calls that only pass energy on into one box: names holds all of them,
+  // the last one is shown.
+  function fold(node) {
+    const names = [node.name];
+    let at = node;
+    while (at.children.size === 1 && at.self < 0.01 * at.value) {
+      const only = at.children.values().next().value;
+      if (at.kind === "root" || at.kind === "process") break;
+      at = only;
+      names.push(at.name);
+    }
+    return { names: names, node: at };
+  }
+
+  // stackBoxes places the call trees from left to right: x is the column, y and h are in
+  // watts. Boxes lower than min are left out. path leads to the box from the root.
+  function stackBoxes(tree, zoom, seconds, min) {
+    const found = L.findPath(tree, zoom), boxes = [];
+    const place = function (node, path, col, y) {
+      const w = node.value / seconds;
+      if (w < min) return;
+      const f = fold(node), here = path.concat(f.names);
+      boxes.push({ names: f.names, name: f.node.name, kind: f.node.kind, col: col, y: y, h: w, self: f.node.self / seconds, path: here });
+      let at = y;
+      const kids = Array.from(f.node.children.values()).map(function (c) { return { name: c.name, w: c.value / seconds, node: c }; }).sort(steady);
+      for (const k of kids) {
+        place(k.node, here, col + 1, at);
+        at += k.w;
+      }
+    };
+    if (found.path.length) {
+      place(found.node, found.path.slice(0, -1), 0, 0);
+    } else {
+      let at = 0;
+      const kids = Array.from(tree.children.values()).map(function (c) { return { name: c.name, w: c.value / seconds, node: c }; }).sort(steady);
+      for (const k of kids) {
+        place(k.node, [], 0, at);
+        at += k.w;
+      }
+    }
+    return { boxes: boxes, total: found.node.value / seconds, path: found.path };
+  }
+
+  // --- Curves ---
+
+  // smooth is the average of every value and its neighbours.
+  function smooth(list) {
+    return list.map(function (x, i) {
+      const near = list.slice(Math.max(0, i - 1), i + 2);
+      return sum(near) / near.length;
+    });
+  }
+
+  // into lets the end of a curve run into a value: the average that the picture goes on with.
+  function into(list, value) {
+    const n = list.length, k = Math.min(6, n);
+    return list.map(function (x, i) { return i > n - k ? value + (x - value) * (n - 1 - i) / (k - 1 || 1) : x; });
+  }
+
+  const mean = function (list) { return list.length ? sum(list) / list.length : 0; };
+
+  // change finds the moment where a curve went to another level and stayed there: at least
+  // 10 values on both sides, a step of at least a tenth of the level, and clearly more than
+  // the curve moves by itself. null if there is none.
+  function change(times, watts) {
+    const SIDE = 10, FAR = 40;
+    let best = null;
+    for (let i = SIDE; i <= watts.length - SIDE; i++) {
+      const before = watts.slice(Math.max(0, i - FAR), i), after = watts.slice(i, i + FAR);
+      const a = mean(before), b = mean(after);
+      const spread = Math.sqrt(mean(before.map(function (x) { return (x - a) * (x - a); }).concat(after.map(function (x) { return (x - b) * (x - b); }))));
+      const step = Math.abs(b - a);
+      if (step < 0.1 * Math.max(a, b) || step < 2.5 * spread) continue;
+      const clear = step - spread;
+      if (!best || clear > best.clear) best = { i: i, t: times[i - 1], before: a, after: b, clear: clear };
+    }
+    return best;
+  }
+
+  // started finds when a curve that was almost nothing before began, or null if it was there
+  // all the time.
+  function started(times, watts) {
+    const now = mean(watts.slice(-10));
+    if (!(now > 0)) return null;
+    let i = watts.length - 1;
+    while (i >= 0 && watts[i] > 0.15 * now) i--;
+    return i >= 5 && mean(watts.slice(0, i + 1)) < 0.15 * now ? times[i] : null;
+  }
+
+  // --- Two times ---
+
+  // parts splits everything that runs into parts that don't overlap: the requests of a server
+  // and the work outside them, or a whole program.
+  function parts(flow) {
+    const out = [];
+    for (const p of flow.programs) {
+      if (p.steps.some(function (s) { return s.kind === "request"; })) {
+        for (const s of withRest(p)) out.push({ key: p.comm + "|" + p.service + "|" + s.name, program: p, step: s, w: s.w });
+      } else {
+        out.push({ key: p.comm + "|" + p.service, program: p, step: p, w: p.w });
+      }
+    }
+    return out;
+  }
+
+  // compare says what changed between two /flow answers (already read): every part with its
+  // watts before and after, the biggest change first, and the functions of that one.
+  function compare(before, after) {
+    const by = new Map();
+    const add = function (flow, side) {
+      for (const p of parts(flow)) {
+        const row = by.get(p.key) || { key: p.key, program: p.program, step: p.step, before: 0, after: 0, steps: {} };
+        row[side] = p.w;
+        row.steps[side] = p.step;
+        if (side === "after") {
+          row.program = p.program;
+          row.step = p.step;
+        }
+        by.set(p.key, row);
+      }
+    };
+    add(before, "before");
+    add(after, "after");
+    const size = function (r) { return Math.abs(r.after - r.before); };
+    const rows = Array.from(by.values()).sort(function (a, b) { return size(b) - size(a); });
+    const fns = new Map();
+    if (rows.length) {
+      for (const side of ["before", "after"]) {
+        if (!rows[0].steps[side]) continue;
+        for (const f of leaves(rows[0].steps[side])) {
+          const row = fns.get(f.name) || { name: f.name, few: f.few, before: 0, after: 0 };
+          row[side] = f.w;
+          fns.set(f.name, row);
+        }
+      }
+    }
+    return { rows: rows, functions: Array.from(fns.values()).sort(function (a, b) { return size(b) - size(a); }),
+      before: before.total, after: after.total };
+  }
+
+  // --- A day ---
+
+  // eventsOf makes events from the minutes that /spikes lists: minutes with the
+  // same program as their cause, less than half an hour apart. A program that /odd found new is an event too. The
+  // list holds the highest ones, the newest first.
+  function eventsOf(spikes, odd) {
+    const usual = spikes.usual ? spikes.usual.watts : 0, out = [];
+    const minutes = spikes.minutes.filter(function (m) { return m.cause && m.watts > 1.15 * usual; })
+      .map(function (m) { return { from: Date.parse(m.from), to: Date.parse(m.to), watts: m.watts, cause: m.cause }; }).sort(function (a, b) { return a.from - b.from; });
+    for (const m of minutes) {
+      let e = out.find(function (e) { return e.comm === m.cause.comm && m.from - e.to < 1800000; });
+      if (!e) out.push(e = { key: m.cause.comm + m.from, comm: m.cause.comm, from: m.from, to: m.to, minutes: 0, all: 0, cause: 0, names: new Map() });
+      e.to = m.to;
+      e.minutes += (m.to - m.from) / 60000;
+      e.all += m.watts * (m.to - m.from) / 60000;
+      e.cause += m.cause.watts * (m.to - m.from) / 60000;
+      const name = m.cause.caller || m.cause.function;
+      e.names.set(name, (e.names.get(name) || 0) + m.cause.watts);
+    }
+    for (const e of out) {
+      e.watts = e.all / e.minutes;
+      e.own = e.cause / e.minutes;
+      e.more = e.watts - usual;
+      e.name = Array.from(e.names).sort(function (a, b) { return b[1] - a[1]; })[0][0];
+    }
+    // On a busy morning many programs use a little more. The biggest one stands for all.
+    const best = out.sort(function (a, b) { return b.more - a.more; }).filter(function (e, i) { return !out.slice(0, i).some(function (o) { return e.from < o.to && e.to > o.from; }); }).slice(0, 6);
+    for (const o of odd ? odd.odd : []) {
+      const from = Date.parse(o.first), to = Date.parse(o.last);
+      let e = best.find(function (e) { return e.comm === o.comm && e.from < to && e.to > from; });
+      if (!e) best.push(e = { key: o.comm + from, comm: o.comm, name: o.function, watts: usual + o.watts, more: o.watts });
+      Object.assign(e, { isNew: true, from: from, to: to, minutes: o.seconds / 60, own: o.watts });
+    }
+    return best.sort(function (a, b) { return b.from - a.from; });
+  }
+
+  const highest = function (events) { return events.reduce(function (a, b) { return !a || b.more > a.more ? b : a; }, null); };
+
+  // programsOf makes an answer like that of /programs from the intervals in the agent's
+  // memory, for an agent that saves no history.
+  function programsOf(intervals) {
+    const by = new Map(), n = intervals.length, times = intervals.map(function (iv) { return iv.time; });
+    intervals.forEach(function (iv, i) {
+      for (const p of iv.processes) {
+        const key = p.comm + "\n" + p.service;
+        let q = by.get(key);
+        if (!q) by.set(key, q = { comm: p.comm, file: "", services: p.service ? [p.service] : [], energy_j: 0, curve: new Array(n).fill(0) });
+        q.energy_j += p.energy_j;
+        q.curve[i] += p.energy_j / (iv.interval_ms / 1000);
+      }
+    });
+    return { programs: Array.from(by.values()), package_j: sum(intervals, function (iv) { return iv.package_j; }), seconds: sum(intervals, function (iv) { return iv.interval_ms / 1000; }),
+      curve: { times: times, idle_w: intervals.map(function (iv) { return iv.idle_j / (iv.interval_ms / 1000); }) } };
+  }
+
+  const F = { eventsOf, highest, programsOf, sum, secondsOf, steady, read, settle, pieces, leaves, group, subject, callsOf, calls, stackBoxes, smooth, into, change, started, parts, compare };
+  if (typeof module !== "undefined" && module.exports) module.exports = F;
+  else root.EcoFlow = F;
+})(typeof window !== "undefined" ? window : globalThis);

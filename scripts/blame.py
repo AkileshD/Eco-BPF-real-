@@ -164,6 +164,8 @@ def record(o):
                 rates[version] = run(program, load, o.agent, files[version])
             for a, b in steps:
                 log["diffs"].setdefault(a + " " + b, []).append(compare(files[a], files[b], (rates[a], rates[b])))
+            if n + 1 >= ENOUGH:
+                log["answer"] = answer(judge(log, o.least))
             with opened(o.out, "wt") as f:  # after every round, so that Ctrl+C doesn't lose the others
                 json.dump(log, f)
     return log
@@ -211,6 +213,15 @@ def judge(log, least=5.0):
             v["what"] = "MORE" if net > 0 and net >= enough else "less" if net < 0 and -net >= enough else "about the same"
         last = c["version"] or last
         out.append(v)
+    return out
+
+
+def answer(judged):
+    """What judge() found, for the dashboard: its page Compare opens the log and shows it. Joules per request."""
+    out = []
+    for c in judged:
+        functions = [{"function": f, "caller": caller, "kind": kind, "j": change} for (f, caller, kind), change in c["functions"]]
+        out.append({"commit": c["commit"], "subject": c["subject"], "what": c["what"], "before": c.get("before"), "after": c.get("after"), "functions": functions})
     return out
 
 

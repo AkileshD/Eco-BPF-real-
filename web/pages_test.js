@@ -1,0 +1,105 @@
+// Draws every page of the dashboard without a browser, from the answers of a running agent:
+//   node pages_test.js http://127.0.0.1:7070
+// go test ./cmd/ecobpf runs it with the made-up college server (-mock-workload campus). It
+// finds what a test of single functions does not: a page that stops with an error, a text with
+// "undefined" or "NaN" in it, a link that leads nowhere, a name beside the picture.
+"use strict";
+const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
+
+const agent = process.argv[2], dir = path.join(__dirname, "static");
+globalThis.window = globalThis;
+for (const [, file] of fs.readFileSync(path.join(dir, "index.html"), "utf8").matchAll(/<script src="([^"]+)"/g)) {
+  if (file !== "app.js" && file !== "theme.js") vm.runInThisContext(fs.readFileSync(path.join(dir, file), "utf8"), { filename: file });
+}
+const L = EcoLogic, F = EcoFlow, C = EcoCompare;
+
+async function ask(question) {
+  const res = await fetch(agent + "/api/v1" + question), body = await res.json();
+  if (!res.ok) throw new Error(question + ": " + body.error);
+  return body;
+}
+
+// campus is what On Campus says about itself, for a server that runs its slow search.
+function campus(pid) {
+  const pkg = "github.com/AkileshD/Eco-BPF-real-/demo/app/search.", now = Date.now(), iso = (t) => new Date(t).toISOString();
+  const naive = { name: "naive", label: "Naive", kind: "redundant", about: "Reads every notice again.", func: pkg + "rankNaive", helpers: [pkg + "Tokenize"] };
+  const good = { name: "optimized", label: "Optimized", kind: "efficient", about: "Looks words up in an index.", func: pkg + "rankOptimized", helpers: [] };
+  const phase = (v, mj, ms) => ({ variant: v, requests: 800, req_per_s: 40, ms_per_request: ms, have_energy: true, energy_j: 0.8 * mj, j_per_request: mj / 1000, note: "" });
+  return { app: "On Campus", pid: pid, comm: "oncampus", time: iso(now), slots: [{ name: "search", label: "Search ranking", endpoint: "GET /search", active: naive, variants: [naive, good] }],
+    swaps: [{ time: iso(now - 3000), slot: "search", from: "Optimized", to: "Naive", func: naive.func, by: "staff-room" }],
+    compare: { running: false, last: { slot: "search", slot_label: "Search ranking", started: iso(now - 90000), finished: iso(now - 50000), phases: [phase(naive, 35, 14), phase(good, 2.8, 1.2)], winner: "Optimized", saving_pct: 92, note: "" } } };
+}
+
+// results are files as ecobpf-lab and scripts/blame.py write them.
+const lap = (mj) => ({ requests: 800, errors: 0, seconds: 20, energy_j: 0.8 * mj, j_per_request: mj / 1000, ms_mean: mj / 3 });
+const race = { changed: ["demo/app/search/naive.go"], same_answers: true, differs: "", original: lap(35), patched: lap(3), runs: { original: [lap(34), lap(35), lap(36)], patched: [lap(3), lap(2.9), lap(3.2)] }, source: "mock" };
+const blame = { agent: { source: "mock" }, commits: [], answer: [
+  { commit: "aaa1111", subject: "Start", what: "start", before: null, after: null, functions: [] },
+  { commit: "bbb2222", subject: "Read me", what: "same program", before: null, after: null, functions: [] },
+  { commit: "ccc3333", subject: "Slower", what: "MORE", before: [0.02, 0.021, 0.022], after: [0.03, 0.031, 0.029], functions: [{ function: "a/b.f", caller: "a/b.g", kind: "", j: 0.01 }] }] };
+
+// know is what app.js tells a page (its v).
+function know(hash, health, oc, width, files) {
+  const r = L.parseHash(hash), past = r.at ? { from: r.at[0], to: r.at[1] } : null, iso = (t) => new Date(t).toISOString(), nothing = () => {};
+  const link = (page, params) => L.makeHash(page, Object.assign({ comm: r.comm, service: r.service, pid: r.pid, at: r.at }, params));
+  return { route: r, hash: hash, past: past, iso: iso, health: health, oc: oc, ocURL: "http://127.0.0.1:8080", mock: health.source === "mock", phone: width < 720, long: Math.min(300000, health.keep * health.interval_ms),
+    window: past ? "from=" + iso(past.from) + "&to=" + iso(past.to) : "window=10s",
+    filter: (r.pid ? "&pid=" + r.pid : "") + (r.comm ? "&comm=" + encodeURIComponent(r.comm) : "") + (r.service ? "&service=" + encodeURIComponent(r.service) : ""),
+    memory: {}, link: link, to: (x, p) => link("function", { fn: x.name, comm: p && p.comm }), redraw: nothing, save: nothing, saved: (key) => (files && files[key]) || "", refresh: nothing, go: nothing,
+    swaps: () => L.swaps(oc), raceOf: (fn) => L.raceOf(oc, fn), slide: nothing, setOnCampus: nothing };
+}
+
+// look checks a drawn page: its texts, its links and where they are.
+function look(where, p, width, height) {
+  const texts = [String(p.title)];
+  const walk = (x, room) => {
+    if (typeof x !== "object") return texts.push(String(x));
+    for (const [name, value] of Object.entries(x.attrs)) if (typeof value !== "function" && value !== undefined && value !== null) texts.push(name + "=" + value);
+    const href = x.attrs.href, at = /^left:([\d.-]+)px.*;width:([\d.]+)px/.exec(x.attrs.style || "");
+    if (href && href.startsWith("#")) assert.equal(L.makeHash(L.parseHash(href).page, L.parseHash(href)), href, where + ": this link would lead to another page");
+    if (at) assert.ok(+at[1] >= -1 && +at[1] + +at[2] <= room + 1, where + ": beside the picture: " + JSON.stringify(x.attrs));
+    const inside = x.attrs.class === "wide" ? Infinity : room; // "wide" can be moved sideways
+    x.kids.forEach((k) => walk(k, inside));
+  };
+  const body = p.body ? [p.body(width, height)].flat(Infinity).filter(Boolean) : [];
+  [p.sub, p.kinds && p.kinds.map((k) => k.name + " " + k.href)].flat(Infinity).concat(body).filter(Boolean).forEach((x) => walk(x, width));
+  for (const t of texts) assert.doesNotMatch(t, /undefined|NaN|Infinity|\[object|measured/, where + ": " + t);
+  assert.ok(p.bare || p.title && p.sub, where + " has no words");
+  return texts.join("\n");
+}
+
+(async () => {
+  const health = await ask("/health"), flow = await ask("/flow?window=10s"), server = flow.programs.find((p) => p.comm === "oncampus");
+  const oc = campus(server.pids[0]), s = F.subject(F.read(flow).programs, { comm: "oncampus" }), fn = L.makeHash("", { fn: s.fn.name }).slice(1), now = Math.floor(Date.now() / 1000);
+  const files = { "ecobpf.lab": JSON.stringify(C.readFile(JSON.stringify(race)).data), "ecobpf.blame": JSON.stringify(C.readFile(JSON.stringify(blame)).data) };
+  const who = ";comm=oncampus;service=oncampus.service";
+  const pages = {
+    "#now": /watts/, "#now;comm=postgres": /postgres/, "#now;comm=nothing": /uses nothing right now/, ["#now;at=" + (now - 90000) + "-" + (now - 90000 + Math.min(60, health.keep * health.interval_ms / 1000))]: /./, ["#whatif" + fn + who]: /less energy/, "#whatif;fn=gone": /gone/,
+    ["#outside" + who]: /On Campus/, "#present": /right now/, ["#function" + fn + who]: /./, "#function;fn=gone": /gone/, "#functions": /burn/, "#functions;pid=903": /postgres/, "#stacks": /./, ["#stacks" + who]: /oncampus/,
+    "#history": /new program/, "#programs": /new here/, "#compare": /./, ["#compare;a=" + (now - 4) + "-" + (now - 3) + ";b=" + (now - 2) + "-" + (now - 1)]: /./, "#compare;kind=versions": /92% less energy/, "#compare;kind=commits": /blame/, "#sure": /estimate/,
+  };
+  let n = 0;
+  for (const [hash, says] of Object.entries(pages)) {
+    for (const width of [390, 1024, 1440]) {
+      const v = know(hash, health, oc, width), page = EcoPages[v.route.page], d = await page.load(ask, v), height = width < 720 ? 700 : 760, where = hash + " at " + width + " px";
+      assert.match(look(where, page.draw(d, v), width, height), says, where);
+      if (page.slides) for (let i = 1; i < v.memory.slides; i++) look(where + ", slide " + (v.memory.slide = i), page.draw(d, v), width, height);
+      if (v.memory.open !== undefined || v.route.page === "programs") { // an open program
+        v.memory.open = "oncampus\n" + (d.day.programs.find((p) => p.comm === "oncampus") || { file: "" }).file;
+        assert.match(look(where + ", open", page.draw(await page.load(ask, v), v), width, height), /Process/, where);
+      }
+      for (const [kind, words] of [["versions", /The patch needs 91% less/], ["commits", /43% more expensive/]]) if (v.route.kind === kind) assert.match(look(where + ", with a file", page.draw(d, know(hash, health, oc, width, files)), width, height), words);
+      n++;
+    }
+    // Without On Campus, and without a history, the same pages say so.
+    const alone = know(hash, Object.assign({}, health, { history: null }), null, 1440), page = EcoPages[alone.route.page];
+    look(hash + " alone", page.draw(await page.load(ask, alone), alone), 1440, 760);
+    look(hash + ", agent gone", EcoPages.down.draw(await page.load(ask, alone), Object.assign(alone, { since: Date.now() - 60000 })), 1440, 760);
+    n += 2;
+  }
+  look("refused", EcoPages.down.refused("no", know("#now;at=1-2", health, oc, 1440)), 1440, 760);
+  console.log("pages_test.js: " + n + " pages ok");
+})().catch((e) => {
+  console.error(e.stack);
+  process.exit(1);
+});

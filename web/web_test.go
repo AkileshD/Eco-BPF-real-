@@ -30,7 +30,7 @@ func TestHandler(t *testing.T) {
 	if res.Header.Get("Cache-Control") != "no-cache" || res.Header.Get("X-Content-Type-Options") != "nosniff" {
 		t.Errorf("headers: %v", res.Header)
 	}
-	for path, ctype := range map[string]string{"/app.js": "text/javascript", "/theme.js": "text/javascript", "/logic.js": "text/javascript", "/app.css": "text/css"} {
+	for path, ctype := range map[string]string{"/app.js": "text/javascript", "/theme.js": "text/javascript", "/page-now.js": "text/javascript", "/app.css": "text/css"} {
 		res, _ := get(t, h, "GET", path)
 		if res.StatusCode != 200 || !strings.HasPrefix(res.Header.Get("Content-Type"), ctype) {
 			t.Errorf("%s: %d %q", path, res.StatusCode, res.Header.Get("Content-Type"))
@@ -47,8 +47,8 @@ func TestHandler(t *testing.T) {
 	}
 }
 
-// The page has the six tabs, loads only local files, and fetches only the agent's
-// /api/v1 (plus On Campus's status endpoint, which the user points it at).
+// The page loads only its own files, says nowhere that a function's energy is known exactly,
+// and asks only the agent's /api/v1 (plus On Campus's status, whose address the user sets).
 func TestPageContract(t *testing.T) {
 	read := func(name string) string {
 		b, err := fs.ReadFile(Static(), name)
@@ -58,35 +58,42 @@ func TestPageContract(t *testing.T) {
 		return string(b)
 	}
 	html := read("index.html")
-	for _, tab := range []string{"live", "flame", "functions", "processes", "variants", "advisor"} {
-		if !strings.Contains(html, `data-tab="`+tab+`"`) || !strings.Contains(html, `id="view-`+tab+`"`) {
-			t.Errorf("tab %s missing", tab)
-		}
-	}
-	// M1: the saved theme is applied before the first paint, by a script in <head>
-	// ahead of the stylesheet (app.js runs after the page has rendered).
-	head := html[:strings.Index(html, "</head>")]
+	// The theme is chosen before the first paint, by a script in <head> before the stylesheet.
+	head, body, _ := strings.Cut(html, "</head>")
 	if i, j := strings.Index(head, `<script src="theme.js"></script>`), strings.Index(head, `<link rel="stylesheet"`); i < 0 || j < 0 || i > j {
 		t.Error("theme.js must load in <head>, before the stylesheet")
 	}
-	if th := read("theme.js"); !strings.Contains(th, `localStorage.getItem("ecobpf.theme")`) || !strings.Contains(read("app.js"), `localStorage.setItem("ecobpf.theme"`) {
-		t.Error("theme.js and app.js disagree on the storage key")
+	app := read("app.js")
+	if !strings.Contains(read("theme.js"), `localStorage.getItem("ecobpf.theme")`) || !strings.Contains(app, `save("ecobpf.theme"`) {
+		t.Error("theme.js and app.js don't use the same name for the theme")
 	}
-	all := html + read("app.js") + read("theme.js") + read("logic.js") + read("app.css")
-	if m := regexp.MustCompile(`(?i)(src|href)="(https?:)?//`).FindString(all); m != "" {
-		t.Errorf("external resource: %s", m)
+
+	all := html
+	err := fs.WalkDir(Static(), ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || name == "index.html" {
+			return err
+		}
+		text := read(name)
+		all += text
+		if strings.HasSuffix(name, ".js") && name != "theme.js" && strings.Count(body, `<script src="`+name+`"></script>`) != 1 {
+			t.Errorf("index.html doesn't load %s once", name)
+		}
+		if n := strings.Count(text, "fetch("); name != "app.js" && n != 0 {
+			t.Errorf("%s asks for something itself; only app.js does", name)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := regexp.MustCompile(`(?i)((src|href)="|url\(["']?)(https?:)?//`).FindString(all); m != "" {
+		t.Errorf("a file from somewhere else: %s", m)
 	}
 	if strings.Contains(strings.ToLower(all), "measured") {
-		t.Error(`the dashboard says "measured"; every per-function number is an estimate`)
+		t.Error(`the dashboard says "measured"; every number of a function is an estimate`)
 	}
-	app := read("app.js")
-	for _, m := range regexp.MustCompile(`(?:^|[^.\w])get\(([^)]*)\)`).FindAllStringSubmatch(app, -1) {
-		if arg := m[1]; arg != "path" && !strings.HasPrefix(arg, "API") && !strings.HasPrefix(arg, "fnQuery") {
-			t.Errorf("fetch outside /api/v1: get(%s)", arg)
-		}
-	}
-	if !strings.Contains(app, `const API = "/api/v1"`) || !strings.Contains(app, "/staff-room/status.json") {
-		t.Error("API base or On Campus status path changed")
+	if strings.Count(app, "fetch(") != 2 || !strings.Contains(app, `const API = "/api/v1"`) || !strings.Contains(app, "fetch(API + path,") || !strings.Contains(app, `.ocURL + "/staff-room/status.json",`) {
+		t.Error("app.js asks for something else than /api/v1 and On Campus's status")
 	}
 }
 

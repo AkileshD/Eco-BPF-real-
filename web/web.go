@@ -1,8 +1,8 @@
 // Package web is EcoBPF's dashboard: static files (HTML, CSS, plain JavaScript, no
 // framework) embedded into the binary and served by `ecobpf serve` at /. The page
-// reads only the agent's /api/v1 (and, for the Variants tab, On Campus's read-only
-// status endpoint, fetched by the browser). Nothing here runs privileged code: the
-// agent only hands out these files.
+// reads only the agent's /api/v1 (and, if it runs, the read-only status of On Campus,
+// which the browser fetches). Nothing here runs privileged code: the agent only hands out
+// these files. static/app.js says how the page is put together.
 package web
 
 import (
