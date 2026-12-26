@@ -2,6 +2,8 @@
 
 Both machines add decisions here: one bullet per decision, `- YYYY-MM-DD (<session>, <machine>): ...`, inserted right under this header. Git merges this file with the `union` driver (`.gitattributes`), so two machines adding at the same time never conflict; after a pull, re-sort if two new bullets landed in the wrong order. Locked decisions are in CLAUDE.md and need the owner's OK to change.
 
+- 2026-12-26 (S38, Mac): **A pull request is judged by processor time, not joules,** and says so. Every sample of the `cpu-clock` event stands for the same time, so samples are enough and no energy source is needed.
+- 2026-12-26 (S31, Mac): **The Grafana page shows the energy of the time shown,** not watts, in its lists. Drag over a spike, and the lists say who used the energy then.
 - 2026-12-26 (S19, Mac): **What the terminal can't print is replaced when the agent reads a name,** not in each command. A program can call itself anything, and a terminal acts on escape codes.
 - 2026-12-26 (S34, Mac): **Requests are told apart only with `serve -requests`.** It puts a probe into other running programs and keeps the hosts and paths that people ask for in memory. A tool that only watches must not do that unasked.
 - 2026-12-26 (S34, Mac): **One probe per request, at its start, and none at its end.** The next request of a goroutine replaces the last one, so the end isn't needed. The usual probe for a function's end can crash Go programs and is never used.

@@ -2,11 +2,11 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S31 (2026-12-26, Mac), second part: the Grafana page for several servers
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S40 (2026-12-26, Mac): a model on this computer suggests a fix, lab mode tries it out
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `deploy/grafana.json` (new), `internal/export/grafana_test.go` (new), `cmd/ecobpf/` (mock workloads), `README.md`, `docs/screenshots/s31/` (new)
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/advisor/` (new), `cmd/ecobpf-lab/`, `internal/lab/`, `README.md`, `victus/tasks/V33-*.md` (new)
 
-**Next session (Mac):** S31's Grafana page, then S38, S40. The owner's answers of 2026-12-26 are in `state/decisions.md`. S35 (the X-ray) waits for the owner's yes, now that request tags work. `ci/probe` is a scratch branch for cloud tests: delete it when S38 is done.
+**Next session (Mac):** S40, the last one on the Mac's list. The owner's answers of 2026-12-26 are in `state/decisions.md`. S35 (the X-ray) waits for the owner's yes, now that request tags work. `ci/probe` is a scratch branch for cloud tests: delete it when S40 is done.
 
 **Notes for the Victus (2026-12-23):** your next sessions are S14 and S15 (PLAN.md → "Road to 2027-02-19"). 13 sessions there run on the Victus before 2027-02-13, about two a week.
 1. **Before the next reboot,** copy V16's raw data out of `/tmp`: `bl*.json`, `bl*.perf`, `p2.json`, `p2.turbo`, `p2.err`. V16 saves only the summaries of P1 and P2 in `victus/results/`.
@@ -393,3 +393,10 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - `q` quits, space pauses. In a small window the graph, the bars and the programs go first. Without a UTF-8 locale it draws with plain letters, and `NO_COLOR=1` turns the color off.
   - **Names from other programs can no longer send commands to a terminal** (`symbol.Printable`): any program can call itself anything, escape codes too. That holds for every command, because the agent cleans the names when it reads them.
   - It shows functions only. Services and pages have the same kind of rows and could come later (backlog).
+- **S31, second part (2026-12-26, Mac):** a page for Grafana, `deploy/grafana.json`: the power of every machine, and the services, functions and request handlers that use the most energy in the time shown.
+  - Checked in the cloud with Grafana 13.4.1 and Prometheus (containers, never on the Mac): three agents with made-up work, every panel gets its rows, and it was looked at in five widths, dark and light. Picture: `docs/screenshots/s31/`, **mock watts**.
+  - Real and mock watts are never added up: each machine has its own line, with RAPL or MOCK behind its name. `internal/export/grafana_test.go` checks every query against the metrics that the agent has.
+  - `-mock-workload NAME` works on any system now, without eBPF and without root, and needs `-mock-watts`.
+- **S38 (2026-12-26, Mac):** the check of a pull request: `.github/workflows/pull-request.yml` runs `scripts/prcheck.py`, which builds On Campus before and after the change, gives both the same requests five times, and fails if functions clearly need more **processor time** (GitHub's machines have no energy counter). It reuses S36's rule for "clearly".
+  - Cloud, run 51976555694: the planted wasteful commit failed in 2 of 2 runs (+34% and +31%, `auth.(*Sessions).Get` named), four harmless commits passed in 3 of 3 runs (0 to +2%), and a commit that changes only text passed after 18 s. A check takes about 3 minutes.
+  - **Not tried with a real pull request:** that the check starts at all, and that it does not start for a fork. The rule for forks is one line in the workflow. A pull request stays visible for good, so the owner decides when to open the first one.
