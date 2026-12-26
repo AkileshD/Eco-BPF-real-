@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io/fs"
 	"strings"
+
+	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
 )
 
 // ProcComm returns a CommFunc that reads proc/<pid>/comm from fsys (rooted at "/").
@@ -17,7 +19,7 @@ func ProcComm(fsys fs.FS) CommFunc {
 		if err != nil {
 			return "?"
 		}
-		return strings.TrimRight(string(b), "\n")
+		return symbol.Printable(strings.TrimRight(string(b), "\n"))
 	}
 }
 

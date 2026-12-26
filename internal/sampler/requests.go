@@ -7,9 +7,9 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/gohttp"
+	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
 )
 
 // The parts of `serve -requests` that need no Linux: which programs get a probe, and which
@@ -71,12 +71,7 @@ func text(b []int8) string {
 		}
 		s.WriteByte(byte(c))
 	}
-	return strings.Map(func(r rune) rune {
-		if unicode.IsPrint(r) && r != unicode.ReplacementChar {
-			return r
-		}
-		return '?'
-	}, s.String())
+	return symbol.Printable(s.String())
 }
 
 // fileID says which program file a process runs.

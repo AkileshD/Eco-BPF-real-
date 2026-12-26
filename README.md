@@ -38,6 +38,31 @@ cd "$TMPDIR/ecobpf-dev"
 ./oncampus & ./loadgen -duration 5m &
 ```
 
+## In the terminal
+
+`ecobpf tui` shows the watts of a running agent and the functions behind them, new every second. It needs no root, and it works over SSH, on a server without a browser (`ssh -t HOST ecobpf tui`):
+
+```
+ EcoBPF  demo                                              MOCK watts, not real
+ 6.7 W above idle now   10.3 W in all, idle is 3.6 W
+
+    8 W  ▃▃▃▃▂▂▁▁▁▁▂▂▃▃▃▂▂▂▂▂▃▃▃▄▄▄▃▃▃▂▃▃▃▃▃▃▃▂▂▁▁▁▂▂▂▂▂▂▂▁▁▂▂▃▃▃▄▃▃▃▃▃▃▃▄▄▄▄▃▃
+         ██████████████████████████████████████████████████████████████████████
+         ██████████████████████████████████████████████████████████████████████
+    0 W  ██████████████████████████████████████████████████████████████████████
+         70 s before                                                        now
+
+ ESTIMATED watts per function, last 10 s                                  6.9 W
+     W         share            program         function
+  0.87 ± 0.06  12.7%  ████████  oncampus        lib._sqlite3VdbeExec
+  0.79 ± 0.06  11.6%  ███████▍  oncampus        blowfish.encryptBlock
+  0.56 ± 0.05   8.2%  █████▎    caddy           [kernel]
+  4.68                                          84 more functions
+ q quits   space pauses                                                21:54:30
+```
+
+A taller window shows more functions. `-comm caddy` shows only one program's, `-window 1m` averages over a longer time. When the agent stops, it says so and goes on when the agent is back. Without a UTF-8 locale it draws with plain letters, and `NO_COLOR=1` turns the color off.
+
 ## Install as a service
 
 On a server with systemd, one command installs the agent, starts it and starts it again at every boot. It is one file with nothing else to install, so it can be copied there from another machine (`make cross` writes `bin/ecobpf-linux-amd64`).
@@ -334,10 +359,11 @@ Under `sudo`, `~` is usually root's home.
 
 | Path | Purpose |
 |---|---|
-| `cmd/ecobpf/` | CLI: `power`, `calibrate`, `top`, `energy`, `serve`, `services`, `history`, `odd`, `record`, `compare`, `ghosts`, `whatif`, `doctor`, `install`, `uninstall` |
+| `cmd/ecobpf/` | CLI: `power`, `calibrate`, `top`, `energy`, `serve`, `tui`, `services`, `requests`, `history`, `odd`, `record`, `compare`, `ghosts`, `whatif`, `doctor`, `install`, `uninstall` |
 | `internal/rapl/` | Energy sources (sysfs RAPL, mock) and wraparound |
 | `internal/bpf/` | eBPF sampler program and generated bindings |
 | `internal/sampler/` | Linux loader plus a stub for other OSes |
+| `internal/gohttp/` | Go web servers: where their memory says which request is running |
 | `internal/symbol/` | Address to function name (ELF, Go pclntab) |
 | `internal/doctor/` | Hardware and permission checks behind `ecobpf doctor` |
 | `internal/attrib/` | Pure attribution engine |
@@ -357,6 +383,7 @@ Under `sudo`, `~` is usually root's home.
 | `internal/export/` | Ring buffer of intervals, window sums, `/api/v1` HTTP handler (`ecobpf serve`) |
 | `internal/install/` | The agent as a systemd service: the unit file, installing and removing |
 | `internal/config/` | Config file: one JSON section per command, keys are flag names |
+| `internal/tui/` | The live view in the terminal (`ecobpf tui`), written by hand |
 | `internal/api/` | `/api/v1` wire types and a read-only Go client (standard library only) |
 | `deploy/` | The container image, and the agent on Kubernetes |
 | `demo/` | On Campus demo app (with the Staff Room), load generator, busyloop (a known 70/30 split, or `-spread`: work that never changes, to check the ±) |
