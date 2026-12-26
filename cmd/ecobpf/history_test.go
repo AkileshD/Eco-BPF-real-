@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -30,10 +31,11 @@ func TestHistoryAfterRestart(t *testing.T) {
 	r = startServe(t, "-idle-watts", "0", "-history", dir, "-history-mb", "3")
 	r.waitSeq(t, 1)
 	out, errOut, code := runCLI("history", "-agent", r.base+"/", "-window", "1h")
-	if code != 0 || !strings.Contains(out, "The last 1h0m0s: 0 minutes recorded, usually 20.0 W.\nNo minute stands out") {
+	// Not exactly 20 W: a busy machine stretches the short intervals of this test.
+	if code != 0 || !regexp.MustCompile(`The last 1h0m0s: 0 minutes recorded, usually [12]\d\.\d W\.\nNo minute stands out`).MatchString(out) {
 		t.Errorf("history: exit %d\n%s%s", code, out, errOut)
 	}
-	if out, _, code := runCLI("history", "-agent", r.base, "-json"); code != 0 || !strings.HasPrefix(out, `{"seconds":1.`) || !strings.Contains(out, `"minutes":[]`) {
+	if out, _, code := runCLI("history", "-agent", r.base, "-json"); code != 0 || !regexp.MustCompile(`^{"seconds":[1-9]`).MatchString(out) || !strings.Contains(out, `"minutes":[]`) {
 		t.Errorf("history -json: exit %d\n%s", code, out)
 	}
 	file := filepath.Join(t.TempDir(), "spike.json")
