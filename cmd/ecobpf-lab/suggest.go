@@ -24,7 +24,7 @@ type suggestion struct {
 	save     string // the file for the patch
 	yes      bool   // send without asking
 
-	in   io.Reader
+	in   *bufio.Reader
 	talk io.Writer // for everything but the result
 	say  func(string)
 }
@@ -100,8 +100,7 @@ func (s suggestion) ask(ctx context.Context, chat []advisor.Message) (string, er
 	fmt.Fprintf(s.talk, "\n--- to %s ---\n%s\n--- end ---\n\n", s.model, chat[len(chat)-1].Content)
 	if !s.yes {
 		fmt.Fprint(s.talk, "Send this? [y/N] ")
-		line, _ := bufio.NewReader(s.in).ReadString('\n')
-		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
+		if a := strings.ToLower(strings.TrimSpace(s.line(ctx))); a != "y" && a != "yes" {
 			return "", errNotSent
 		}
 	}
@@ -109,6 +108,21 @@ func (s suggestion) ask(ctx context.Context, chat []advisor.Message) (string, er
 	answer, err := s.model.Ask(ctx, chat, s.talk)
 	fmt.Fprint(s.talk, "\n\n")
 	return answer, err
+}
+
+// line waits for a typed line. After Ctrl-C it is empty.
+func (s suggestion) line(ctx context.Context) string {
+	typed := make(chan string, 1)
+	go func() {
+		line, _ := s.in.ReadString('\n')
+		typed <- line
+	}()
+	select {
+	case line := <-typed:
+		return line
+	case <-ctx.Done():
+		return ""
+	}
 }
 
 // describe says where the energy of a request goes, for the model.

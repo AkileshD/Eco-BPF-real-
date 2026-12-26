@@ -7,6 +7,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -28,7 +30,7 @@ import (
 
 func main() {
 	sandbox.Enter() // the sandboxed programs start through this one
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	code := run(ctx, os.Args[1:], os.Geteuid(), os.Stdin, os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)
@@ -51,7 +53,7 @@ func run(ctx context.Context, args []string, uid int, stdin io.Reader, stdout, s
 	length := fl.Duration("run", 20*time.Second, "how long each run of a copy is counted")
 	runs := fl.Int("runs", 1, "how often each copy runs. 5 can tell a small difference from chance")
 	asJSON := fl.Bool("json", false, "print JSON")
-	s := suggestion{in: stdin, talk: stderr}
+	s := suggestion{in: bufio.NewReader(stdin), talk: stderr}
 	fl.StringVar(&s.function, "suggest", "", "let a model write the patch, for this function of On Campus, such as search.rankNaive")
 	model := fl.String("model", "qwen2.5:7b", "with -suggest: one of the models that `ollama list` shows")
 	ollama := fl.String("ollama", "http://127.0.0.1:11434", "with -suggest: the address of Ollama")

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -49,7 +50,7 @@ func TestAsk(t *testing.T) {
 	for typed, sent := range map[string]bool{"y\n": true, "YES\n": true, "n\n": false, "\n": false, "": false} {
 		var talk strings.Builder
 		m := &model{answers: []string{"use an index"}}
-		s := suggestion{model: m, in: strings.NewReader(typed), talk: &talk, say: func(string) {}}
+		s := suggestion{model: m, in: bufio.NewReader(strings.NewReader(typed)), talk: &talk, say: func(string) {}}
 		answer, err := s.ask(context.Background(), []advisor.Message{{Role: "user", Content: "make it faster"}})
 		if sent != (err == nil && answer == "use an index" && len(m.asked) == 1) || !sent && (err != errNotSent || len(m.asked) != 0) {
 			t.Errorf("%q: %q, %v, asked %d times", typed, answer, err, len(m.asked))
@@ -57,6 +58,18 @@ func TestAsk(t *testing.T) {
 		if !strings.Contains(talk.String(), "--- to a made-up model ---\nmake it faster\n--- end ---") {
 			t.Errorf("it did not show what it sends:\n%s", talk.String())
 		}
+	}
+}
+
+// Ctrl-C ends the wait for an answer that never comes.
+func TestAskStops(t *testing.T) {
+	nobody, typing := io.Pipe()
+	defer typing.Close()
+	ctx, stop := context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, stop)
+	s := suggestion{model: &model{}, in: bufio.NewReader(nobody), talk: io.Discard, say: func(string) {}}
+	if _, err := s.ask(ctx, []advisor.Message{{Role: "user", Content: "hello"}}); err != errNotSent {
+		t.Error(err)
 	}
 }
 
