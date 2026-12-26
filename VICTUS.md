@@ -6,6 +6,28 @@ The Victus is the only machine with real power counters (RAPL) and CPU counters 
 - It can take **any session in `PLAN.md`** whose machine is `Victus` or `Either`, not only checks.
 - The Victus tasks (section 4, one file each in `victus/tasks/`) are its standing work list: run each task, and if it fails, find the cause and fix it in the same session.
 
+## MANDATORY: a run counts only when its results are in a file, committed and pushed
+
+The owner's rule (2026-12-26), for **every** run on this machine that gives a number: Victus tasks, races, sessions, and things tried by hand. No exceptions, and never "later".
+
+1. **All data in one folder.** `victus/results/<UTC time>-<commit>/` gets the full output of every command and the exact commands. `scripts/victus.sh` makes the folder itself; for a run by hand, make it first and add a `commands.txt`. What went to `/tmp` is copied there before the next step, because a reboot deletes `/tmp`.
+2. **The results in one table,** in `state/victus.md` under "Victus results", newest first, one row for each test:
+
+   | Date, commit | Test | Result | Key numbers | Raw data |
+   |---|---|---|---|---|
+   | `<date>`, `<commit>` | V5 | PASS, FAIL or CHECK | `<what>` `<number>` `<unit>` (`<n>` runs, `<lowest>` to `<highest>`) | `victus/results/<folder>/<file>` |
+
+3. **Compact.** Only the numbers that the task file asks for, no stories. Raw files over 1 MB are compressed with `gzip`.
+4. **Clear.** Every number has its unit, how many runs it comes from, and the lowest and highest of them. Per-function numbers are called estimates.
+5. **Correct.** Copy numbers from the saved files, never from memory or the chat, and read each row once more against its file before the commit. A run with `-mock-watts` is not a result. Runs that failed or look odd are written down too: nothing is deleted, left out, or repeated until it looks good. If a number changes later, add a new row and say which one it replaces.
+6. **Commit and push right after the run,** before the next run and before any fix:
+   ```sh
+   git add victus/results state/victus.md
+   git commit -m "V<n>: <the result in a few words>"
+   git pull --rebase && git push
+   ```
+7. **A session is not finished** while `git status --short victus state/victus.md` prints anything. A number that is not in a pushed file does not exist: not for the paper, not for a slide, not for `STATE.md`.
+
 The rules in `CLAUDE.md` apply here unchanged (session scope, ask before adding a dependency or changing a locked decision or data contract, `make check`, "estimate" not "measured"). Follow its "Two machines" rule too.
 
 ---
@@ -17,7 +39,7 @@ The Mac's review-eve batches are finished and merged into `main`: **M4** (PR #1,
 1. `git pull` on `main`. Check that `git log --oneline` shows the `M4:` and `M5:` commits; if not, pull again.
 2. Build as your user, not root: `make build busyloop demo loadgen`. `scripts/victus.sh` refuses binaries older than the source.
 3. `sudo scripts/victus.sh` runs V1–V9, V11 and V14 in about 12 minutes and writes `victus/results/<time>-<commit>/summary.md` (PASS / FAIL / CHECK per task). Then `sudo scripts/victus.sh V12` (redundant races), then V10, V13 and **V15** in a browser. V15 checks M5's fixes on real data: the agent-down banner, the process list on a real machine, race times in µs, the doctor summary line, phone widths.
-4. Fix what fails. Each task file says where a fix goes. Record the results under "Victus results" in `state/victus.md`, then commit the results folder and the fixes, and push.
+4. Fix what fails. Each task file says where a fix goes. Record and push the results of every run as in "MANDATORY" above, before you fix anything.
 
 What changed since your last look: each machine writes only its own log (`state/victus.md` is yours; never edit `state/mac.md`); every task is a file in `victus/tasks/`; `make bpf-check` keeps your clang's `.o` out of git; `doctor` has new `pmu`, `cycles` and `kallsyms` checks and ends with a `summary:` line; `ecobpf version` names the build; `/api/v1/endpoints` gives joules per endpoint (V14). Details: `state/mac.md` → M4 and M5.
 
@@ -93,7 +115,7 @@ make build && sudo bin/ecobpf doctor
 
 1. `make check` passes.
 2. Verify on the real hardware: the task's or session's own commands, with the real sampler (`-event auto` must pick `cycles`) and real RAPL. Never use `-mock-watts` here.
-3. Update `state/victus.md` (only that file): add a Done entry that names the machine (`**V5 (2026-12-20, Victus):**`), record the key numbers under "Victus results" (they are evidence for the paper), tick the task, clear "In progress" and "Files held", and set "Next session". New decisions go to `state/decisions.md`, new backlog lines to the end of `state/backlog.md`. Commit the run's `victus/results/` folder with it.
+3. Update `state/victus.md` (only that file): add a Done entry that names the machine (`**V5 (2026-12-20, Victus):**`), check that every run of the session is recorded and pushed as in "MANDATORY" above (the numbers are evidence for the paper), tick the task, clear "In progress" and "Files held", and set "Next session". New decisions go to `state/decisions.md`, new backlog lines to the end of `state/backlog.md`.
 4. Commit `S<n>: <summary>` or `V<n>: <summary>`, then push. If the push is rejected: `git pull --rebase`, run `make check` again, then push. The handoff files can't conflict (each machine writes its own; decisions and backlog merge with `union`); a conflict anywhere else means both machines touched the same file, which the claims should have prevented: keep both changes and say so in your Done entry.
 
 ## 4. Victus tasks
@@ -108,13 +130,13 @@ sudo scripts/victus.sh                     # all tasks but V12 (~12 min)
 sudo scripts/victus.sh V12                 # the six energy-redundant races (~6 min)
 sudo scripts/victus.sh V4 V5               # or any subset
 ```
-It never uses `-mock-watts`, saves every command's output under `victus/results/<UTC time>-<commit>/` (with `summary.md`), backs up and restores root's `config.json`, and writes the calibration (V3) where the agent reads it. PASS means the automatic criteria hold; CHECK means a person must look (perf output, screenshots); FAIL names the criterion that broke. Then open the failing task's file and work through it. Record the results in `state/victus.md` and commit the run's folder with them.
+It never uses `-mock-watts`, saves every command's output under `victus/results/<UTC time>-<commit>/` (with `summary.md`), backs up and restores root's `config.json`, and writes the calibration (V3) where the agent reads it. PASS means the automatic criteria hold; CHECK means a person must look (perf output, screenshots); FAIL names the criterion that broke. Then open the failing task's file and work through it. Then do what "MANDATORY" at the top says, right after the run.
 
 V30 (the dashboard, instead of V10 and V13) and V15 need a browser (on the Victus, or over `ssh -L 7070:127.0.0.1:7070 -L 8080:127.0.0.1:8080 victus`).
 
 ## 5. Fixing on the Victus
 
-1. Reproduce the failure, and save the exact command and output under `/tmp`.
+1. Record and push the failed run first ("MANDATORY" at the top). Then reproduce the failure, and save the exact command and output in the same folder.
 2. Where you can, write a test that fails without the fix: a fake sysfs tree, scripted RAPL, `sampler.Mock`, or a privileged Linux-only test. The Mac and CI must keep passing.
 3. Fix it. If `internal/bpf/sampler.bpf.c` changed, run `make generate` and commit the regenerated Go bindings and `.o`.
 4. `make check`, then run the task's commands again on the hardware with no mock watts.
