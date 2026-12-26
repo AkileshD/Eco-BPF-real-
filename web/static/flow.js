@@ -87,6 +87,22 @@
     return out;
   }
 
+  // to is the page that says more about a piece of the flow. program is the one that the piece
+  // belongs to; without it, the piece is a program itself. link makes the address (app.js).
+  function to(link, x, program) {
+    const here = program ? { comm: program.comm, service: program.service, pid: null } : {};
+    const all = function (more) { return Object.assign({}, here, more); };
+    switch (x.kind) {
+      case "program": return link("now", { comm: x.comm, service: x.service, pid: null });
+      case "request": return link("now", all({ step: x.name }));
+      case "outside": return link("outside", here);
+      case "other": return program ? link("outside", here) : null;
+      case "function": return x.name.startsWith("[") ? link("stacks", here) : link("function", all({ fn: x.name }));
+      case "rest": return x.of.kind === "program" ? link("functions", here) : link("function", all({ fn: x.of.name }));
+      default: return program ? link("functions", here) : link("programs", { comm: null, service: null, pid: null }); // a few small ones
+    }
+  }
+
   // group puts everything that is less than min watts into one entry, with an honest sum.
   function group(list, min) {
     const big = [], small = [];
@@ -390,7 +406,7 @@
       curve: { times: times, idle_w: intervals.map(function (iv) { return iv.idle_j / (iv.interval_ms / 1000); }) } };
   }
 
-  const F = { eventsOf, highest, programsOf, sum, secondsOf, steady, read, settle, pieces, leaves, group, subject, callsOf, calls, stackBoxes, smooth, into, change, started, parts, compare };
+  const F = { eventsOf, highest, programsOf, sum, secondsOf, steady, read, settle, pieces, leaves, group, to, subject, callsOf, calls, stackBoxes, smooth, into, change, started, parts, compare };
   if (typeof module !== "undefined" && module.exports) module.exports = F;
   else root.EcoFlow = F;
 })(typeof window !== "undefined" ? window : globalThis);

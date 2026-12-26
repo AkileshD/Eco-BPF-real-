@@ -89,12 +89,15 @@
     label(x, y, w, height, o) {
       const tall = height > 46, left = o.left === undefined ? 12 : o.left;
       let size = height < 17 ? Math.max(10.5, 0.92 * height) : o.size || 15;
-      const need = widthOf(o.name, size, o.on) + (o.value ? widthOf(o.value, size, o.on) + 0.7 * size : 0), room = w - left - (o.right === undefined ? 12 : o.right);
+      const name = widthOf(o.name, size, o.on), room = w - left - (o.right === undefined ? 12 : o.right);
+      let need = name + (o.value ? widthOf(o.value, size, o.on) + 0.7 * size : 0);
+      const two = tall && o.value && need > 1.15 * room; // a long name gets the line for itself, the value goes below
+      if (two) need = name;
       if (need > room) size = Math.max(10.5, size * room / need);
-      const cls = ["band", tall ? "tall" : "", o.on ? "on" : "", o.few ? "few" : "", o.ink || "", o.cls || ""].filter(Boolean).join(" ");
+      const cls = ["band", tall ? "tall" : "", two ? "two" : "", o.on ? "on" : "", o.few ? "few" : "", o.ink || "", o.cls || ""].filter(Boolean).join(" ");
       this.texts.push(h_(o, { key: o.key, class: cls, title: o.title, href: o.href, onclick: o.onclick,
         style: "left:" + px(x) + "px;top:" + px(y) + "px;width:" + px(w) + "px;height:" + px(height) + "px;padding-left:" + left + "px;padding-right:" + (o.right === undefined ? 12 : o.right) + "px" + (size !== 15 ? ";font-size:" + px(size) + "px" : "") },
-      [h("span", { class: "n" }, h("span", null, o.name), o.value ? h("b", null, o.value) : null), o.note && height > 74 ? h("small", null, o.note) : null]));
+      [h("span", { class: "n" }, h("span", null, o.name), o.value ? h("b", null, o.value) : null), o.note && height > (two ? 94 : 74) ? h("small", null, o.note) : null]));
       return this;
     }
 

@@ -92,7 +92,8 @@
   function sized(w, height, d) {
     const total = d.flow.total, bottom = height - 58, high = d.curve ? Math.max.apply(null, F.smooth(d.curve.total)) : 0;
     const K = Math.max(0.55 * (bottom - 36) / total, Math.min((bottom - 36) / total, (bottom - 4) / high)), top = bottom - total * K;
-    const x0 = Math.round(w * (w < 960 ? 0.16 : 0.347)), rib = clamp(0.028 * w, 20, 48), names = clamp(0.145 * w, 118, 270);
+    // On a small window the past gets less room, so that the names keep theirs.
+    const x0 = Math.round(w * clamp(0.16 + 0.187 * (w - 900) / 540, 0.16, 0.347)), rib = clamp(0.028 * w, 20, 48), names = clamp(0.145 * w, 118, 270);
     return { top: top, bottom: bottom, K: K, x0: x0, rib: rib, gap: 9, names: names, col: (w - x0 - 3 * rib - 26 - 12 - names - 32) / 3 };
   }
 
@@ -108,7 +109,7 @@
     if (flow.unsplit > 0.005 * flow.total) others.push({ kind: "other", name: "No samples", w: flow.unsplit });
     if (s) y += s.program.w * K;
     for (const p of others) {
-      P.band(g.x0, y + 1, g.col, p.w * K - 2, "p1", about(p, { key: "p" + p.name }));
+      P.band(g.x0, y + 1, g.col, p.w * K - 2, "p1", about(p, { key: "p" + p.name, href: v.to(p) }));
       y += p.w * K;
     }
     P.band(g.x0, y, g.col, flow.idle * K, "p3", { name: "Idle", value: W.watts(flow.idle), note: "What this processor uses when nothing runs", href: v.link("sure"), title: "Idle: known from ecobpf calibrate or -idle-watts", key: "idle" });

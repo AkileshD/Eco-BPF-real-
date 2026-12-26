@@ -47,7 +47,7 @@ function know(hash, health, oc, width, files) {
   return { route: r, hash: hash, past: past, iso: iso, health: health, oc: oc, ocURL: "http://127.0.0.1:8080", mock: health.source === "mock", phone: width < 720, long: Math.min(300000, health.keep * health.interval_ms),
     window: past ? "from=" + iso(past.from) + "&to=" + iso(past.to) : "window=10s",
     filter: (r.pid ? "&pid=" + r.pid : "") + (r.comm ? "&comm=" + encodeURIComponent(r.comm) : "") + (r.service ? "&service=" + encodeURIComponent(r.service) : ""),
-    memory: {}, link: link, to: (x, p) => link("function", { fn: x.name, comm: p && p.comm }), redraw: nothing, save: nothing, saved: (key) => (files && files[key]) || "", refresh: nothing, go: nothing,
+    memory: {}, link: link, to: (x, p) => F.to(link, x, p), redraw: nothing, save: nothing, saved: (key) => (files && files[key]) || "", refresh: nothing, go: nothing,
     swaps: () => L.swaps(oc), raceOf: (fn) => L.raceOf(oc, fn), slide: nothing, setOnCampus: nothing };
 }
 

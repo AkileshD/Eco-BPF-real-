@@ -63,4 +63,4 @@ Both machines append here: one line per item, `- (from <session>) <what>. Plugs 
 - (from S36) `ecobpf odd` looks at whole programs. A miner inside a known program (a bad library in a Node.js server, for example) is not found. Comparing the functions of each program over time could find it, but every update of the program would be a false alarm.
 - (from S37) `scripts/blame.py` knows only On Campus. Two flags, one with the command that builds and starts a version and one with the load, would make it work for any server.
 - (from S47) Names for people ("On Campus", "Optimized") come only from On Campus's `status.json`. In other servers, requests are named after their Go handler. A small name file per server could plug into `web/static/words.js`.
-- (from S47) On tablets, long function names are cut off in the first picture. Turning it by 90 degrees, as on phones, could help.
+- (from S47) On tablets (768 px), a few long names of small functions are cut off in the first picture. Turning it by 90 degrees, as on phones, could help.

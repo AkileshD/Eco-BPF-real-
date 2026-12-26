@@ -5,7 +5,7 @@
 // v is what they may know about the rest of the dashboard (see view below).
 (function () {
   "use strict";
-  const L = EcoLogic, W = EcoWords, h = EcoView.h, patch = EcoView.patch, pages = EcoPages;
+  const L = EcoLogic, F = EcoFlow, W = EcoWords, h = EcoView.h, patch = EcoView.patch, pages = EcoPages;
   const API = "/api/v1";
   const ABOUT = ["function", "whatif", "outside"]; // these are about one program, that is no filter
   const PHONE = 720; // below this width everything is in one column
@@ -125,7 +125,7 @@
       window: past ? "from=" + iso(past.from) + "&to=" + iso(past.to) : "window=10s",
       filter: (r.pid ? "&pid=" + r.pid : "") + (r.comm ? "&comm=" + encodeURIComponent(r.comm) : "") + (r.service ? "&service=" + encodeURIComponent(r.service) : ""),
       memory: state.memory[r.page] = state.memory[r.page] || {},
-      link: link, to: to, redraw: draw, save: save, saved: saved,
+      link: link, to: function (x, program) { return F.to(link, x, program); }, redraw: draw, save: save, saved: saved,
       refresh: function () {
         state.due = 0;
         tick();
@@ -148,21 +148,6 @@
   function link(page, params) {
     const r = state.route, filter = ABOUT.includes(r.page) ? {} : { comm: r.comm, service: r.service, pid: r.pid };
     return L.makeHash(page, Object.assign(filter, { at: r.at }, params));
-  }
-
-  // to is the page that says more about a piece of the energy flow.
-  function to(x, program) {
-    const here = program ? { comm: program.comm, service: program.service, pid: null } : {};
-    const all = function (more) { return Object.assign({}, here, more); };
-    switch (x.kind) {
-      case "program": return link("now", { comm: x.comm, service: x.service, pid: null });
-      case "request": return link("now", all({ step: x.name }));
-      case "outside": return link("outside", here);
-      case "other": return program ? link("outside", here) : null;
-      case "function": return x.name.startsWith("[") ? link("stacks", here) : link("function", all({ fn: x.name }));
-      case "rest": return x.of.kind === "program" ? link("functions", here) : link("function", all({ fn: x.of.name }));
-      default: return link("functions", here);
-    }
   }
 
   // --- Drawing ---

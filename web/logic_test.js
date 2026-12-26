@@ -200,6 +200,16 @@ test("the subject of a page", () => {
   assert.equal(F.subject(two, null, null).fn.name, "build");
 });
 
+test("where a piece of the flow leads to", () => {
+  const shop = { kind: "program", comm: "shop", service: "shop.service" }, at = (x, program) => F.to(L.makeHash, x, program);
+  assert.equal(at(shop), L.makeHash("now", { comm: "shop", service: "shop.service" }));
+  assert.equal(at({ kind: "few", few: 5 }), "#programs"); // five programs
+  assert.equal(at({ kind: "few", few: 2 }, shop), L.makeHash("functions", { comm: "shop", service: "shop.service" })); // two requests of one program
+  assert.equal(at({ kind: "other" }), null);
+  assert.equal(at({ kind: "function", name: "a/b.f" }, shop), L.makeHash("function", { comm: "shop", service: "shop.service", fn: "a/b.f" }));
+  assert.equal(at({ kind: "function", name: "[kernel]" }, shop), L.makeHash("stacks", { comm: "shop", service: "shop.service" }));
+});
+
 test("calls and boxes", () => {
   const top = F.callsOf(STACKS, "a", 2);
   assert.deepEqual([top.w, top.self], [3, 1]);
@@ -356,12 +366,15 @@ test("a picture", () => {
   const { Picture, widthOf } = D, P = new Picture(200, 100);
   P.rect(0, 0, 10, 20, "p1").rect(10, 0, 10, 20, "p1").rect(0, 0, 0, 5, "p2");
   assert.equal(P.shapes.length, 1, "one shape for one colour, none for nothing");
-  P.band(20, 0, 100, 80, "mark", { name: "search.rank", value: "5.7", note: "a note" }).band(20, 80, 100, 5, "p1", { name: "low" });
+  P.band(20, 0, 160, 80, "mark", { name: "search.rank", value: "5.7", note: "a note" }).band(20, 80, 100, 5, "p1", { name: "low" });
   assert.equal(P.texts.length, 1, "too low for a name");
   assert.match(P.texts[0].attrs.class, /onmark/);
   assert.equal(P.texts[0].kids[1].tag, "small");
   P.label(0, 0, 60, 40, { name: "a name that is far too long for this", value: "1" });
   assert.match(P.texts[1].attrs.style, /font-size:10\.5px/);
+  P.label(0, 0, 120, 60, { name: "search.rankNaive", value: "5.7" }).label(0, 0, 120, 40, { name: "search.rankNaive", value: "5.7" });
+  assert.match(P.texts[2].attrs.class, /two/, "the value goes below a long name");
+  assert.doesNotMatch(P.texts[3].attrs.class, /two/, "too low for two lines");
   assert.ok(widthOf("mm", 10) > 0);
   assert.equal(P.node({ title: "t" }).kids[0].tag, "svg");
 });

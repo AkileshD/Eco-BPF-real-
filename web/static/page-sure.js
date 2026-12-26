@@ -27,7 +27,7 @@
           return [h("div", { class: "steps" }, line("p2", v.mock ? "Made up (mock)" : "Read from the processor", total, readNote(v)), line("p3", "Idle", W.watts(f.idle), idleNote(hl)), line("p2", "Everything that runs", W.watts(f.active), leftNote(f)),
             main ? line("mark", W.step(main, v.oc), "about " + W.watts(main.w), shareNote(main.w, f)) : null), facts, more];
         }
-        const right = w - 330, rib = clamp(0.072 * w, 60, 130), col = (right - 32 - 2 * rib) / 3, xb = 32 + col + rib, xc = xb + col + rib, top = 26, gap = 14, K = Math.min(420, height - 280) / f.total, P = new Picture(right + 6, top + f.total * K + gap + 34);
+        const right = w - 330, rib = clamp(0.14 * w - 98, 40, 130), col = (right - 32 - 2 * rib) / 3, xb = 32 + col + rib, xc = xb + col + rib, top = 26, gap = 14, K = Math.min(420, height - 280) / f.total, P = new Picture(right + 6, top + f.total * K + gap + 34);
         const own = main ? main.w * K : 0, aH = f.active * K, yi = top + aH + gap, rest = aH - own, yo = top + own + gap;
         P.text(32, 0, "read").text(xb, 0, "read, minus idle").text(xc, 0, "estimated from samples");
         P.band(32, top, col, f.total * K, "p2", { name: v.mock ? "Made up (mock)" : "Read from the processor", value: total, on: true, note: readNote(v), key: "read" });

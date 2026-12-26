@@ -80,6 +80,8 @@ h1 { font-size: 40px; line-height: 1.12; font-weight: 600; letter-spacing: -0.02
 .band .n span { overflow: hidden; text-overflow: ellipsis; }
 .band .n b { font-weight: 500; font-variant-numeric: tabular-nums; }
 .band.tall .n { height: 22px; margin-top: 10px; }
+.band.two .n { height: auto; flex-direction: column; align-items: flex-start; gap: 2px; line-height: 1.25; }
+.band.two .n span { max-width: 100%; }
 .band.on, .band.on b { font-weight: 600; }
 .band.few { color: var(--dim); }
 .band.onmark { color: var(--onmark); } .band.onburn { color: var(--onburn); }
