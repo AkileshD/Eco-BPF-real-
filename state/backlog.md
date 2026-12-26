@@ -55,9 +55,9 @@ Both machines append here: one line per item, `- (from <session>) <what>. Plugs 
 - (from S28) A saved minute's summary lists its 10 biggest functions. One that rose but stayed out of that list can't be named as a spike's cause. Plugs into `internal/export` (`historyTop`).
 - (from S29) Drop frames that point to no code. Redis on Ubuntu 22.04 has no frame pointers, so the "callers" in its stacks are garbage. Plugs into `internal/symbol`.
 - (from S29) Name signal frames (the kernel's return from a signal handler) instead of showing `[unknown]`. Plugs into `internal/symbol`.
-- (from S29) The agent could say which files lack names, with the command that gets them, as V23's check does. Plugs into `ecobpf doctor` or `/health` (a new key).
+- ~~(from S29) The agent could say which files lack names, with the command that gets them, as V23's check does.~~ Done on 2026-12-26 in `ecobpf energy`.
 - (from S29) Fedora keeps a small table of names inside its programs (`.gnu_debugdata`). It is packed with xz, which needs a dependency (ask first). Plugs into `internal/symbol`.
 - (from S39) Lab mode runs On Campus with its default versions, so a patch to `rank_cached.go` changes nothing there. A flag could pick the versions first, through the Staff Room's API. Plugs into `internal/lab`.
-- (from S39) Lab mode runs each copy once. Several rounds in the order A B B A, with the spread between them, would show which small differences count. S40 needs that too. Plugs into `internal/lab` (`Race`).
+- ~~(from S39) Lab mode runs each copy once. Several rounds in the order A B B A, with the spread between them, would show which small differences count. S40 needs that too.~~ Done on 2026-12-26 (`ecobpf-lab -runs`).
 - (from S30) A container that is renamed while it runs keeps its old name in EcoBPF until the agent restarts. Plugs into `internal/service`.
 - (from S36) `ecobpf odd` looks at whole programs. A miner inside a known program (a bad library in a Node.js server, for example) is not found. Comparing the functions of each program over time could find it, but every update of the program would be a false alarm.

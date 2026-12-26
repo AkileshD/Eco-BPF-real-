@@ -333,3 +333,6 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - **Not done: the false alarms over 3 days.** That needs a machine that somebody uses for 3 days. V28 counts them.
   - 3 days of history are read in 0.3 s (4,320 made-up minutes on the Mac).
   - No new dependency, no eBPF change, no dashboard code.
+- **Small follow-ups (2026-12-26, Mac)**, two items of the backlog:
+  - Lab mode (S39) can run each copy several times: `ecobpf-lab -runs 5 fix.patch`, in the order original, patched, patched, original. It then says whether the difference can be chance. `-json` lists all runs (`runs`); `original` and `patched` are the middle ones. Cloud, **mock watts**, five runs each on Ubuntu 22.04 and 24.04 (run 51934109354): with S39's good patch a request needed 91.9 and 94.5% fewer joules, and every run was below every run of the original. A patch that saves nothing came out 4.2 and 3.4% higher, and lab mode said that this can be chance.
+  - If at least 5% of the energy is in installed programs without function names, `ecobpf energy` says once which command gets them (`scripts/debugfiles.sh`, S29).

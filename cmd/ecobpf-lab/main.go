@@ -47,7 +47,8 @@ func run(ctx context.Context, args []string, uid int, stdout, stderr io.Writer) 
 	users := fl.Int("users", 8, "fake students at the same time")
 	students := fl.Int("students", load.DefaultStudents, "students in the database")
 	settle := fl.Duration("settle", 3*time.Second, "load before counting starts")
-	length := fl.Duration("run", 20*time.Second, "how long each copy is counted")
+	length := fl.Duration("run", 20*time.Second, "how long each run of a copy is counted")
+	runs := fl.Int("runs", 1, "how often each copy runs. 5 can tell a small difference from chance")
 	asJSON := fl.Bool("json", false, "print JSON")
 	if err := fl.Parse(args); err != nil {
 		return 2
@@ -57,8 +58,8 @@ func run(ctx context.Context, args []string, uid int, stdout, stderr io.Writer) 
 	case err != nil:
 	case fl.NArg() != 1:
 		err = errors.New("want one patch file")
-	case *rate <= 0 || *users < 1 || *students < 1 || *settle < 0 || *length < time.Second:
-		err = errors.New("-rate, -users and -students must be above 0, and -run at least 1s")
+	case *rate <= 0 || *users < 1 || *students < 1 || *runs < 1 || *settle < 0 || *length < time.Second:
+		err = errors.New("-rate, -users, -students and -runs must be above 0, and -run at least 1s")
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "ecobpf-lab:", err)
@@ -69,7 +70,7 @@ func run(ctx context.Context, args []string, uid int, stdout, stderr io.Writer) 
 		return 2
 	}
 	say := func(s string) { fmt.Fprintln(stderr, "# "+s) }
-	race := lab.Race{Agent: api.NewClient(strings.TrimSuffix(*agent, "/")), Settle: *settle, Run: *length, Progress: say,
+	race := lab.Race{Agent: api.NewClient(strings.TrimSuffix(*agent, "/")), Settle: *settle, Run: *length, Runs: *runs, Progress: say,
 		Load: load.Config{Users: *users, Mix: mix, Rate: *rate, Students: *students, Seed: 1}}
 	res, err := try(ctx, race, *src, fl.Arg(0), say)
 	if err != nil {
@@ -139,7 +140,22 @@ func printResult(w io.Writer, r lab.Result) {
 	if saving < 0 {
 		word, saving = "MORE", -saving
 	}
-	fmt.Fprintf(w, "\nWith the patch, a request needs %.1f%% %s joules. Each copy ran once: repeat it before you trust a small difference.\n", saving, word)
+	fmt.Fprintf(w, "\nWith the patch, a request needs %.1f%% %s joules.", saving, word)
+	switch n := len(r.Runs.Original); n {
+	case 0, 1:
+		fmt.Fprintln(w, " Each copy ran once: run it with -runs 5 before you trust a small difference.")
+	default:
+		lowO, highO := lab.Spread(r.Runs.Original)
+		lowP, highP := lab.Spread(r.Runs.Patched)
+		fmt.Fprintf(w, " That is the middle one of %d runs. They needed %.2f to %.2f mJ with the original, and %.2f to %.2f mJ with the patch.\n", n, 1000*lowO, 1000*highO, 1000*lowP, 1000*highP)
+		if clear, known := r.Runs.Clear(); clear {
+			fmt.Fprintln(w, "Every run of one copy is above every run of the other, so this is more than chance.")
+		} else if known {
+			fmt.Fprintln(w, "The two overlap, so this can be chance.")
+		} else {
+			fmt.Fprintln(w, "That is too few runs to tell it from chance: use -runs 5.")
+		}
+	}
 	if r.Source == "mock" {
 		fmt.Fprintln(w, "Note: the energy source is mock (-mock-watts). These are not real joules.")
 	}

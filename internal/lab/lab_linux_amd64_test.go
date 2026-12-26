@@ -70,7 +70,7 @@ func TestLab(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	race := Race{Agent: agent(t), Settle: 200 * time.Millisecond, Run: 2 * time.Second, Progress: func(s string) { t.Log(s) },
+	race := Race{Agent: agent(t), Settle: 200 * time.Millisecond, Run: 2 * time.Second, Runs: 2, Progress: func(s string) { t.Log(s) },
 		Load: load.Config{Users: 2, Rate: 20, Students: 100, Mix: load.Mix{Search: 1}, Seed: 1}}
 
 	t.Run("cases", func(t *testing.T) {
@@ -85,7 +85,7 @@ func TestLab(t *testing.T) {
 					t.Errorf("%+v", l)
 				}
 			}
-			if !r.Same || r.Source != "mock" {
+			if !r.Same || r.Source != "mock" || len(r.Runs.Original) != 2 || len(r.Runs.Patched) != 2 {
 				t.Errorf("%+v", r)
 			}
 		})

@@ -32,6 +32,32 @@ func TestMean(t *testing.T) {
 	}
 }
 
+func TestRuns(t *testing.T) {
+	laps := func(js ...float64) (out []Lap) {
+		for i, j := range js {
+			out = append(out, Lap{JPerRequest: j, Requests: float64(i)})
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		original, patched []Lap
+		clear, known      bool
+	}{
+		{laps(5, 5.2, 4.9, 5.1), laps(4, 4.8, 4.2, 4.4), true, true},
+		{laps(4, 4.8, 4.2, 4.4), laps(5, 5.2, 4.9, 5.1), true, true}, // the patch is worse
+		{laps(5, 5.2, 4.9, 5.1), laps(4, 5, 4.2, 4.4), false, true},
+		{laps(5, 5.2, 4.9), laps(1, 1, 1), false, false},
+	} {
+		if clear, known := (Runs{tc.original, tc.patched}).Clear(); clear != tc.clear || known != tc.known {
+			t.Errorf("%v, %v: clear %v, known %v", tc.original, tc.patched, clear, known)
+		}
+	}
+	all := laps(5, 1, 4, 2, 3)
+	if m := middle(all); m.JPerRequest != 3 || m.Requests != 4 || all[0].JPerRequest != 5 {
+		t.Errorf("the middle one is %+v, and the runs are now %v", m, all)
+	}
+}
+
 func TestSaving(t *testing.T) {
 	r := Result{Original: Lap{JPerRequest: 0.4}, Patched: Lap{JPerRequest: 0.1}}
 	if got := r.Saving(); math.Abs(got-75) > 1e-9 {

@@ -5,7 +5,7 @@ It samples stacks with eBPF on the hardware CPU-cycles event and splits RAPL pac
 
 Every per-function number is an estimate, not a measurement.
 
-> Status (2026-12-16): every command, the `/api/v1` API, the dashboard and the On Campus demo work; tested on macOS with mock energy and in CI. Validation on real RAPL and PMU hardware (the Victus) is pending: `sudo scripts/victus.sh`. Plan: `PLAN.md`; shared state: `STATE.md`; each machine's log: `state/`.
+> Status (2026-12-26): everything below works and is tested in CI on Linux, with made-up ("mock") watts. No result from real RAPL and PMU hardware (the Victus) is in this repository yet: `sudo scripts/victus.sh`. Plan: `PLAN.md`; shared state: `STATE.md`; each machine's log: `state/`.
 
 ## Quickstart
 
@@ -207,7 +207,7 @@ updaterd: 14.2 W for 5h12m, since 2027-01-20 03:10, still running
 
 It lists a program that ran for at least 10 minutes and used at least 5% of the usual power, if it hardly ran before. More visitors for the same programs are not odd (`ecobpf history` shows those). A program is its name and its file, so a miner that calls itself `postgres` is still found. Numbers in the path may change, as they do with a new version.
 
-Some limits: your own new software is listed too. A miner that ran from the start looks normal, and one inside another program (a bad library, for example) is not found. It is no virus scanner.
+Some limits: your own new software is listed too. A miner that ran from the start looks normal. One inside another program is not found: a bad library, or a script, because every Python script is just `python3` here. It is no virus scanner.
 
 ## Try a fix first
 
@@ -219,7 +219,7 @@ git diff demo/app > fix.patch                      # or any patch file
 bin/ecobpf-lab -mix search=1 -rate 40 fix.patch    # needs a running agent, and no root
 ```
 
-It prints the estimated joules per request of both copies, and warns if the patched one answers a page differently.
+It prints the estimated joules per request of both copies, and warns if the patched one answers a page differently. For a small difference, add `-runs 5`: it runs each copy five times and says whether the difference can be chance.
 
 Nobody has checked the code in a patch, so both copies are built and run in a sandbox. They can't open network connections or other files, and they have limits on time and memory. A patch that never ends is stopped. The sandbox needs Linux 5.13 or newer on x86-64, with Landlock (Ubuntu 22.04 and 24.04 have it on). It is made for mistakes, not for an attacker: don't use it for a patch from someone you don't trust.
 

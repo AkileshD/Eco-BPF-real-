@@ -17,6 +17,7 @@ func TestRunRefuses(t *testing.T) {
 		{nil, 1000, "want one patch file"},
 		{[]string{"-mix", "swim=1", "x"}, 1000, "swim"},
 		{[]string{"-rate", "0", "x"}, 1000, "must be above 0"},
+		{[]string{"-runs", "0", "x"}, 1000, "must be above 0"},
 		{[]string{"x"}, 0, "run it as a normal user"},
 	} {
 		var out, errOut strings.Builder
@@ -33,6 +34,24 @@ func TestPrintResult(t *testing.T) {
 	printResult(&out, r)
 	for _, want := range []string{"changes demo/app/search/rank_naive.go.", "in the same way", "ESTIMATED", "200.00", "50.00", "needs 75.0% fewer joules", "not real joules"} {
 		if !strings.Contains(out.String(), want) {
+			t.Errorf("want %q in\n%s", want, out.String())
+		}
+	}
+	runs := func(js ...float64) (laps []lab.Lap) {
+		for _, j := range js {
+			laps = append(laps, lab.Lap{JPerRequest: j})
+		}
+		return laps
+	}
+	for want, r2 := range map[string]lab.Runs{
+		"200.00 to 220.00 mJ with the original, and 50.00 to 60.00 mJ with the patch.\nEvery run": {Original: runs(0.2, 0.22, 0.2, 0.21), Patched: runs(0.05, 0.05, 0.06, 0.05)},
+		"The two overlap, so this can be chance.":                                                 {Original: runs(0.2, 0.22, 0.2, 0.04), Patched: runs(0.05, 0.05, 0.06, 0.05)},
+		"middle one of 2 runs. They needed":                                                       {Original: runs(0.2, 0.22), Patched: runs(0.05, 0.05)},
+		"Each copy ran once: run it with -runs 5":                                                 {Original: runs(0.2), Patched: runs(0.05)},
+	} {
+		r.Runs = r2
+		out.Reset()
+		if printResult(&out, r); !strings.Contains(out.String(), want) {
 			t.Errorf("want %q in\n%s", want, out.String())
 		}
 	}

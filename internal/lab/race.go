@@ -1,9 +1,11 @@
 package lab
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/AkileshD/Eco-BPF-real-/demo/loadgen/load"
@@ -16,6 +18,7 @@ type Race struct {
 	Load     load.Config   // without its BaseURL
 	Settle   time.Duration // before counting starts
 	Run      time.Duration
+	Runs     int // of each copy, at least 1
 	Progress func(string)
 }
 
@@ -33,10 +36,48 @@ type Lap struct {
 type Result struct {
 	Changed  []string `json:"changed"`
 	Same     bool     `json:"same_answers"`
-	Differs  string   `json:"differs"` // the first page that does not match
-	Original Lap      `json:"original"`
+	Differs  string   `json:"differs"`  // the first page that does not match
+	Original Lap      `json:"original"` // its middle run, by joules per request
 	Patched  Lap      `json:"patched"`
+	Runs     Runs     `json:"runs"`
 	Source   string   `json:"source"` // of the watts; "mock" means that they are made up
+}
+
+// Runs are all runs of both copies, in the order they happened.
+type Runs struct {
+	Original []Lap `json:"original"`
+	Patched  []Lap `json:"patched"`
+}
+
+// enough is how many runs of each copy can show that a difference is no accident. With 4,
+// all runs of one copy are above all of the other by chance once in 35 times, with 5 once
+// in 126.
+const enough = 4
+
+// Clear reports whether the difference is more than chance: every run of one copy needed
+// more joules per request than any run of the other. known is false after too few runs.
+func (r Runs) Clear() (clear, known bool) {
+	if len(r.Original) < enough || len(r.Patched) < enough {
+		return false, false
+	}
+	lowO, highO := Spread(r.Original)
+	lowP, highP := Spread(r.Patched)
+	return highP < lowO || highO < lowP, true
+}
+
+// Spread is the lowest and the highest joules per request.
+func Spread(laps []Lap) (low, high float64) {
+	low, high = laps[0].JPerRequest, laps[0].JPerRequest
+	for _, l := range laps[1:] {
+		low, high = min(low, l.JPerRequest), max(high, l.JPerRequest)
+	}
+	return low, high
+}
+
+// middle is the run with the median joules per request.
+func middle(laps []Lap) Lap {
+	sorted := slices.SortedFunc(slices.Values(laps), func(a, b Lap) int { return cmp.Compare(a.JPerRequest, b.JPerRequest) })
+	return sorted[len(sorted)/2]
 }
 
 // Saving is how many percent fewer joules a request needs with the patch.
@@ -48,7 +89,7 @@ func (r Result) Saving() float64 {
 }
 
 // Compare runs both built copies, one after the other: first to look at their answers,
-// which already stops most bad patches, then under load.
+// which already stops most bad patches, then under load, Runs times.
 func (r Race) Compare(ctx context.Context, original, patched string) (Result, error) {
 	var res Result
 	h, err := r.Agent.Health(ctx)
@@ -58,8 +99,8 @@ func (r Race) Compare(ctx context.Context, original, patched string) (Result, er
 	res.Source = h.Source
 	copies := []struct {
 		name, program string
-		lap           *Lap
-	}{{"original", original, &res.Original}, {"patched", patched, &res.Patched}}
+		laps          *[]Lap
+	}{{"original", original, &res.Runs.Original}, {"patched", patched, &res.Runs.Patched}}
 	var answers [2][]string
 	for i, c := range copies {
 		r.Progress("looking at the answers of the " + c.name + " copy")
@@ -74,12 +115,19 @@ func (r Race) Compare(ctx context.Context, original, patched string) (Result, er
 			break
 		}
 	}
-	for _, c := range copies {
-		r.Progress(fmt.Sprintf("loading the %s copy for %v", c.name, r.Settle+r.Run))
-		if *c.lap, err = r.lap(ctx, c.program); err != nil {
-			return res, fmt.Errorf("the %s copy: %w", c.name, err)
+	for n := range r.Runs {
+		for _, c := range copies {
+			r.Progress(fmt.Sprintf("run %d of %d: loading the %s copy for %v", n+1, r.Runs, c.name, r.Settle+r.Run))
+			lap, err := r.lap(ctx, c.program)
+			if err != nil {
+				return res, fmt.Errorf("the %s copy: %w", c.name, err)
+			}
+			*c.laps = append(*c.laps, lap)
 		}
+		// Original, patched, patched, original: a computer that gets warmer is hard on both.
+		slices.Reverse(copies)
 	}
+	res.Original, res.Patched = middle(res.Runs.Original), middle(res.Runs.Patched)
 	return res, nil
 }
 
