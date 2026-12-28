@@ -34,6 +34,7 @@ func (t Target) Question(profile string) string {
 ` + t.Head + `
 - Use only what is shown here and Go's standard library.
 - Requests run at the same time: protect everything that they share, also when you only read it.
+- The database changes while the app runs, for example when a student checks in. The next request must show that.
 
 Answer in four steps:
 1. Say in one sentence what the function works out again for every request although it stays the same.

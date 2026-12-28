@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -42,8 +43,8 @@ func agent(t *testing.T) *api.Client {
 	return api.NewClient(srv.URL)
 }
 
-// The plan's check: a patch that never ends or uses the network is stopped, and a good
-// one gets its joules per request.
+// The plan's check: a patch that never ends, uses the network, shows old data or breaks when
+// several people come at once is stopped, and a good one gets its joules per request.
 func TestLab(t *testing.T) {
 	out, err := exec.Command("go", "env", "GOCACHE").Output()
 	if err != nil {
@@ -83,12 +84,16 @@ func TestLab(t *testing.T) {
 			}
 		})
 		for patch, want := range map[string]string{
-			"endless": "the patched copy: it gave no answer for /search?q=binary+trees within 10s",
-			"network": "the patched copy: it tried to open a network connection",
-			"broken":  "it does not build: exit status 1\n",
+			"endless": `the patched copy: it gave no answer for /search\?q=binary\+trees within 10s`,
+			"network": `the patched copy: it tried to open a network connection`,
+			"broken":  `it does not build: exit status 1\n`,
+			"crowd":   `the patched copy: it ended by itself: fatal error: concurrent map`,
 			"wrong":   "", // that is a result: the answers differ
+			// What a model wrote in S40: it keeps the attendance in memory for good. It has no lock
+			// either, but that is seldom seen.
+			"../../advisor/testdata/report.buildRowByRow": `the patched copy: (after a check-in, /reports/college still shows the old data|it ended by itself: fatal error: concurrent map)`,
 		} {
-			t.Run(patch, func(t *testing.T) {
+			t.Run(filepath.Base(patch), func(t *testing.T) {
 				t.Parallel()
 				_, patched, _ := copies(t, patch)
 				bad, err := Build(ctx, patched, cache)
@@ -97,8 +102,8 @@ func TestLab(t *testing.T) {
 					r, err = race.Compare(ctx, original, bad)
 				}
 				switch {
-				case want != "" && (err == nil || !strings.Contains(err.Error(), want)):
-					t.Errorf("%v, want %q", err, want)
+				case want != "" && (err == nil || !regexp.MustCompile(want).MatchString(err.Error())):
+					t.Errorf("%v, want %s", err, want)
 				case want == "" && (err != nil || r.Same || r.Differs != "/search?q=binary+trees"):
 					t.Errorf("%+v, %v", r, err)
 				}

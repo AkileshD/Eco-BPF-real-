@@ -123,7 +123,7 @@ func run(ctx context.Context, args []string, uid int, stdin io.Reader, stdout, s
 func printResult(w io.Writer, r lab.Result) {
 	fmt.Fprintf(w, "The patch changes %s.\n", strings.Join(r.Changed, ", "))
 	if r.Same {
-		fmt.Fprintln(w, "It answers the pages we compared in the same way.")
+		fmt.Fprintln(w, "It answers the pages we compared in the same way. After a check-in it shows the new data, like the original.")
 	} else {
 		fmt.Fprintf(w, "WARNING: it answers %s differently, so the numbers below don't compare the same work.\n", r.Differs)
 	}

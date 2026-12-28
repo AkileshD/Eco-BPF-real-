@@ -337,7 +337,17 @@ git diff demo/app > fix.patch                      # or any patch file
 bin/ecobpf-lab -mix search=1 -rate 40 fix.patch    # needs a running agent, and no root
 ```
 
-It prints the estimated joules per request of both copies, and warns if the patched one answers a page differently. For a small difference, add `-runs 5`: it runs each copy five times and says whether the difference can be chance.
+First it looks at 12 pages of both copies. It asks for all of them at once, for each one four times, because people do that too. Then a student checks in, and it looks again. It rejects a patch that:
+
+- still shows the old data after the check-in,
+- gives different answers to people who ask at the same time,
+- crashes, or needs more than 10 seconds for a page.
+
+A page that is different from the start can be what you want, so that is only a warning.
+
+Then it prints the estimated joules per request of both copies. For a small difference, add `-runs 5`: it runs each copy five times and says whether the difference can be chance.
+
+Read a patch yourself before you merge it. Twelve pages and one check-in don't show every mistake, and a missing lock shows itself only now and then.
 
 Nobody has checked the code in a patch, so both copies are built and run in a sandbox. They can't open network connections or other files, and they have limits on time and memory. A patch that never ends is stopped. The sandbox needs Linux 5.13 or newer on x86-64, with Landlock (Ubuntu 22.04 and 24.04 have it on). It is made for mistakes, not for an attacker: don't use it for a patch from someone you don't trust.
 
@@ -353,7 +363,7 @@ bin/ecobpf-lab -suggest search.rankNaive
 
 It uses [Ollama](https://ollama.com) and a model that you have already: `qwen2.5:7b`, or another one with `-model`. It downloads none. First it loads On Campus and looks at where the energy goes. Then it shows you the question for the model, and sends it after your yes. Nothing leaves the computer. The model takes about 5 GB of memory, and only while it answers.
 
-Lab mode then tries the patch out like any other. If it doesn't build, or answers a page differently, the model hears why and may try again (`-tries`). At the end you see the estimated joules per request before and after, also when the suggestion does not help. The patch is in `suggestion.patch`. Read it before you use it: a small model makes mistakes, and lab mode only looks at 12 pages. In our first test the patch halved the energy of the college report, but it kept the attendance in memory for good, so the report would have stayed old after the next check-in.
+Lab mode then tries the patch out like any other, and here a page that is different from the start is a mistake too. If the patch doesn't build or lab mode rejects it, the model hears why and may try again (`-tries`). At the end you see the estimated joules per request before and after, also when the suggestion does not help. The patch is in `suggestion.patch`. Read it before you use it, because a small model makes mistakes. Its first patch for the college report kept the attendance in memory for good, so the report stayed old after the next check-in. Lab mode rejects that one now.
 
 A Mac can ask the model but can't run lab mode. There it writes the patch, and you try it out on a Linux machine. Or let that machine ask the model on the Mac: log in with `ssh -R 11434:127.0.0.1:11434 …` and run the command above there.
 

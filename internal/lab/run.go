@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -107,11 +108,18 @@ func (p *Program) explain(err error) error {
 	if errors.Is(why, sandbox.ErrNetwork) {
 		return why
 	}
+	said := p.said.String()
+	if fatal.MatchString(said) {
+		return fmt.Errorf("it ended by itself: %s", crash(said))
+	}
 	if why == nil {
 		why = errors.New("exit status 0")
 	}
-	return fmt.Errorf("it ended by itself: %w\n%s", why, p.said)
+	return fmt.Errorf("it ended by itself: %w\n%s", why, said)
 }
+
+// course is one that the student s0001 takes, and checks in to.
+const course = "6"
 
 // pages are what both copies must answer in the same way: every kind of page, searches
 // that find much, little and nothing, and pages for students and for staff.
@@ -119,39 +127,89 @@ var pages = []struct{ user, path string }{
 	{"s0001", "/"}, {"s0001", "/search?q=binary+trees"}, {"s0001", "/search?q=examination+timetable"},
 	{"s0001", "/search?q=TCP+congestion"}, {"s0001", "/search?q=quiz"}, {"s0001", "/search?q=quantum+chromodynamics"},
 	{"s0001", "/search?q="}, {"s0001", "/attendance"},
-	{"teacher", "/reports"}, {"teacher", "/reports/college"}, {"teacher", "/reports/course/1"}, {"teacher", "/attendance/1"},
+	{"teacher", "/reports"}, {"teacher", "/reports/college"}, {"teacher", "/reports/course/" + course}, {"teacher", "/attendance/" + course},
 }
 
 // passwords of the accounts that every copy is filled with.
 var passwords = map[string]string{"s0001": "student", "teacher": "teacher"}
 
-// Answers returns what the program answers for each of the pages. A page that takes too
-// long is an error: the patch may never end.
-func (p *Program) Answers(ctx context.Context) ([]string, error) {
+// together is how many ask for the same page at the same time.
+const together = 4
+
+// Looks are the answers to all pages, before and after a student checked in.
+type Looks struct{ Before, After []string }
+
+// Answers looks at all pages, lets a student check in, and looks again. So a copy that keeps
+// old data in memory shows it. A page that takes too long is an error: the patch may never end.
+func (p *Program) Answers(ctx context.Context) (l Looks, err error) {
 	clients := map[string]*http.Client{}
 	for user, password := range passwords {
 		jar, _ := cookiejar.New(nil)
 		c := &http.Client{Jar: jar, Timeout: answerTimeout}
 		clients[user] = c
 		if _, err := p.ask(ctx, c, "/login", url.Values{"username": {user}, "password": {password}}); err != nil {
-			return nil, err
+			return l, err
 		}
 		// A wrong password must stay wrong: a login that checks nothing saves the most.
 		if got, err := p.ask(ctx, &http.Client{Timeout: answerTimeout}, "/login", url.Values{"username": {user}, "password": {"wrong"}}); err != nil {
-			return nil, err
+			return l, err
 		} else if strings.HasPrefix(got, "200 ") {
-			return nil, errors.New("it lets " + user + " in with a wrong password")
+			return l, errors.New("it lets " + user + " in with a wrong password")
 		}
 	}
-	var out []string
-	for _, page := range pages {
-		got, err := p.ask(ctx, clients[page.user], page.path, nil)
-		if err != nil {
-			return nil, err
+	if l.Before, err = p.look(ctx, clients); err != nil {
+		return l, err
+	}
+	if got, err := p.ask(ctx, clients["s0001"], "/attendance/checkin", url.Values{"course": {course}}); err != nil {
+		return l, err
+	} else if !strings.HasPrefix(got, "200 ") {
+		return l, errors.New("a student can't check in")
+	}
+	l.After, err = p.look(ctx, clients)
+	return l, err
+}
+
+// look asks for all pages at once, and for each one several times: people do that too, and code
+// that shares something between requests can mix them up. It returns one answer for each page.
+func (p *Program) look(ctx context.Context, clients map[string]*http.Client) ([]string, error) {
+	answers, errs := make([][together]string, len(pages)), make([][together]error, len(pages))
+	var all sync.WaitGroup
+	for i, page := range pages {
+		for n := range together {
+			all.Go(func() { answers[i][n], errs[i][n] = p.ask(ctx, clients[page.user], page.path, nil) })
 		}
-		out = append(out, got)
+	}
+	all.Wait()
+	out := make([]string, len(pages))
+	for i, page := range pages {
+		out[i] = answers[i][0]
+		for n := range together {
+			if errs[i][n] != nil {
+				return nil, errs[i][n]
+			}
+			if answers[i][n] != out[i] {
+				return nil, fmt.Errorf("it gives different answers for %s when several people ask at the same time", page.path)
+			}
+		}
 	}
 	return out, nil
+}
+
+// against compares the original's answers with those of the patched copy. differs is the first
+// page that is different from the start, which can be meant. An error is a page that does not
+// follow the data, which nobody wants.
+func (l Looks) against(patched Looks) (differs string, err error) {
+	for i, page := range pages {
+		switch {
+		case l.Before[i] != l.After[i] && patched.Before[i] == patched.After[i]:
+			return "", fmt.Errorf("after a check-in, %s still shows the old data", page.path)
+		case l.Before[i] == patched.Before[i] && l.After[i] != patched.After[i]:
+			return "", fmt.Errorf("after a check-in, it answers %s differently from the original", page.path)
+		case l.Before[i] != patched.Before[i] && differs == "":
+			differs = page.path
+		}
+	}
+	return differs, nil
 }
 
 // ask gets a page, or posts a form, and returns the status and the body.
@@ -181,14 +239,25 @@ func (p *Program) ask(ctx context.Context, c *http.Client, path string, form url
 	if slow, ok := err.(net.Error); ok && slow.Timeout() {
 		return "", p.explain(fmt.Errorf("it gave no answer for %s within %v", path, answerTimeout))
 	}
-	return "", p.explain(fmt.Errorf("it broke off the answer for %s: %s", path, crash(p.said.String())))
+	why := crash(p.said.String())
+	if why == "" {
+		why = "it did not say why"
+	}
+	return "", p.explain(fmt.Errorf("it broke off the answer for %s: %s", path, why))
 }
 
-// crash is what Go says when it stops a request: the reason, and the places in On Campus.
+// fatal is how Go starts to say why it ends the whole program.
+var fatal = regexp.MustCompile(`(?m)^(fatal error|panic): `)
+
+// crash is what Go says when it stops a request or the program: the reason, and the places in
+// On Campus. It is empty if there was no crash.
 func crash(said string) string {
 	i := strings.LastIndex(said, "panic serving")
+	if at := fatal.FindStringIndex(said); at != nil {
+		i = at[0]
+	}
 	if i < 0 {
-		return "it did not say why"
+		return ""
 	}
 	lines := strings.Split(said[i:], "\n")
 	out := lines[:1]
@@ -200,7 +269,8 @@ func crash(said string) string {
 	return strings.Join(out, "\n")
 }
 
-// tail keeps the end of what a program says.
+// tail keeps the end of what a program says, or the start of its crash: Go gives the reason
+// first, and then lists everything that was going on.
 type tail struct {
 	mu   sync.Mutex
 	text []byte
@@ -210,7 +280,11 @@ func (t *tail) Write(b []byte) (int, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.text = append(t.text, b...)
-	t.text = t.text[max(0, len(t.text)-4096):]
+	if at := fatal.FindIndex(t.text); at != nil {
+		t.text = t.text[at[0]:min(len(t.text), at[0]+4096)]
+	} else {
+		t.text = t.text[max(0, len(t.text)-4096):]
+	}
 	return len(b), nil
 }
 

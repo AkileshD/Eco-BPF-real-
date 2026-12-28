@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S40 follow-up: lab mode catches a fix that shows old data (last line of `state/backlog.md`). After it: S35 if the owner says yes, and a mockup of pages and sites for the dashboard.
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: a mockup of pages and sites for the dashboard, with the data of `/api/v1/requests` (S34). It is drawn outside the repository. Nothing in `web/` is built before the owner's OK. S35 waits for the owner's yes.
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/lab/`, `cmd/ecobpf-lab/`
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `web/`
 
 **Next session (Mac):** nothing on the road is left for the Mac without an answer from the owner (PLAN.md → "Waiting for the owner"): S35 (the X-ray) now that request tags work, pages and sites in the dashboard (needs a mockup), the font of S47, a public release, and a first real pull request to try S38. Until then: bugs, and lines from `state/backlog.md`.
 
@@ -27,8 +27,8 @@
 16. **V30 (new, from S47):** the new dashboard on real joules: `sudo env "PATH=$PATH" scripts/victus.sh V30` (about 2 minutes), then look at it in a browser and on the projector (11 steps in the task file). It replaces V10, V13, steps 2 to 5 and 7 of V15 and the `#processes` step of V14, because those pages are gone.
 17. **V31 (new, from S48):** is the ± right? `sudo scripts/victus.sh V31` (about 2.5 minutes). The kernel part changed too (it also counts samples), so run V4, V5 and P4 of V16 again: the task file says how.
 18. **V32 (new, from S34):** energy per site and page of a real Caddy: `sudo scripts/victus.sh V32` (about 2 minutes, needs `caddy`). It also says what a probe costs per request, which the paper needs. The kernel part has a new field in its key: V4 and V5 again, once for V31 and V32.
-19. **V33 (new, from S40):** a model suggests a fix, on real joules (about 15 minutes, by hand; the task file has the commands). The model stays on the Mac.
-19. **Every run counts only when its results are in `victus/results/`, committed and pushed** (VICTUS.md, "MANDATORY" at the top).
+19. **V33 (new, from S40):** a model suggests a fix, on real joules (about 15 minutes, by hand; the task file has the commands). The model stays on the Mac. **Without the Mac, skip the task file's other way** (the patch `report.buildRowByRow.patch`): lab mode rejects that patch since 2026-12-28, on purpose, because it shows old data.
+20. **Every run counts only when its results are in `victus/results/`, committed and pushed** (VICTUS.md, "MANDATORY" at the top).
 
 The tasks themselves: `scripts/victus.sh` does V1–V9, V11, V12 and V14 in one go (VICTUS.md §0 and §4). V30 (instead of V10 and V13) and V15 need a browser. V16 (every number the paper needs, 5 repetitions each) runs after V3, V5, V6, V9, V12 and V14 pass. It changes no code; the paper is changed to match the numbers, never the reverse.
 
@@ -409,3 +409,12 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - **Checked:** the whole loop in the cloud with a made-up model that gives four answers (no code, code that doesn't build, wrong results, a good one): each problem goes back to the model, and the good one gets its joules, **mock watts**.
   - **With the real model** (cloud, run 51978619030, one run each, **mock watts**): for `report.buildRowByRow` the first answer built and answered all 12 pages the same, and a request went from 3467 to 1676 mJ (52% fewer). The patch is in `internal/advisor/testdata/`. For `search.rankNaive` no patch has worked yet. On the Mac it was asked for that one nine times while the question got better (nothing raced there). By now it names the right cause, that the index has the counts already, but no answer was usable: four were wrong when read, one left the function out, four did not build. **Not tried with a real model:** the last changes (an error now shows its line of code, and a little chance after a mistake), because the cloud run with them was stopped.
   - **That patch must not be used,** which only a person who reads it can see: it keeps the attendance in memory for good, so a report stays old after the next check-in, and two requests at the same time can crash it. Lab mode doesn't notice, because it never changes data between two looks (backlog).
+
+- **After S40 (2026-12-28, Mac):** lab mode rejects a patch that shows old data.
+  - **Done when** the model's patch `internal/advisor/testdata/report.buildRowByRow.patch` is rejected with the reason, and `internal/lab/testdata/good.patch` still passes. Both checked in the cloud (run 52285841746, Ubuntu 24.04 and 22.04). The good one passes with 346 → 180 mJ per request there, **mock watts**.
+  - **The model's patch, 20 more times** (run 52287113906): rejected every time, after about 3 seconds. 18 times "after a check-in, /reports/college still shows the old data", twice "it ended by itself: fatal error: concurrent map writes". It has both mistakes, and the second one shows itself only when two requests really meet.
+  - **How:** `lab.(*Program).Answers` asks for all 12 pages at once, for each one four times. Then a student checks in, and it asks again. A page that changes in the original but not in the patched copy shows old data.
+  - **It also rejects** a patch that gives different answers to people who ask at the same time. If the whole app crashes, you now see the reason and the place in the code. Before, you saw only the end of a long list.
+  - **A page that is different from the start** is still only a warning, and a mistake only for `-suggest`, as before.
+  - **What it can't find:** a missing lock when no two requests meet, other changes than a check-in, and pages that it doesn't look at. Three lines in the backlog.
+  - **The model now hears** that the database changes while the app runs, and that the next request must show it. A run with the real model is still going in the cloud.

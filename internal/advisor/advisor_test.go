@@ -51,7 +51,7 @@ func TestFind(t *testing.T) {
 
 func TestQuestion(t *testing.T) {
 	q := find(t, "search.rankNaive").Question("A request needs an estimated 90.0 mJ.")
-	for _, want := range []string{"search.rankNaive is a function", "estimated 90.0 mJ", "The file demo/app/search/rank_naive.go:\n\n```go\npackage search", "func Tokenize("} {
+	for _, want := range []string{"search.rankNaive is a function", "estimated 90.0 mJ", "The file demo/app/search/rank_naive.go:\n\n```go\npackage search", "func Tokenize(", "The database changes"} {
 		if !strings.Contains(q, want) {
 			t.Errorf("want %q in\n%s", want, q)
 		}

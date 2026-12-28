@@ -19,7 +19,7 @@ type Race struct {
 	Settle   time.Duration // before counting starts
 	Run      time.Duration
 	Runs     int  // of each copy, at least 1
-	Strict   bool // different answers are an error of the patch, not a warning in the result
+	Strict   bool // a page that differs from the start is an error of the patch, not a warning in the result
 	Progress func(string)
 }
 
@@ -112,7 +112,8 @@ func (r Result) Saving() float64 {
 }
 
 // Compare runs both built copies, one after the other: first to look at their answers,
-// which already stops most bad patches, then under load, Runs times.
+// which already stops most bad patches, then under load, Runs times. A patch that shows old
+// data is always an error.
 func (r Race) Compare(ctx context.Context, original, patched string) (Result, error) {
 	var res Result
 	h, err := r.Agent.Health(ctx)
@@ -124,22 +125,20 @@ func (r Race) Compare(ctx context.Context, original, patched string) (Result, er
 		name, program string
 		laps          *[]Lap
 	}{{"original", original, &res.Runs.Original}, {patchedCopy, patched, &res.Runs.Patched}}
-	var answers [2][]string
+	var looks [2]Looks
 	for i, c := range copies {
 		r.Progress("looking at the answers of the " + c.name + " copy")
-		if answers[i], err = r.answers(ctx, c.program); err != nil {
+		if looks[i], err = r.answers(ctx, c.program); err != nil {
 			return res, of(c.name, err)
 		}
 	}
-	res.Same = true
-	for i, page := range pages {
-		if answers[0][i] != answers[1][i] {
-			res.Same, res.Differs = false, page.path
-			if r.Strict {
-				return res, &PatchError{fmt.Errorf("it answers %s differently from the original", page.path)}
-			}
-			break
-		}
+	res.Differs, err = looks[0].against(looks[1])
+	res.Same = res.Differs == ""
+	if err == nil && r.Strict && !res.Same {
+		err = fmt.Errorf("it answers %s differently from the original", res.Differs)
+	}
+	if err != nil {
+		return res, &PatchError{err}
 	}
 	for n := range r.Runs {
 		for _, c := range copies {
@@ -157,10 +156,10 @@ func (r Race) Compare(ctx context.Context, original, patched string) (Result, er
 	return res, nil
 }
 
-func (r Race) answers(ctx context.Context, program string) ([]string, error) {
+func (r Race) answers(ctx context.Context, program string) (Looks, error) {
 	p, err := Start(ctx, program, r.Load.Students)
 	if err != nil {
-		return nil, err
+		return Looks{}, err
 	}
 	defer p.Stop()
 	return p.Answers(ctx)
