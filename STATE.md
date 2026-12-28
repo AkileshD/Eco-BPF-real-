@@ -1,6 +1,6 @@
 # STATE.md — shared project state (slow-changing)
 
-**Current milestone:** February review (2027-02-19) · **Status snapshot:** 2026-12-26 (Mac, docs)
+**Current milestone:** February review (2027-02-19) · **Status snapshot:** 2026-12-28 (Mac, docs)
 
 Each machine keeps its own handoff log, so the two never edit the same file:
 
@@ -32,11 +32,11 @@ To see what the other machine is doing, `git pull` and read its `state/<machine>
 
 The December review is done. Its target was the demo app under load with a live table + flamegraph of joules per function and per endpoint.
 
-## Status snapshot (2026-12-26, Mac)
-- **The Mac has built everything on the road that needs no answer from the owner:** S16, S17, S19, S20, S22, S24, S28–S32, S34, S36, S38, S39, S40, S47 (the new dashboard), S48 and the script of S37. CI is green, and `make check` passes with the host Go and go1.25.0. All of it was tried in the cloud with **mock watts** only.
+## Status snapshot (2026-12-28, Mac)
+- **The Mac has built everything on the road that needs no answer from the owner:** S16, S17, S19, S20, S22, S24, S28–S32, S34, S36, S38, S39, S40, S47 (the new dashboard), S48, S49 (sites and pages in the dashboard) and the script of S37. What is left there is S35. CI is green, and `make check` passes with the host Go and go1.25.0. All of it was tried in the cloud with **mock watts** only.
 - **No Victus result is in this repo.** Nothing is ticked in `state/victus.md` and there is no `victus/results/` folder, so nothing here counts as hardware evidence yet. The paper's draft quotes numbers from the Victus; committing the raw logs behind them is the first open item. S12's check on real stacks (V14) is part of that.
-- **Next sessions:** Victus: S14, then S15, then V17–V33 (what each one needs: `state/mac.md` → "Notes for the Victus"). V28 records for 3 days, so start it early. Mac: waits for the owner (the owner answered everything on 2026-12-26, PLAN.md).
-- **Dashboard:** new since S47 (the owner's pick, "Energy flows into code"; PLAN.md → "Dashboard direction"; pictures: `docs/screenshots/s47/`). It has seen real functions only with mock watts, V30 checks it on the Victus. The hints about better versions come from fixed rules; the Advisor with a language model (S40) is not built.
+- **Next sessions:** Victus: S14, then S15, then V17–V34 (what each one needs: `state/mac.md` → "Notes for the Victus"). V28 records for 3 days, so start it early. Mac: S35, once the owner has said yes to its change of the data contract.
+- **Dashboard:** new since S47 (the owner's pick, "Energy flows into code"; PLAN.md → "Dashboard direction"; pictures: `docs/screenshots/s47/`), with the page Sites since S49 (`docs/screenshots/s49/`). It has seen real functions only with mock watts, V30 and V34 check it on the Victus. The hints about better versions come from fixed rules; suggestions from a language model exist only in the terminal (`ecobpf-lab -suggest`, S40).
 - **If the Victus is not available for a review:** demo on the Mac with `ecobpf serve -mock-watts 15.6 -idle-watts 3.6 -mock-workload campus -history history` + On Campus + loadgen (README). The server in the dashboard is made up and does not follow what you switch in the Staff Room, so say so on the slide.
 
 ## Open items
