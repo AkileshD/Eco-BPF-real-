@@ -1,12 +1,13 @@
 // Tests for the parts of the dashboard that work without a page: logic.js, words.js, flow.js,
-// compare.js, view.js and draw.js. Run: node logic_test.js (go test ./web runs it when node is
-// installed). Exits non-zero on the first failure. pages_test.js draws the pages themselves.
+// compare.js, sites.js, view.js and draw.js, and for what app.js does every second. Run: node
+// logic_test.js (go test ./web runs it when node is installed). Exits non-zero on the first
+// failure. pages_test.js draws the pages themselves.
 "use strict";
-const assert = require("node:assert/strict");
+const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
 process.env.TZ = "Asia/Kolkata";
 const L = require("./static/logic.js"), W = require("./static/words.js"), F = require("./static/flow.js"), C = require("./static/compare.js");
 require("./static/view.js"); // sets globalThis.EcoView
-const D = require("./static/draw.js");
+const D = require("./static/draw.js"), E = require("./static/sites.js");
 
 let n = 0;
 function test(name, fn) {
@@ -133,6 +134,11 @@ test("numbers and times", () => {
   assert.equal(W.at(new Date(2026, 11, 26, 14, 2).getTime(), now), "at 14:02");
   assert.equal(W.at(new Date(2026, 11, 25, 23, 5).getTime(), now), "yesterday at 23:05");
   assert.equal(W.at(new Date(2026, 11, 20, 9, 0).getTime(), now), "on 20 December at 09:00");
+});
+
+test("between", () => {
+  assert.deepEqual([[5.7, 0.2], [1.12, 0.02], [0.4, 0.05], [0.1, 0.3], [1.1, 0]].map((x) => W.between(x[0], x[1])),
+    ["Between 5.5 and 5.9 W", "Between 1.10 and 1.14 W", "Between 0.35 and 0.45 W", "Between 0.00 and 0.40 W", "About 1.1 W"]);
 });
 
 test("names", () => {
@@ -352,6 +358,113 @@ test("commits", () => {
   assert.deepEqual([0.123, 5, 99.94, 120.4].map(C.mj), ["0.12", "5.0", "99.9", "120"]);
 });
 
+// --- sites.js ---
+
+// web is an answer of /requests about 10 seconds. A page is [host, path, requests, joules].
+const web = (...servers) => ({
+  window: { from: "2026-12-28T10:00:00Z", to: "2026-12-28T10:00:10Z", package_j: 156, idle_j: 36, intervals: 10 },
+  servers: servers.map((s) => {
+    const pages = s.pages.map((p) => ({ method: p[4] || "GET", host: p[0], path: p[1], requests: p[2], energy_j: p[3], samples: Math.round(30 * p[3]), margin_j: 0.1 * p[3] }));
+    const rest = s.rest || 0, more = s.more || [0, 0, 0]; // more: pages that are not in the list, their requests and joules
+    return { pid: 1, comm: s.comm, service: s.service || s.comm + ".service", energy_j: F.sum(pages, (p) => p.energy_j) + rest + more[2], requests: F.sum(pages, (p) => p.requests) + more[1], count: pages.length + more[0], pages: pages, more_j: more[2], rest_j: rest };
+  }),
+});
+
+test("sites and pages", () => {
+  const app = (service) => ({ comm: "oncampus", service: service, pages: [["campus.example", "/search", 30, 20], ["campus.example", "/", 45, 2]], rest: 1 });
+  const answer = web({ comm: "caddy", pages: [["campus.example", "/search", 60, 2], ["campus.example", "/", 90, 0.9], ["docs.example", "/timetable/{id}", 50, 1], ["", "/", 1, 0]], rest: 3, more: [2, 10, 0.5] }, app("a.service"), app("b.service"));
+  const d = E.read(answer), campus = d.sites[0], search = campus.pages[0];
+  assert.deepEqual(d.sites.map((s) => s.name), ["campus.example", "docs.example", "(no host)"]);
+  near(search.w, 4.2);
+  assert.equal(search.n, 60, "the proxy and the two copies of the app count the same requests");
+  near(search.each, 0.7);
+  assert.deepEqual(search.parts.map((x) => [x.program.comm, x.w.toFixed(1), x.program.service]), [["oncampus", "4.0", ""], ["caddy", "0.2", "caddy.service"]], "two services: no single name");
+  near(search.pm, Math.hypot(0.2, 0.2, 0.02));
+  near(d.rest, 0.5);
+  assert.deepEqual([d.more.name, d.more.rate, d.more.w, d.more.each], ["2 more pages", 1, 0.05, 0.05]);
+  near(F.sum(d.sites, (s) => s.w) + d.more.w + d.rest, F.sum(answer.servers, (s) => s.energy_j) / 10, 1e-9); // nothing gets lost
+  assert.deepEqual([d.total, d.intervals, E.pagesOf(d.sites).length, E.pagesOf(d.sites, "docs.example").length], [15.6, 10, 4, 1]);
+
+  const pick = (route, last) => { const p = E.chosen(d.sites, route, last); return p && p.site + p.path; };
+  assert.equal(pick({}), "campus.example/search");
+  assert.equal(pick({ site: "docs.example" }), "docs.example/timetable/{id}");
+  assert.equal(pick({ of: "campus.example", path: "GET /" }), "campus.example/");
+  assert.equal(pick({ site: "campus.example", path: "GET /gone" }), null, "nobody asked for it, and the page says so");
+  assert.equal(E.chosen([], {}, { site: "a", key: "GET /" }), null);
+  const two = E.read(web({ comm: "a", pages: [["a", "/x", 5, 9], ["a", "/y", 5, 10]] })).sites, at = (path) => ({ site: "a", key: "GET " + path });
+  assert.deepEqual([E.chosen(two, {}, null).path, E.chosen(two, {}, at("/x")).path, E.chosen(two, {}, at("/gone")).path], ["/y", "/x", "/y"], "about equal: it stays");
+});
+
+test("small pages are one block", () => {
+  const list = [{ name: "a", rate: 90, w: 5 }, { name: "b", rate: 0.2, w: 0.01, site: "s" }, { name: "c", rate: 0.4, w: 0.02, site: "s" }, { name: "d", rate: 0.1, w: 1 }], all = { rate: 90.7, w: 6.03 };
+  const names = (keep, l) => E.together(l || list, keep, all, 0.01, "more page").map((x) => x.name);
+  assert.deepEqual(names(), ["a", "d", "2 more pages"], "d is asked for seldom, but it is expensive");
+  assert.deepEqual(names(list[1]), list.map((x) => x.name), "a single one keeps its name");
+  assert.deepEqual(names(null, list.concat({ name: "e", rate: 0, w: 2 })), ["a", "d", "3 more pages"], "an earlier request still ran: energy, but no width of its own");
+  assert.deepEqual(names(null, [{ name: "e", rate: 0, w: 2 }]), [], "no request at all, no block");
+  const both = E.together(list, null, all, 0.01, "more page")[2];
+  near(both.each * both.rate, 0.03);
+});
+
+test("the blocks", () => {
+  const d = E.read(web({ comm: "caddy", pages: [["a.example", "/", 100, 5], ["a.example", "/report", 20, 40], ["a.example", "/export", 1, 12], ["b.example", "/", 60, 3]], more: [40, 20, 1] }));
+  const put = (only, w) => E.place(Object.assign(d, { page: E.chosen(d.sites, {}) }), only, 32, w || 1408, 50, 650), g = put();
+  assert.deepEqual(g.groups.map((x) => x.site.name + ": " + x.blocks.map((b) => b.p.path || b.p.name)), ["a.example: /export,/report,/", "b.example: /", "40 more pages: 40 more pages"], "the most expensive first");
+  const blocks = g.groups.flatMap((x) => x.blocks), report = blocks[1];
+  assert.deepEqual(blocks.filter((b) => b.on).map((b) => b.p.path), ["/report"]);
+  for (const b of blocks) near(b.w * b.h / (g.KX * g.KY), b.p.w, 1e-6); // the area is the watts
+  assert.ok(!blocks.some((b) => b.cut));
+  const quiet = E.read(web({ comm: "caddy", pages: [["a.example", "/", 600, 3]] })), only = E.place(quiet, "", 32, 1408, 50, 650).groups[0].blocks[0];
+  near(only.w * only.h / (1376 * 600), 0.3 / 15.6, 1e-9); // the only page, but it uses almost nothing, and so it looks
+
+  const one = put("b.example").groups[0].blocks[0];
+  assert.deepEqual([one.x, one.y, one.w, one.h], [32, 50, 1376, 600], "who picks a site sees it as big as it can be");
+  const thin = put("a.example", 300).groups[0].blocks; // 268 px for 12.1 requests a second
+  assert.deepEqual([thin[0].cut, thin[0].h, thin[1].h], [true, 600, 600], "a needle is cut off, so that the others are not flat");
+  assert.deepEqual(E.place(Object.assign(E.read(web()), { page: null }), "", 32, 1408, 50, 650).groups, []);
+});
+
+test("names never cover each other", () => {
+  let seed = 7;
+  const chance = () => (seed = (seed * 16807) % 2147483647) / 2147483647, some = (n) => 1 + Math.floor(n * chance());
+  for (let i = 0; i < 400; i++) {
+    const pages = [];
+    for (let s = some(14); s > 0; s--) for (let p = some(12); p > 0; p--) pages.push(["site" + s + ".example".repeat(some(3)), "/" + "page".repeat(some(6)) + p, some(4) === 1 ? 0 : some(10 ** some(4)), 0.01 * some(1000)]);
+    const d = E.read(web({ comm: "caddy", pages: pages, more: some(3) === 1 ? [30, 200, 1] : null })), w = 760 + some(1200), only = some(4) === 1 ? d.sites[0].name : "";
+    d.page = E.chosen(d.sites, { site: only });
+    const g = E.place(d, only, 32, w - 32, 52, 700), blocks = g.groups.flatMap((x) => x.blocks), names = E.names(g.groups, w), where = "case " + i + ": ";
+    let end = 32;
+    for (const b of blocks) {
+      assert.ok(b.x >= end - 1e-6 && b.y >= 52 - 1e-6 && b.x + b.w <= w - 32 + 1e-6, where + "a block out of its place");
+      end = b.x + b.w;
+    }
+    names.forEach((a, j) => {
+      assert.ok(a.x >= 8 && a.y >= 0 && a.y + 42 <= 700, where + a.name + " is out of the picture");
+      assert.ok(a.x + a.w <= w - 31 || a.x === 8, where + a.name + " is too far right");
+      if (!a.inside) for (const b of blocks) assert.ok(a.x >= b.x + b.w || a.x + a.w <= b.x || a.y + 42 <= b.y, where + a.name + " stands on " + b.p.name);
+      for (const b of names.slice(j + 1)) assert.ok(a.x >= b.x + b.w || a.x + a.w <= b.x || a.y >= b.y + 42 || a.y + 42 <= b.y, where + a.name + " and " + b.name);
+      const l = a.lead; // the line down to its block
+      if (l) for (const b of names) assert.ok(a === b || l.x >= b.x + b.w || l.x + l.w <= b.x || l.y >= b.y + 42 || l.y + l.h <= b.y, where + "the line of " + a.name + " runs through " + b.name);
+      assert.doesNotMatch(a.name, /undefined/);
+    });
+  }
+});
+
+test("words about pages", () => {
+  assert.deepEqual([0, 0.0000421, 0.0005, 0.0042, 0.0349, 0.994, 0.9951, 9.99, 12.34, 104].map((j) => E.joules(j)), ["0.0 mJ", "0.042 mJ", "0.50 mJ", "4.2 mJ", "35 mJ", "994 mJ", "1.00 J", "9.99 J", "12.3 J", "104 J"]);
+  assert.deepEqual([E.joules(0.112, true), E.joules(1.05, true)], ["112 millijoules", "1.05 joules"]);
+  assert.deepEqual([0, 0.0167, 0.5, 0.97, 1, 6.04, 9.94, 9.96, 3475.5].map(E.often), ["0", "0.017", "0.5", "1", "1", "6", "9.9", "10", "3,476"]);
+  assert.equal(E.sum({ each: 0.035, rate: 6, w: 0.21 }), "35 mJ × 6 a second = 0.21 W");
+
+  const d = E.read(web({ comm: "caddy", pages: [["a.example", "/", 90, 0.9], ["a.example", "/cart", 60, 42, "POST"], ["a.example", "/old", 0, 1], ["a.example", "/rare", 1, 0.02]] }));
+  const say = (route, past) => { const t = E.words(Object.assign(d, { page: E.chosen(d.sites, route) }), route, past); return t.title.join("|") + ": " + t.sub; };
+  assert.equal(say({}), "POST a.example|/cart uses about 4.2 of 15.6 watts: it was asked for 6 times a second. One request costs about 700 millijoules, as much as 70 visits to the start page.");
+  assert.equal(say({ of: "a.example", path: "GET /" }, {}), "a.example|/ used about 0.09 of 15.6 watts: it was asked for 9 times a second. One request cost about 10 millijoules.");
+  assert.equal(say({ of: "a.example", path: "GET /old" }), "a.example|/old uses about 0.10 of 15.6 watts: nobody asked for it, but an earlier request still ran.");
+  assert.match(say({ of: "a.example", path: "GET /rare" }), /it was asked for once\. One request costs about 20 millijoules\.$/);
+  assert.equal(say({ site: "a.example", path: "POST /a b" }), "POST a.example|/a b was not asked for: people asked for other pages.");
+});
+
 // --- view.js and draw.js ---
 
 test("patch changes only what differs", () => {
@@ -399,4 +512,57 @@ test("a picture", () => {
   assert.equal(P.node({ title: "t" }).kids[0].tag, "svg");
 });
 
-console.log("logic_test.js: " + n + " tests ok");
+// --- app.js ---
+
+// Node is as much of an element, or of a text, as view.js and app.js need.
+class Node {
+  constructor(tag) { Object.assign(this, { localName: tag, nodeType: tag ? 1 : 3, childNodes: [], dataset: {}, classList: { toggle() {} } }); }
+  get firstChild() { return this.childNodes[0]; }
+  get nextSibling() { return this.parent.childNodes[this.parent.childNodes.indexOf(this) + 1]; }
+  get text() { return this.data || this.childNodes.map((k) => k.text).filter(Boolean).join(" "); }
+  get all() { return [this, ...this.childNodes.flatMap((k) => k.all)]; }
+  remove() { if (this.parent) this.parent.childNodes.splice(this.parent.childNodes.indexOf(this), 1); }
+  insertBefore(node, at) {
+    node.remove();
+    this.childNodes.splice(at ? this.childNodes.indexOf(at) : this.childNodes.length, 0, node);
+    node.parent = this;
+  }
+  getBoundingClientRect() { return { top: 100 }; }
+  setAttribute() {}
+  removeAttribute() {}
+}
+
+// A page is drawn again every second. What has the keyboard focus, is selected or scrolled has
+// to be the same element afterwards, or the focus is lost.
+async function drawnAgain() {
+  const read = (name) => fs.readFileSync(path.join(__dirname, "static", name), "utf8"), nothing = () => {};
+  const ids = {}, health = { status: "ok", node: "campus-1", keep: 300, interval_ms: 1000 };
+  for (const [, id] of read("index.html").matchAll(/ id="(\w+)"/g)) ids[id] = new Node("div");
+  let round = 0, tick;
+  const page = { every: 0.1, load: async () => ++round, draw: (d) => ({ title: "Round " + d, sub: "Sub", body: () => [EcoView.h("p", null, "Body " + d), EcoView.h("a", { href: "#now" }, "Link"), EcoView.h("input", { value: "10" }), EcoView.h("input", { value: "20" })] }) };
+  const browser = vm.createContext({
+    EcoLogic: L, EcoFlow: F, EcoWords: W, EcoPages: { now: page }, location: { hash: "#now" }, innerHeight: 800, scrollY: 0, addEventListener: nothing, setInterval: (fn) => { tick = fn; },
+    fetch: async (url) => { assert.ok(url.startsWith("/api/v1/"), "no On Campus here"); return { ok: true, json: async () => health }; },
+    document: { getElementById: (id) => ids[id], createElement: (tag) => new Node(tag), createTextNode: (text) => Object.assign(new Node(), { data: text }), addEventListener: nothing, body: new Node("body"), documentElement: Object.assign(new Node("html"), { clientWidth: 1280 }) },
+  });
+  browser.window = browser;
+  for (const name of ["view.js", "app.js"]) vm.runInContext(read(name), browser, { filename: name });
+  const settled = () => new Promise(setImmediate), everything = () => [ids.top, ids.words, ids.body].flatMap((e) => e.all);
+  await settled();
+  const before = everything(), [left, busy] = ids.body.childNodes.slice(-2);
+  assert.deepEqual([left.value, busy.value], ["10", "20"]);
+  left.value = busy.value = "typed";
+  browser.document.activeElement = busy;
+  assert.equal(ids.words.text + " " + ids.body.text, "Round 1 Sub Body 1 Link");
+  tick();
+  await settled();
+  assert.equal(ids.words.text + " " + ids.body.text, "Round 2 Sub Body 2 Link");
+  assert.ok(everything().length === before.length && everything().every((e, i) => e === before[i]), "drawing the page again made its elements anew");
+  assert.deepEqual([left.value, busy.value], ["10", "typed"], "only the field that somebody is in keeps what was typed");
+  n++;
+}
+
+drawnAgain().then(() => console.log("logic_test.js: " + n + " tests ok"), (e) => {
+  console.error("FAIL a page that is drawn again: " + e.message);
+  process.exit(1);
+});

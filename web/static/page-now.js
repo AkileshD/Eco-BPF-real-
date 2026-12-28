@@ -196,6 +196,13 @@
     }));
   }
 
+  // pick is a choice inside a sentence: options has its values with their words.
+  function pick(value, options, change, label) {
+    return h("select", { "aria-label": label, value: value, onchange: function (e) { change(e.target.value); } }, Object.keys(options).map(function (k) { return h("option", { value: k, selected: k === value }, options[k]); }));
+  }
+
+  const WINDOWS = { "10s": "last 10 seconds", "1m": "last minute", "5m": "last five minutes" };
+
   // under puts the lines into the free corner of a picture, or below it when it is taken.
   function under(P, rows, x, low, g) {
     const height = 46 * rows.length + 38;
@@ -484,5 +491,5 @@
     },
   };
 
-  root.EcoStream = { loadStream, minutes, sized, stream, burned, frame, lines, under, watt, clamp };
+  root.EcoStream = { loadStream, minutes, sized, stream, burned, frame, lines, pick, WINDOWS, under, watt, clamp };
 })(window);

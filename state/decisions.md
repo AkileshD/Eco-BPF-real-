@@ -2,6 +2,9 @@
 
 Both machines add decisions here: one bullet per decision, `- YYYY-MM-DD (<session>, <machine>): ...`, inserted right under this header. Git merges this file with the `union` driver (`.gitattributes`), so two machines adding at the same time never conflict; after a pull, re-sort if two new bullets landed in the wrong order. Locked decisions are in CLAUDE.md and need the owner's OK to change.
 
+- 2026-12-28 (S49, the owner): **Sites and pages are drawn as "Blocks",** not as "Stream" (server, site and page as steps of the first page's stream). A block shows both reasons why a page is expensive: it is asked for often, or one request costs a lot.
+- 2026-12-28 (S49, Mac): **Sites is a page of its own,** and the first page stays as it is, because it needs `serve -requests`, which is off by default (S34).
+- 2026-12-28 (S49, Mac): **"What if half were cached?" counts only the program that uses the most for that page.** With a proxy in front, the proxy still has to answer. It says "up to" and "a prediction", because not every page can be cached.
 - 2026-12-28 (after S40, Mac): **Lab mode always rejects a patch that shows old data,** also one that a person wrote. A page that is different from the start stays a warning there, because that can be what the person wants. Nobody wants a page that ignores a check-in.
 - 2026-12-28 (after S40, Mac): **Lab mode asks for all pages at once, for each one four times.** People do that too. It finds answers that get mixed up and many missing locks, but not all of them, and the README says so.
 - 2026-12-26 (S40, Mac): **The model's patch is never applied to the repository.** It stays in a file, and a person reads it first. Lab mode's 12 pages can't prove that a change is right.

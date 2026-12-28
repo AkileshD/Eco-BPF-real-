@@ -9,7 +9,7 @@
   const API = "/api/v1";
   const ABOUT = ["function", "whatif", "outside"]; // these are about one program, that is no filter
   const PHONE = 720; // below this width everything is in one column
-  const MENU = 1080; // and below this one the header has a menu
+  const MENU = 1140; // and below this one the header has a menu
   const $ = function (id) { return document.getElementById(id); };
 
   const state = {
@@ -152,10 +152,10 @@
 
   // --- Drawing ---
 
-  const NAV = [["now", "Now"], ["history", "History"], ["compare", "Compare"], ["programs", "Programs"], ["stacks", "Stacks"]];
+  const NAV = [["now", "Now"], ["history", "History"], ["compare", "Compare"], ["programs", "Programs"], ["sites", "Sites"], ["stacks", "Stacks"]];
 
   function draw() {
-    const view = v(), s = state.shown, main = $("page");
+    const view = v(), s = state.shown;
     const lost = state.down && state.down.tries >= 3;
     let p;
     if (lost) p = pages.down.draw(s && s.data, Object.assign(view, { since: state.down.since }));
@@ -165,10 +165,13 @@
     const full = !!p.bare;
     document.body.classList.toggle("full", full);
     drawTop(view, full);
-    patch(main, h("main", null,
-      full ? null : h("div", { class: "words" }, h("h1", null, p.title), p.kinds ? h("nav", { class: "kinds" }, p.kinds.map(function (k) { return h("a", { href: k.href, "aria-current": k.on && "page" }, k.name); })) : null, h("p", { class: "sub" }, p.sub), p.find ? search(p.find) : null),
-      h("div", { class: "body", id: "body" })).kids.map(function (k) { return k.attrs.id === "body" ? Object.assign(k, { kids: [], keep: true }) : k; }));
-    const box = $("body"), top = full ? 0 : box.getBoundingClientRect().top + window.scrollY;
+    // First the words, then what is below them: its height depends on them.
+    const words = $("words"), box = $("body");
+    words.hidden = full;
+    patch(words, h("div", null, full ? null : [h("h1", null, p.title),
+      p.kinds ? h("nav", { class: "kinds" }, p.kinds.map(function (k) { return h("a", { href: k.href, "aria-current": k.on && "page" }, k.name); })) : null,
+      h("p", { class: "sub" }, p.sub), p.find ? search(p.find) : null]).kids);
+    const top = full ? 0 : box.getBoundingClientRect().top + window.scrollY;
     patch(box, h("div", null, p.body ? p.body(document.documentElement.clientWidth, Math.max(full ? 300 : 440, window.innerHeight - top)) : null).kids);
     if (state.find && document.querySelector("input[type=search]")) {
       document.querySelector("input[type=search]").focus();
@@ -192,16 +195,21 @@
       h("a", { href: link("present"), key: "present" }, "Present"),
       h("button", { onclick: theme, key: "theme" }, dark ? "Light" : "Dark"),
     ];
+    let letters = 0;
+    const hold = function (key, words, back, without) { // the rest of the address stays
+      letters += words.length + back.length;
+      return h("span", { class: "held", key: key }, words, h("a", { href: link(r.page, Object.assign({ site: r.site, of: r.of, path: r.path, kind: r.kind }, without)) }, back));
+    };
     const held = [
-      (r.comm || r.pid) && !ABOUT.includes(r.page) ? h("span", { class: "held", key: "who" }, (r.page === "now" ? "following " : "only ") + (r.comm ? W.program({ comm: r.comm }, view.oc) : "process " + r.pid),
-        h("a", { href: link(r.page, { comm: null, service: null, pid: null }) }, r.page === "now" ? "follow the biggest" : "show all")) : null,
-      view.past ? h("span", { class: "held", key: "at" }, W.clock(view.past.from) + " to " + W.clock(view.past.to), h("a", { href: link(r.page, { at: null }) }, "back to now")) : null,
-    ];
+      (r.comm || r.pid) && !ABOUT.includes(r.page) && hold("who", (r.page === "now" ? "following " : "only ") + (r.comm ? W.program({ comm: r.comm }, view.oc) : "process " + r.pid), r.page === "now" ? "follow the biggest" : "show all", { comm: null, service: null, pid: null }),
+      r.site && r.page === "sites" && hold("site", "only " + r.site, "show all", { site: null, of: r.path && r.site }),
+      view.past && hold("at", W.clock(view.past.from) + " to " + W.clock(view.past.to), "back to now", { at: null }),
+    ].filter(Boolean);
     // What is held stands in the header, or in a line of its own if there is too little room.
-    const width = document.documentElement.clientWidth, tight = held.filter(Boolean).length > 1 || width < 1400, tidy = held.some(Boolean) && !tight || width < 1280 && width >= MENU;
+    const width = document.documentElement.clientWidth, tight = held.length > 1 || width < 1160 + 7.5 * letters, tidy = held.length > 0 && !tight || width < 1280 && width >= MENU;
     $("top").hidden = hidden;
     patch($("top"), h("div", null,
-      h("a", { class: "brand", href: L.makeHash("now", {}) }, "EcoBPF"), tidy ? null : h("span", { class: "node" }, hl ? hl.node : ""), held.some(Boolean) && tight ? h("i", { class: "break", key: "break" }) : null, held,
+      h("a", { class: "brand", href: L.makeHash("now", {}) }, "EcoBPF"), tidy ? null : h("span", { class: "node" }, hl ? hl.node : ""), held.length && tight ? h("i", { class: "break", key: "break" }) : null, held,
       width < MENU ? [h("span", { class: "sp" }), h("button", { "aria-expanded": state.menu ? "true" : "false", onclick: function () { state.menu = !state.menu; draw(); }, key: "menu" }, state.menu ? "Close" : "Menu"),
         state.menu ? h("nav", { class: "menu", key: "nav" }, nav, more) : null] :
         [h("nav", { key: "nav" }, nav), h("span", { class: "sp" }), more]).kids);
@@ -246,7 +254,7 @@
     if (typing) return;
     if (state.route.page === "present" && /^(ArrowRight|PageDown| |Enter)$/.test(e.key) && e.target.tagName !== "A" && e.target.tagName !== "BUTTON") slide(1);
     else if (state.route.page === "present" && /^(ArrowLeft|PageUp|Backspace)$/.test(e.key)) slide(-1);
-    else if (/^[1-6]$/.test(e.key)) location.hash = link(["now", "history", "compare", "programs", "stacks", "functions"][e.key - 1]);
+    else if (/^[1-7]$/.test(e.key)) location.hash = link((NAV[e.key - 1] || ["functions"])[0]); // in the order of the header
     else if (e.key === "p") location.hash = link("present");
     else if (e.key === "/") {
       const box = document.querySelector("input[type=search]");

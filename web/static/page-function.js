@@ -137,7 +137,7 @@
     const began = d.curve && F.started(d.curve.times, d.curve.own);
     if (began) rows.push({ q: "Before " + W.clock(began), a: "It did not run, or used almost nothing", href: v.link("compare", { t: Math.round(began / 1000) }) });
     if (d.pm > 0) {
-      rows.push({ q: "How sure is that?", a: "Between " + W.watts(Math.max(0, d.w - d.pm)) + " and " + watt(d.w + d.pm) + ", from " + W.count(d.samples, "sample") + (d.pm > 0.2 * d.w ? ". A longer time makes it surer" : ""), href: v.link("sure") });
+      rows.push({ q: "How sure is that?", a: W.between(d.w, d.pm) + ", from " + W.count(d.samples, "sample") + (d.pm > 0.2 * d.w ? ". A longer time makes it surer" : ""), href: v.link("sure") });
     }
     const pids = Array.from(new Set(d.rows.map(by("pid")))), files = Array.from(new Set(d.rows.map(by("module")).filter(Boolean)));
     rows.push({ q: "In numbers", a: L.fmtJ(d.w * d.seconds) + " in " + W.span(1000 * d.seconds) + ", " + L.fmtJ(d.self * d.seconds) + " of it burned in the function itself. " + L.fmtWeight(F.sum(d.rows, by("total_weight")), d.event) + ". " +
@@ -149,7 +149,6 @@
   // --- All functions ---
 
   const SORT = { self: "burned itself", total: "with callees", name: "name", program: "program" };
-  const WINDOWS = { "10s": "last 10 seconds", "1m": "last minute", "5m": "last five minutes" };
 
   pages.functions = {
     load: async function (ask, v) {
@@ -165,7 +164,6 @@
       const top = d.rows.reduce(function (a, b) { return !a || b[sort === "total" ? "total" : "self"] > a[sort === "total" ? "total" : "self"] ? b : a; }, null);
       const found = q ? rows.filter(function (r) { return L.matches(r.name, q) || L.matches(r.program, q); }) : rows, shown = m.all ? found : found.slice(0, 40);
       const set = function (key, value) { return function () { m.up = key === "sort" && m.sort === value ? !m.up : false; m[key] = value; v.redraw(); }; };
-      const pick = function (value, options, change, label) { return h("select", { "aria-label": label, value: value, onchange: function (e) { change(e.target.value); } }, Object.keys(options).map(function (k) { return h("option", { value: k, selected: k === value }, options[k]); })); };
       const programs = { "": "All programs" };
       d.programs.forEach(function (p) { programs[p.comm + "\n" + p.service] = W.program(p, v.oc) + (p.service && p.service !== p.comm && p.service !== "/" ? " (" + p.service + ")" : ""); });
       const mine = v.route.comm ? v.route.comm + "\n" + (v.route.service || "") : "";
@@ -173,8 +171,8 @@
       const all = Math.max.apply(null, d.rows.map(by("total")).concat(0.01));
       return {
         title: !top ? "No function ran" : cap(W.fn(top.name)) + (sort === "total" ? " and what it calls use the most" : " burns the most by itself"),
-        sub: [pick(mine, programs, function (x) { const p = x.split("\n"); v.go(v.link("functions", { comm: p[0], service: p[1], pid: null })); }, "Program"), ", ",
-          v.past ? W.clock(v.past.from) + " to " + W.clock(v.past.to) : pick(m.window || "10s", WINDOWS, function (x) { m.window = x; v.refresh(); }, "Time"), ", sorted by ", pick(sort, SORT, function (x) { set("sort", x)(); }, "Order"), ". " + W.count(d.rows.length, "function") + " ran."],
+        sub: [S.pick(mine, programs, function (x) { const p = x.split("\n"); v.go(v.link("functions", { comm: p[0], service: p[1], pid: null })); }, "Program"), ", ",
+          v.past ? W.clock(v.past.from) + " to " + W.clock(v.past.to) : S.pick(m.window || "10s", S.WINDOWS, function (x) { m.window = x; v.refresh(); }, "Time"), ", sorted by ", S.pick(sort, SORT, function (x) { set("sort", x)(); }, "Order"), ". " + W.count(d.rows.length, "function") + " ran."],
         find: { value: q, hint: "Find a function", said: q ? W.count(found.length, "function") + ", " + watt(F.sum(found, by("self"))) + " by themselves" : "", set: function (x) { m.q = x; v.redraw(); } },
         body: function (w) {
           const bw = clamp(0.2 * w, 0, 420), sw = Math.round(clamp(0.19 * w, 0, 380)), K = (bw - 20) / all;

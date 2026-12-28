@@ -27,7 +27,7 @@ Open `http://127.0.0.1:7070/`. The first page follows the energy from the proces
 
 _A made-up server with mock watts. More pictures: `docs/screenshots/s47/`._
 
-The other pages: What if (drag a function's cost down and see the gap), History (what was unusual in the last day), Compare (two times, two versions or a range of commits), Programs, Stacks and Functions. `p` starts a presentation, `/` finds a function. On Campus's Staff Room (admin / admin, or click the crest 5 times) switches function versions and races them on joules per request.
+The other pages: What if (drag a function's cost down and see the gap), History (what was unusual in the last day), Compare (two times, two versions or a range of commits), Programs, Sites (which page of which site uses the energy, see [Energy per site and page](#energy-per-site-and-page)), Stacks and Functions. `p` starts a presentation, `/` finds a function. On Campus's Staff Room (admin / admin, or click the crest 5 times) switches function versions and races them on joules per request.
 
 On a Mac (no eBPF, no RAPL), the same pages run on mock energy and a made-up workload:
 
@@ -108,6 +108,12 @@ caddy (pid 3115, hosted-compute-agent.service) used 68.8 J in 10 s above idle, f
 ```
 
 This is a cloud machine with **mock watts**, so the shares mean something and the joules don't. `shop.localhost` and `127.0.0.1` run through the same functions of Caddy, so the list of functions can't tell them apart.
+
+The dashboard draws the same on its page **Sites**. Every page is a block, as wide as it is asked for and as high as one request costs, so its area is what it uses. Click a block or a site to look closer, or take the list:
+
+![The page Sites: the search of campus.example is asked for less often than the start page, but one request costs 16 times as much, so its block is the biggest](docs/screenshots/s49/sites.png)
+
+_A made-up server with mock watts. More pictures: `docs/screenshots/s49/`._
 
 A page is a method, a host and a path. Numbers in a path become `{id}`, so `/timetable/101` and `/timetable/102` are one page. So do parts with more than 32 characters, which are often keys. This happens before anything leaves the kernel; query strings, headers and bodies are never read.
 

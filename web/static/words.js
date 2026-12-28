@@ -22,6 +22,14 @@
     return " ± " + (pm < 0.005 ? "0.01" : pm.toFixed(Math.abs(w) < 0.995 || pm < 0.05 ? 2 : 1));
   }
 
+  // between says where a number of watts lies, with as many digits as it takes to tell the two
+  // ends apart.
+  function between(w, pm) {
+    const a = Math.max(0, w - pm), b = w + pm, two = function (x) { return x.toFixed(2); };
+    const say = [watts, two].find(function (f) { return f(a) !== f(b); });
+    return say ? "Between " + say(a) + " and " + say(b) + " W" : "About " + watts(w) + " W";
+  }
+
   function percent(share) {
     if (!isFinite(share)) return "–";
     const p = 100 * share;
@@ -164,7 +172,7 @@
     return ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"][n] || String(n);
   }
 
-  const W = { number, watts, plusMinus, percent, parts, clock, at, count, span, hours, fn, request, program, step, full, now };
+  const W = { number, watts, plusMinus, between, percent, parts, clock, at, count, span, hours, fn, request, program, step, full, now };
   if (typeof module !== "undefined" && module.exports) module.exports = W;
   else root.EcoWords = W;
 })(typeof window !== "undefined" ? window : globalThis);

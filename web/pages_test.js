@@ -51,9 +51,24 @@ function know(hash, health, oc, width, files) {
     swaps: () => L.swaps(oc), raceOf: (fn) => L.raceOf(oc, fn), slide: nothing, setOnCampus: nothing };
 }
 
+// title is the headline as a text. Some have places in them where the line may break.
+const title = (p) => [p.title].flat(Infinity).filter((x) => typeof x !== "object").join("");
+
+// hosting is an answer of /requests that the college server does not have: a machine with 14
+// sites and 114 pages, long names, a page that is hardly ever asked for but very expensive, one
+// that began before this time, and more pages than the answer lists.
+function hosting() {
+  const pages = [];
+  for (let s = 0; s < 14; s++) for (let i = 0; i < 8; i++) pages.push({ method: i === 5 ? "POST" : "GET", host: "site" + s + (s % 3 ? ".example" : ".department-of-physics.university.example"), path: i ? "/pages/" + "long-".repeat(i) + i : "/", requests: Math.ceil(9000 / (1 + s * s) / (1 + i)), energy_j: 60 / (1 + s) / (1 + i), samples: 40, margin_j: 0.5 });
+  pages.push({ method: "GET", host: "site2.example", path: "/export", requests: 1, energy_j: 30, samples: 300, margin_j: 2 }, { method: "GET", host: "site1.example", path: "/slow", requests: 0, energy_j: 5, samples: 50, margin_j: 1 });
+  const sum = (key) => pages.reduce((a, p) => a + p[key], 0), now = Date.now();
+  return { window: { from: new Date(now - 60000).toISOString(), to: new Date(now).toISOString(), package_j: 936, idle_j: 216, intervals: 60 },
+    servers: [{ pid: 9, comm: "caddy", service: "caddy.service", energy_j: sum("energy_j") + 25, samples: 9999, margin_j: 3, requests: sum("requests") + 700, count: pages.length + 57, pages: pages, more_j: 5, rest_j: 20 }] };
+}
+
 // look checks a drawn page: its texts, its links and where they are.
 function look(where, p, width, height) {
-  const texts = [String(p.title)];
+  const texts = [title(p)];
   const walk = (x, room) => {
     if (typeof x !== "object") return texts.push(String(x));
     for (const [name, value] of Object.entries(x.attrs)) if (typeof value !== "function" && value !== undefined && value !== null) texts.push(name + "=" + value);
@@ -78,7 +93,7 @@ function words(p, width, height) {
     else if (x && typeof x === "object") x.kids.forEach(walk);
     else if (x || x === 0) out.push(String(x));
   })([p.sub, p.body ? p.body(width, height) : null]);
-  return "\n" + p.title + "\n  " + out.join(" | ").slice(0, 1500);
+  return "\n" + title(p) + "\n  " + out.join(" | ").slice(0, 1500);
 }
 
 (async () => {
@@ -86,10 +101,13 @@ function words(p, width, height) {
   const oc = campus(server.pids[0]), s = F.subject(F.read(flow).programs, { comm: "oncampus" }), fn = L.makeHash("", { fn: s.fn.name }).slice(1), now = Math.floor(Date.now() / 1000);
   const files = { "ecobpf.lab": JSON.stringify(C.readFile(JSON.stringify(race)).data), "ecobpf.blame": JSON.stringify(C.readFile(JSON.stringify(blame)).data) };
   const who = L.makeHash("", { comm: server.comm, service: server.service }).slice(1);
+  const yesterday = "at=" + (now - 90000) + "-" + (now - 90000 + Math.min(60, health.keep * health.interval_ms / 1000)); // no longer than the agent adds up
   const pages = {
-    "#now": /watts/, "#now;comm=postgres": /postgres/, "#now;comm=nothing": /uses nothing right now/, ["#now;at=" + (now - 90000) + "-" + (now - 90000 + Math.min(60, health.keep * health.interval_ms / 1000))]: /./, ["#whatif" + fn + who]: /less energy/, "#whatif;fn=gone": /gone/,
+    "#now": /watts/, "#now;comm=postgres": /postgres/, "#now;comm=nothing": /uses nothing right now/, ["#now;" + yesterday]: /./, ["#whatif" + fn + who]: /less energy/, "#whatif;fn=gone": /gone/,
     ["#outside" + who]: /On Campus/, "#present": /right now/, ["#function" + fn + who]: /./, "#function;fn=gone": /gone/, "#functions": /burn/, "#functions;pid=903": /postgres/, "#stacks": /./, ["#stacks" + who]: /oncampus/,
     "#history": /new program/, "#programs": /new here/, "#compare": /./, ["#compare;a=" + (now - 4) + "-" + (now - 3) + ";b=" + (now - 2) + "-" + (now - 1)]: /./, "#compare;kind=versions": /92% less energy/, "#compare;kind=commits": /blame/, "#sure": /estimate/,
+    "#sites": /campus\.example.* uses about .*One request costs about/s, "#sites;kind=list": /For no page in particular/, "#sites;site=docs.campus.example": /docs\.campus\.example\/timetable\/\{id\} uses/, "#sites;of=campus.example;path=POST%20/login": /POST campus\.example\/login uses/,
+    "#sites;comm=caddy": /W in caddy$/m, "#sites;of=campus.example;path=GET%20/gone": /\/gone was not asked for/, "#sites;comm=postgres": /nobody asked for a page of this one/, ["#sites;at=" + (now - 2) + "-" + (now + 2)]: / used about/, ["#sites;" + yesterday]: /Nothing is known about requests/,
   };
   let n = 0;
   for (const [hash, own] of Object.entries(pages)) {
@@ -111,6 +129,16 @@ function words(p, width, height) {
     look(hash + " alone", page.draw(await page.load(ask, alone), alone), 1440, 760);
     look(hash + ", agent gone", EcoPages.down.draw(await page.load(ask, alone), Object.assign(alone, { since: Date.now() - 60000 })), 1440, 760);
     n += 2;
+  }
+  // Sites on other machines, and an agent that does not look at requests.
+  const big = hosting(), few = { window: big.window, servers: [Object.assign({}, big.servers[0], { pages: big.servers[0].pages.slice(0, 1) })] }, none = { window: big.window, servers: [] };
+  for (const [name, answer, side, list] of [["a hosting machine", big, /57 more pages/, /57 more pages.*For no page in particular/s], ["one page", few, /start page/, /site0/], ["nobody", none, /Nobody asked/, /Nobody asked/], ["no requests", null, /serve -requests/, /serve -requests/]]) {
+    for (const width of [390, 740, 1024, 1440, 1920]) for (const [hash, says] of [["#sites", side], ["#sites;kind=list", list]]) {
+      const v = know(hash, Object.assign({}, health, { requests: !!answer }), null, width), d = await EcoPages.sites.load(async () => answer, v);
+      const says2 = look(name + ", " + hash + " at " + width + " px", EcoPages.sites.draw(d, v), width, 700);
+      if (width >= 760) assert.match(says2, says, name + ", " + hash + " at " + width + " px");
+      n++;
+    }
   }
   look("refused", EcoPages.down.refused("no", know("#now;at=1-2", health, oc, 1440)), 1440, 760);
   console.log("pages_test.js: " + n + " pages ok");

@@ -2,11 +2,11 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: the page "Sites" of the dashboard, with the data of `/api/v1/requests` (S34). The owner picked "Blocks" from two mockups (2026-12-28). S35 waits for the owner's yes.
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: nothing
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `web/`, `README.md`
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: none
 
-**Next session (Mac):** nothing on the road is left for the Mac without an answer from the owner (PLAN.md → "Waiting for the owner"): S35 (the X-ray) now that request tags work, pages and sites in the dashboard (needs a mockup), the font of S47, a public release, and a first real pull request to try S38. Until then: bugs, and lines from `state/backlog.md`.
+**Next session (Mac):** S35, the X-ray, is the only session on the road that is left for the Mac. It changes the data contract, so it needs the owner's yes first (asked on 2026-12-28; the answer to S27 was "only once tags work", and they do now in the cloud). The owner also decides when to open a first real pull request to try S38. Until then: bugs, and lines from `state/backlog.md`.
 
 **Notes for the Victus (2026-12-23):** your next sessions are S14 and S15 (PLAN.md → "Road to 2027-02-19"). 13 sessions there run on the Victus before 2027-02-13, about two a week.
 1. **Before the next reboot,** copy V16's raw data out of `/tmp`: `bl*.json`, `bl*.perf`, `p2.json`, `p2.turbo`, `p2.err`. V16 saves only the summaries of P1 and P2 in `victus/results/`.
@@ -28,7 +28,8 @@
 17. **V31 (new, from S48):** is the ± right? `sudo scripts/victus.sh V31` (about 2.5 minutes). The kernel part changed too (it also counts samples), so run V4, V5 and P4 of V16 again: the task file says how.
 18. **V32 (new, from S34):** energy per site and page of a real Caddy: `sudo scripts/victus.sh V32` (about 2 minutes, needs `caddy`). It also says what a probe costs per request, which the paper needs. The kernel part has a new field in its key: V4 and V5 again, once for V31 and V32.
 19. **V33 (new, from S40):** a model suggests a fix, on real joules (about 15 minutes, by hand; the task file has the commands). The model stays on the Mac. **Without the Mac, skip the task file's other way** (the patch `report.buildRowByRow.patch`): lab mode rejects that patch since 2026-12-28, on purpose, because it shows old data.
-20. **Every run counts only when its results are in `victus/results/`, committed and pushed** (VICTUS.md, "MANDATORY" at the top).
+20. **V34 (new, from S49):** the page Sites of the dashboard on real joules, right after V32 (5 minutes, by hand, needs `caddy`): the same page as in the terminal, twice the load, and the projector.
+21. **Every run counts only when its results are in `victus/results/`, committed and pushed** (VICTUS.md, "MANDATORY" at the top).
 
 The tasks themselves: `scripts/victus.sh` does V1–V9, V11, V12 and V14 in one go (VICTUS.md §0 and §4). V30 (instead of V10 and V13) and V15 need a browser. V16 (every number the paper needs, 5 repetitions each) runs after V3, V5, V6, V9, V12 and V14 pass. It changes no code; the paper is changed to match the numbers, never the reverse.
 
@@ -417,4 +418,15 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - **It also rejects** a patch that gives different answers to people who ask at the same time. If the whole app crashes, you now see the reason and the place in the code. Before, you saw only the end of a long list.
   - **A page that is different from the start** is still only a warning, and a mistake only for `-suggest`, as before.
   - **What it can't find:** a missing lock when no two requests meet, other changes than a check-in, and pages that it doesn't look at. Three lines in the backlog.
-  - **The model now hears** that the database changes while the app runs, and that the next request must show it. A run with the real model is still going in the cloud.
+  - **The model now hears** that the database changes while the app runs, and that the next request must show it. In a last run with the real model that did not help.
+  - **The real model once more** (cloud, run 52286369959, `qwen2.5:7b`, **mock watts**): no patch passed. For `report.buildRowByRow` try 1 did not build, and tries 2 to 6 all kept the report in memory again, although the question says that the data changes. Each one was rejected with "after a check-in, /reports/college still shows the old data". The run was cut off during try 7. For `search.rankNaive` none of 8 tries passed: five were no code that builds, three answered a search differently.
+
+- **S49 (2026-12-28, Mac):** The page **Sites** of the dashboard: which page of which site uses the energy, with the data of `/api/v1/requests` (S34). Victus task V34. Pictures (mock watts): `docs/screenshots/s49/`.
+  - **The owner picked "Blocks"** from two mockups. Every page is a block, as wide as it is asked for and as high as one request costs, so its area is what it uses. The page in the headline is yellow.
+  - **What it says:** the page that uses the most, what one request costs and how many visits to the start page that is, which programs use it (Caddy and the app behind it), what a cache for half of the requests could save (a prediction), the energy for no page, and the ±. Click a block or a site to look closer, or take the list and sort it. It works for a time in the past too. Without `serve -requests` it says how to switch that on.
+  - **How it is built:** `web/static/sites.js` decides what is one block and where a name has room, without a browser, so node tests it. `page-sites.js` draws it. Pages under 1% and sites under 5% become one block ("9 more sites"). A proxy and the app behind it count the same requests, so their energy adds up and their requests don't.
+  - **Keys:** 5 is Sites now, 6 Stacks and 7 Functions, in the order of the header.
+  - **Fixed on every page, and older than this:** the dashboard built the whole page anew once a second, so the keyboard focus, half-typed times and scrolled places were lost. Now it changes only what is different, as `view.js` always promised. `app.js` runs in a test for the first time (`web/logic_test.js`), so this can't come back unnoticed. Also gone: a black line under the header after a key press.
+  - **Checked:** 29 tests of the logic, 190 drawn pages, and in a browser 75 pages (five servers, three addresses, five widths from 375 to 1920 px) where no name covers another one. Looked at in both themes. For the fix, 2,200 changes on all pages were compared with a page that is built from scratch: no difference.
+  - **In the cloud** (run 52301770584, Ubuntu 22.04 and 24.04, a real Caddy 2.11.9 and real functions, **mock watts**): the commands of V34 run through as written, and every page of the dashboard can be drawn from the answers. `/reports/college` was in the headline on both, with 6.9 and 6.7 of 25 W. With twice the load it had twice as many requests, but one cost only half as much, because made-up watts don't grow with the load. Only the Victus can answer that step.
+  - Not checked: real watts, a projector, other people's eyes (V34).

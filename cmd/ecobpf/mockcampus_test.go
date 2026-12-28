@@ -115,7 +115,7 @@ func TestDashboardPages(t *testing.T) {
 	}
 
 	energyEnv(t, nil, nil)
-	r := startServe(t, "-mock-watts", "15.6", "-idle-watts", "3.6", "-mock-workload", "campus", "-history", dir)
+	r := startServe(t, "-mock-watts", "15.6", "-idle-watts", "3.6", "-mock-workload", "campus", "-requests", "-history", dir)
 	r.waitSeq(t, 8)
 	out, err := exec.Command(node, "../../web/pages_test.js", r.base).CombinedOutput()
 	if err != nil {

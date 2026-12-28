@@ -61,7 +61,7 @@
 
   // --- Addresses ---
 
-  const PAGES = ["now", "whatif", "outside", "present", "function", "functions", "stacks", "history", "programs", "compare", "sure"];
+  const PAGES = ["now", "whatif", "outside", "present", "function", "functions", "stacks", "history", "programs", "sites", "compare", "sure"];
   const TIMES = ["at", "a", "b"]; // from-to, in seconds: the time that is shown, and the two of Compare
   // The pages of the dashboard before S47. Their addresses still work.
   const BEFORE = { live: ["now"], flame: ["stacks"], processes: ["programs"], variants: ["compare", "versions"], advisor: ["compare", "versions"] };
