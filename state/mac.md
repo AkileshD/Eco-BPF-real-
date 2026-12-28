@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: a mockup of pages and sites for the dashboard, with the data of `/api/v1/requests` (S34). It is drawn outside the repository. Nothing in `web/` is built before the owner's OK. S35 waits for the owner's yes.
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: the page "Sites" of the dashboard, with the data of `/api/v1/requests` (S34). The owner picked "Blocks" from two mockups (2026-12-28). S35 waits for the owner's yes.
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `web/`
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `web/`, `README.md`
 
 **Next session (Mac):** nothing on the road is left for the Mac without an answer from the owner (PLAN.md → "Waiting for the owner"): S35 (the X-ray) now that request tags work, pages and sites in the dashboard (needs a mockup), the font of S47, a public release, and a first real pull request to try S38. Until then: bugs, and lines from `state/backlog.md`.
 
