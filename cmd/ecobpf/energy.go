@@ -140,8 +140,8 @@ func runEnergy(args []string, stdout, stderr io.Writer) int {
 		case <-tick.C:
 		}
 		iv, err := p.next(show)
-		if errors.Is(err, rapl.ErrImplausible) {
-			continue // skipped; next printed the warning
+		if errors.Is(err, errSkipped) {
+			continue // next printed the warning
 		}
 		if err != nil {
 			fmt.Fprintf(stderr, "ecobpf energy: %v\n", err)
@@ -247,7 +247,8 @@ func openEnergySampler(o pipelineFlags, stderr io.Writer) (sampler.Sampler, ener
 			Xray:     o.xray,
 		})
 		if err == nil {
-			log := openPrograms(s, newWarner(stderr))
+			log := &proclog.Log{}
+			startPrograms(log, s, newWarner(stderr))
 			return s, openEnergySymbolizer(log), processes{commOf(log), fileOf(log), service.New(procFS).Service, log}, nil
 		}
 		if !errors.Is(err, sampler.ErrUnsupported) || o.sf.mockWatts <= 0 {

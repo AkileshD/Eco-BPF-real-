@@ -78,6 +78,8 @@ sudo ecobpf uninstall                      # stops it and removes everything it 
 
 It takes the same flags as `ecobpf serve` and saves them in `/etc/ecobpf/config.json`. The dashboard listens on `127.0.0.1:7070` only; to open it from your own machine, use `ssh -L 7070:127.0.0.1:7070 <server>`. Running `install` again updates the program and keeps the settings.
 
+On a laptop it goes on by itself after a sleep. The seconds around the sleep are left out, because nothing can say who used that energy.
+
 ## Energy per container, pod and service
 
 ```sh

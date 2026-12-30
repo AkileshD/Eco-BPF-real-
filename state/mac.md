@@ -31,7 +31,8 @@
 20. **V34 (new, from S49):** the page Sites of the dashboard on real joules, right after V32 (5 minutes, by hand, needs `caddy`): the same page as in the terminal, twice the load, and the projector.
 21. **V35 (new, from S35):** the X-ray of a search, before and after its answer: `sudo scripts/victus.sh V35` (about 2 minutes, right after V32). It also says what the second probe costs. The kernel part changed again: V4 and V5 once for V31, V32 and V35.
 22. **V36 (new, after S35):** programs that end within a moment, such as compilers, have names now: `sudo scripts/victus.sh V36` (under a minute, needs nothing extra).
-23. **Every run counts only when its results are in `victus/results/`, committed and pushed** (VICTUS.md, "MANDATORY" at the top).
+23. **V37 (new, after S35):** the laptop sleeps for 10 seconds, and the agent has to go on by itself after that: `sudo scripts/victus.sh V37` (about a minute, the screen goes dark).
+24. **Every run counts only when its results are in `victus/results/`, committed and pushed** (VICTUS.md, "MANDATORY" at the top).
 
 The tasks themselves: `scripts/victus.sh` does V1–V9, V11, V12 and V14 in one go (VICTUS.md §0 and §4). V30 (instead of V10 and V13) and V15 need a browser. V16 (every number the paper needs, 5 repetitions each) runs after V3, V5, V6, V9, V12 and V14 pass. It changes no code; the paper is changed to match the numbers, never the reverse.
 
@@ -505,3 +506,9 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - For `search.rankNaive`, every accepted patch needs 62 to 68% fewer joules (2 of 10 with the new question, 2 of 9 with the example). For `report.buildRowByRow`, the three accepted ones are no real gain: 7.8% fewer, 0.8% more and 3.5% more.
   - What goes wrong in the rest: invented names and wrong types (they do not build), then a changed helper in another file, which lab mode rejects. With the default three tries the model hears the reason each time, so a user's chance is better than one in five, but it stays a small model.
   - Repaired on the way: an answer with its `package` line below the imports was "not Go". That was half of the failed tries with the old question for the search.
+- **After the laptop has slept (2026-12-30, Mac):** a fault that nobody had seen, because no run was ever longer than a few minutes. When a computer goes to sleep, or a CPU is switched off, Linux takes the perf events of these CPUs away and never brings them back. The agent had no samples from them until somebody restarted it, gave no warning, and split all the energy among the programs on the other CPUs.
+  - **Shown in the cloud** (kernel 7.0, 4 CPUs, three of them switched off for 3 s): 99 samples a second on each before, then 0 on these three for good. With the fix, all four are back one interval later.
+  - `internal/sampler`: at each reading, a CPU without a single sample is asked if its event still runs (its time stands still if not). If one has stopped, or if other CPUs are on now, all events are opened again, and `Batch.Gap` says so. No eBPF code changed.
+  - `internal/rapl`: the meter leaves out an interval that the computer slept in ("the computer slept for 8h0m2s"). Its clock stands still meanwhile and the energy counter does not, or starts again. Longer sleeps were left out before, because the power was impossible. A short one looked fine.
+  - The program log (`internal/proclog`) starts again with the sampler. `pipeline.next` returns `errSkipped` for both cases, so `energy`, `serve`, `tui` and `top` go on. `/health` counts these intervals as skipped.
+  - For the Victus: V37, with a real sleep.

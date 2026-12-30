@@ -3,6 +3,7 @@
 package sampler
 
 import (
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -76,5 +77,39 @@ func TestPrivilegedSmoke(t *testing.T) {
 	// A second read drains only what arrived since the first.
 	if _, err := s.Read(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestPrivilegedCPUComesBack switches one CPU off and on again. That is what happens to all but
+// the first when the computer goes to sleep.
+func TestPrivilegedCPUComesBack(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	s, err := Open(Config{Event: EventCPUClock, FreqHz: 999})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	cpus := s.CPUs()
+	last := cpus[len(cpus)-1]
+	online := fmt.Sprintf("/sys/devices/system/cpu/cpu%d/online", last)
+	if err := os.WriteFile(online, []byte("0"), 0); err != nil {
+		t.Skip("no CPU can be switched off here: ", err)
+	}
+	if err := os.WriteFile(online, []byte("1"), 0); err != nil {
+		t.Fatal(err)
+	}
+	for i, wantGap := range []bool{false, true, false} { // the first batch has samples from before
+		b, err := s.Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := b.CPUs[len(b.CPUs)-1]
+		t.Logf("batch %d: %+v %q", i+1, c, b.Gap)
+		if c.CPU != last || b.Gap != "" != wantGap || i > 0 && c.Samples+c.Idle > 0 == wantGap {
+			t.Errorf("batch %d: %+v, gap %q", i+1, c, b.Gap)
+		}
+		time.Sleep(200 * time.Millisecond)
 	}
 }

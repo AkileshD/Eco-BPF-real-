@@ -24,12 +24,15 @@ const maxFreqHz = 10000
 
 type linuxSampler struct {
 	loaded                *ebpf.Collection
+	program               *ebpf.Program // the one that counts the samples
 	counts, stacks, stats *ebpf.Map
 	requests              *requestReader // nil without Config.Requests
-	fds                   []int          // one perf event per CPU, same order as cpus
-	cpus                  []int
 	event                 Event
-	prev                  []CPUStats // running totals at the previous Read, same order as cpus
+	freq                  int
+	online                string // the list of CPUs that the perf events were opened for
+	cpus                  []int
+	fds                   []int            // one perf event per CPU, same order as cpus
+	prev                  map[int]CPUStats // running totals at the previous Read, by CPU
 }
 
 // Open loads the eBPF program and attaches it to a sampling perf event on every online
@@ -42,11 +45,7 @@ func Open(cfg Config) (Sampler, error) {
 	if freq < 1 || freq > maxFreqHz {
 		return nil, fmt.Errorf("sampler: frequency %d Hz is outside 1 to %d", freq, maxFreqHz)
 	}
-	raw, err := os.ReadFile(onlineCPUsPath)
-	if err != nil {
-		return nil, fmt.Errorf("sampler: %w", err)
-	}
-	cpus, err := ParseCPUList(string(raw))
+	online, cpus, err := onlineCPUs()
 	if err != nil {
 		return nil, fmt.Errorf("sampler: %w", err)
 	}
@@ -55,7 +54,7 @@ func Open(cfg Config) (Sampler, error) {
 		return nil, fmt.Errorf("sampler: remove memlock limit: %w", err)
 	}
 
-	s := &linuxSampler{cpus: cpus, prev: make([]CPUStats, len(cpus))}
+	s := &linuxSampler{online: online, freq: freq, prev: map[int]CPUStats{}}
 	cfg.Requests = cfg.Requests || cfg.Xray
 	program, all := "on_sample", []string{"on_sample"}
 	if cfg.Requests {
@@ -67,22 +66,31 @@ func Open(cfg Config) (Sampler, error) {
 	if s.loaded, err = load(all); err != nil {
 		return nil, fmt.Errorf("sampler: load eBPF program (run as root): %w", err)
 	}
+	s.program = s.loaded.Programs[program]
 	s.counts, s.stacks, s.stats = s.loaded.Maps["counts"], s.loaded.Maps["stacks"], s.loaded.Maps["stats"]
 	if cfg.Requests {
 		s.requests = newRequestReader(s.loaded, cfg.Warn)
 	}
-	s.event, s.fds, err = openEvents(cfg, cpus, freq)
+	var fds []int
+	if s.event, fds, err = openEvents(cfg, cpus, freq); err == nil {
+		err = s.start(cpus, fds)
+	}
 	if err != nil {
-		s.loaded.Close()
+		s.Close()
 		return nil, err
 	}
-	for i, fd := range s.fds {
-		if err := attach(fd, s.loaded.Programs[program].FD()); err != nil {
-			s.Close()
-			return nil, fmt.Errorf("sampler: attach to cpu %d: %w", cpus[i], err)
-		}
-	}
 	return s, nil
+}
+
+// onlineCPUs returns the CPUs that are switched on, as the kernel writes them ("0-11") and as
+// numbers.
+func onlineCPUs() (string, []int, error) {
+	raw, err := os.ReadFile(onlineCPUsPath)
+	if err != nil {
+		return "", nil, err
+	}
+	cpus, err := ParseCPUList(string(raw))
+	return string(raw), cpus, err
 }
 
 // load loads these programs, one for the samples and one for each probe. What isn't loaded
@@ -133,6 +141,8 @@ func perfAttr(ev Event, freq int) *unix.PerfEventAttr {
 		Size:   uint32(unsafe.Sizeof(unix.PerfEventAttr{})),
 		Sample: uint64(freq), // with PerfBitFreq this is sample_freq, not sample_period
 		Bits:   unix.PerfBitFreq | unix.PerfBitDisabled,
+
+		Read_format: unix.PERF_FORMAT_TOTAL_TIME_ENABLED, // for stopped
 	}
 	switch ev {
 	case EventCPUClock:
@@ -178,6 +188,54 @@ func attach(fd, progFD int) error {
 	return nil
 }
 
+// start lets the program count the samples of these perf events, in place of the ones before.
+func (s *linuxSampler) start(cpus, fds []int) error {
+	closeAll(s.fds)
+	s.cpus, s.fds = cpus, fds
+	for i, fd := range fds {
+		if err := attach(fd, s.program.FD()); err != nil {
+			return fmt.Errorf("sampler: attach to cpu %d: %w", cpus[i], err)
+		}
+	}
+	return nil
+}
+
+// repair opens all perf events again if one has stopped, or if other CPUs are switched on now.
+// When the computer goes to sleep, or a CPU is switched off, the kernel takes the events of
+// those CPUs away and does not bring them back. It returns what is wrong with the interval of
+// these stats, "" if nothing is.
+func (s *linuxSampler) repair(stats []CPUStats) string {
+	online, cpus, err := onlineCPUs()
+	if err != nil {
+		return ""
+	}
+	fine := online == s.online
+	for i, c := range stats {
+		fine = fine && (c.Samples+c.Idle > 0 || !stopped(s.fds[i]))
+	}
+	if fine {
+		return ""
+	}
+	const what = "the counters of some CPUs had stopped, because the computer slept or a CPU was switched on or off"
+	fds, err := openAll(s.event, cpus, s.freq)
+	if err == nil {
+		err = s.start(cpus, fds)
+	}
+	if err != nil {
+		return fmt.Sprintf("%s. Opening them again failed, the next try is in the next interval: %v", what, err)
+	}
+	s.online = online
+	return what
+}
+
+// stopped reports whether a perf event counts no more: the time that it has run stands still.
+func stopped(fd int) bool {
+	var before, after [16]byte // its count, and in the second half that time
+	_, err := unix.Read(fd, before[:])
+	_, err2 := unix.Read(fd, after[:])
+	return err == nil && err2 == nil && [8]byte(before[8:]) == [8]byte(after[8:])
+}
+
 func (s *linuxSampler) Event() Event { return s.event }
 func (s *linuxSampler) CPUs() []int  { return append([]int(nil), s.cpus...) }
 
@@ -206,8 +264,12 @@ func (s *linuxSampler) Read() (Batch, error) {
 	if err := clearMap(s.stacks); err != nil {
 		return Batch{}, err
 	}
-	if b.CPUs, err = s.readStats(); err != nil || s.requests == nil {
+	if b.CPUs, err = s.readStats(); err != nil {
 		return b, err
+	}
+	b.Gap = s.repair(b.CPUs)
+	if s.requests == nil {
+		return b, nil
 	}
 	b.Requests, err = s.requests.read(b.Records)
 	return b, err
@@ -297,8 +359,8 @@ func (s *linuxSampler) readStats() ([]CPUStats, error) {
 				Dropped: v.Dropped, StackErrors: v.StackErrors}
 		}
 		cur.CPU = cpu
-		out[i] = statsDelta(cur, s.prev[i])
-		s.prev[i] = cur
+		out[i] = statsDelta(cur, s.prev[cpu])
+		s.prev[cpu] = cur
 	}
 	return out, nil
 }

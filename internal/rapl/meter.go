@@ -2,6 +2,7 @@ package rapl
 
 import (
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -20,12 +21,18 @@ type Reading struct {
 // Meter turns successive counter readings into watts. Every interval goes through
 // Delta (wraparound) and CheckPlausible (resets, bogus values).
 type Meter struct {
-	src      EnergySource
-	now      func() time.Time
-	maxWatts float64
-	prevUJ   uint64
-	prevT    time.Time
+	src       EnergySource
+	now       func() time.Time
+	asleep    func() time.Duration // how long the computer has slept so far
+	maxWatts  float64
+	prevUJ    uint64
+	prevT     time.Time
+	prevSlept time.Duration
 }
+
+// shortestSleep is less than any real sleep, and more than two clocks can differ that are read
+// one after the other.
+const shortestSleep = 500 * time.Millisecond
 
 // NewMeter takes a first reading of src. now nil means time.Now; maxWatts <= 0 means
 // DefaultMaxWatts.
@@ -39,29 +46,34 @@ func NewMeter(src EnergySource, now func() time.Time, maxWatts float64) (*Meter,
 	if maxWatts <= 0 {
 		maxWatts = DefaultMaxWatts
 	}
-	m := &Meter{src: src, now: now, maxWatts: maxWatts}
+	m := &Meter{src: src, now: now, asleep: asleep, maxWatts: maxWatts}
 	uj, err := src.ReadUJ()
 	if err != nil {
 		return nil, err
 	}
-	m.prevUJ, m.prevT = uj, now()
+	m.prevUJ, m.prevT, m.prevSlept = uj, now(), asleep()
 	return m, nil
 }
 
 // Next reads the counter and returns the power since the previous call.
 //
-// An implausible interval (ErrImplausible, e.g. a counter reset) returns an error but
-// still moves the baseline forward, so the next interval is measured cleanly.
+// An implausible interval (ErrImplausible, e.g. a counter reset, or the computer slept in it)
+// returns an error but still moves the baseline forward, so the next interval is measured
+// cleanly.
 // A failed read leaves the baseline unchanged.
 func (m *Meter) Next() (Reading, error) {
 	uj, err := m.src.ReadUJ()
 	if err != nil {
 		return Reading{}, err
 	}
-	t := m.now()
-	prevUJ, prevT := m.prevUJ, m.prevT
-	m.prevUJ, m.prevT = uj, t
+	t, slept := m.now(), m.asleep()
+	prevUJ, prevT, prevSlept := m.prevUJ, m.prevT, m.prevSlept
+	m.prevUJ, m.prevT, m.prevSlept = uj, t, slept
 
+	// The energy counter goes on in a sleep, or starts again after it, but the clock stands still.
+	if d := slept - prevSlept; d > shortestSleep {
+		return Reading{}, fmt.Errorf("%w: the computer slept for %v", ErrImplausible, d.Round(time.Second))
+	}
 	d, err := Delta(prevUJ, uj, m.src.MaxRangeUJ())
 	if err != nil {
 		return Reading{}, err

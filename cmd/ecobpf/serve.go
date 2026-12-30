@@ -17,7 +17,6 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
 	"github.com/AkileshD/Eco-BPF-real-/internal/export"
-	"github.com/AkileshD/Eco-BPF-real-/internal/rapl"
 	"github.com/AkileshD/Eco-BPF-real-/web"
 )
 
@@ -198,8 +197,9 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 }
 
 // collect runs the pipeline once per interval until ctx is done and hands every
-// attributed interval to the exporters. Skipped (implausible RAPL) intervals go to
-// skipped. It returns the exit code: 0 when stopped, 1 on a fatal pipeline error.
+// attributed interval to the exporters. Skipped intervals (implausible RAPL, or some CPUs
+// without samples) go to skipped. It returns the exit code: 0 when stopped, 1 on a fatal
+// pipeline error.
 func collect(ctx context.Context, p *pipeline, every time.Duration, exporters []export.Exporter, skipped func(error), stderr io.Writer) int {
 	tick := time.NewTicker(every)
 	defer tick.Stop()
@@ -211,7 +211,7 @@ func collect(ctx context.Context, p *pipeline, every time.Duration, exporters []
 		case <-tick.C:
 		}
 		iv, err := p.next(energy.Options{}) // no filter, no cut: the API filters per request
-		if errors.Is(err, rapl.ErrImplausible) {
+		if errors.Is(err, errSkipped) {
 			skipped(err)
 			continue
 		}

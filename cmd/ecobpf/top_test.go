@@ -195,9 +195,9 @@ func busySym(kernelErr error) *fakeTopSym {
 
 // The full view end to end: fake sampler → fake symbolizer → table or JSON.
 func TestTopFullView(t *testing.T) {
-	realS, realSym, realLog, realFS := openSampler, openSymbolizer, openLog, procFS
-	defer func() { openSampler, openSymbolizer, openLog, procFS = realS, realSym, realLog, realFS }()
-	openLog = func(fs.FS, []int) (*proclog.Log, error) { return &proclog.Log{}, nil }
+	realS, realSym, realLog, realFS := openSampler, openSymbolizer, startLog, procFS
+	defer func() { openSampler, openSymbolizer, startLog, procFS = realS, realSym, realLog, realFS }()
+	startLog = func(*proclog.Log, fs.FS, []int) error { return nil }
 	fake := &fakeSampler{batch: busyBatch()}
 	openSampler = func(sampler.Config) (sampler.Sampler, error) { return fake, nil }
 	procFS = fstest.MapFS{
@@ -302,7 +302,7 @@ func TestTopFullView(t *testing.T) {
 }
 
 func TestTopJSONWriteError(t *testing.T) {
-	v := &topView{o: topOptions{json: true}, sym: busySym(nil), programs: &proclog.Log{}, stdout: failWriter{}, stderr: &bytes.Buffer{}, warner: newWarner(&bytes.Buffer{})}
+	v := &topView{o: topOptions{json: true}, s: &fakeSampler{}, sym: busySym(nil), programs: &proclog.Log{}, stdout: failWriter{}, stderr: &bytes.Buffer{}, warner: newWarner(&bytes.Buffer{})}
 	if err := v.interval(time.Unix(0, 0), busyBatch()); err == nil {
 		t.Error("write error not returned")
 	}

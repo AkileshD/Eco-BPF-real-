@@ -1130,6 +1130,31 @@ def cmd_ended(out):
     return v
 
 
+# ---- V37: the computer sleeps ----
+
+def cmd_slept(out):
+    v = Verdict()
+    said = re.search(r"the computer slept for (\S+)", read(out + "/v37-energy.txt"))
+    if said:
+        v.note("slept for %s" % said.group(1))
+    else:
+        v.check("no interval was left out: did it sleep at all? %s" % " ".join(read(out + "/v37-sleep.txt").split())[:200])
+    ivs = raw_intervals(out + "/v37-top.txt")
+    if v.need(len(ivs) >= 20, "only %d intervals (see v37-top.txt)" % len(ivs)):
+        rate = lambda iv, cpu: sum(iv[1].get(cpu, (0, 0))[:2])
+        slow = [cpu for cpu in sorted(ivs[0][1]) if min(rate(iv, cpu) for iv in ivs[-5:]) < 50]
+        v.need(not slow, "these CPUs have hardly any samples after the sleep: %s" % slow)
+        again = any("counters of some CPUs had stopped" in w for w in warns(out + "/v37-top.txt"))
+        v.note("%d CPUs, their counters %s" % (len(ivs[0][1]), "had stopped and were opened again" if again else "went on by themselves"))
+    es = jsonl(out + "/v37-energy.txt")
+    if v.need(len(es) >= 15, "only %d intervals with joules (see v37-energy.txt)" % len(es)):
+        watts = [e["package_j"] / e["interval_ms"] * 1000 for e in es]
+        v.note("%.1f W in the middle, %.1f W at most" % (statistics.median(watts), max(watts)))
+        v.need(max(watts) < 3 * statistics.median(watts), "one interval has the energy of the sleep in it")
+        v.need(all(e["invariant_ok"] for e in es), "the sums differ from the active energy")
+    return v
+
+
 COMMANDS = {
     "doctor": cmd_doctor, "power": cmd_power, "calibrate": cmd_calibrate, "sampler": cmd_sampler, "top": cmd_top,
     "energy": cmd_energy, "frames": cmd_frames, "serve": cmd_serve, "race": cmd_race, "loadgen": cmd_loadgen,
@@ -1137,7 +1162,7 @@ COMMANDS = {
     "ghosts": cmd_ghosts, "served": cmd_served, "cheaper": cmd_cheaper, "predictions": cmd_predictions,
     "predicted": cmd_predicted, "whatif-table": cmd_whatif_table, "whatif": cmd_whatif, "names": cmd_names,
     "lab": cmd_lab, "services": cmd_services, "metrics": cmd_metrics, "blame": cmd_blame, "dashboard": cmd_dashboard, "chance": cmd_chance,
-    "requests": cmd_requests, "xray": cmd_xray, "ended": cmd_ended,
+    "requests": cmd_requests, "xray": cmd_xray, "ended": cmd_ended, "slept": cmd_slept,
 }
 
 

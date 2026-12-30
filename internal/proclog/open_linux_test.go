@@ -26,8 +26,8 @@ func TestPrivilegedOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, err := Open(os.DirFS("/"), cpus)
-	if err != nil {
+	var l Log
+	if err := l.Start(os.DirFS("/"), cpus); err != nil {
 		t.Fatal(err)
 	}
 	defer l.Close()
@@ -51,7 +51,7 @@ func TestPrivilegedOpen(t *testing.T) {
 			t.Fatalf("pid %d: %q %q %v", pid, l.Comm(pid), l.File(pid), code)
 		}
 	}
-	t.Logf("%v; the last one: %v", l, l.Code(pids[len(pids)-1]))
+	t.Logf("%v; the last one: %v", &l, l.Code(pids[len(pids)-1]))
 	if l.Lost() != 0 {
 		t.Errorf("%d reports lost", l.Lost())
 	}
@@ -61,7 +61,10 @@ func TestPrivilegedOpen(t *testing.T) {
 		t.Errorf("still knows %q", got)
 	}
 
-	// Far more programs than a ring has room for, with nobody reading.
+	// Far more programs than a ring has room for, with nobody reading. And from a new start.
+	if err := l.Start(os.DirFS("/"), cpus); err != nil {
+		t.Fatal(err)
+	}
 	const many = 8000
 	if err := exec.Command("/bin/sh", "-c", fmt.Sprintf("for p in 1 2 3 4; do (i=0; while [ $i -lt %d ]; do /bin/true; i=$((i+1)); done) & done; wait", many/4)).Run(); err != nil {
 		t.Fatal(err)

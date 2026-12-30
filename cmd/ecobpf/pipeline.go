@@ -113,9 +113,19 @@ func (p *pipeline) Close() error {
 	return p.s.Close()
 }
 
+// errSkipped means that one interval has no result, because its energy or its samples are not
+// right. The next one can be fine.
+var errSkipped = errors.New("interval skipped")
+
+func (p *pipeline) skip(why error) (energyInterval, error) {
+	err := fmt.Errorf("%w: %w", errSkipped, why)
+	fmt.Fprintf(p.stderr, "warn: %v\n", err)
+	return energyInterval{}, err
+}
+
 // next reads one interval (meter and sampler back to back, so both cover almost the
-// same window) and attributes it with energy.Compute. An error that wraps
-// rapl.ErrImplausible (e.g. a counter reset) means the interval was skipped: the
+// same window) and attributes it with energy.Compute. An error that wraps errSkipped
+// means the interval was skipped (the energy counter was reset, or the computer slept): the
 // meter moved its baseline on, the interval's samples are dropped too, and a warning
 // was printed; the caller goes on. Any other error is fatal. Warnings about sampler
 // health, the invariant and the idle baseline are printed once each.
@@ -125,10 +135,13 @@ func (p *pipeline) next(opt energy.Options) (energyInterval, error) {
 	if err != nil {
 		return energyInterval{}, err
 	}
+	if b.Gap != "" {
+		startPrograms(p.who.log, p.s, p.warn)
+		return p.skip(errors.New(b.Gap))
+	}
 	readPrograms(p.who.log, p.warn)
 	if errors.Is(merr, rapl.ErrImplausible) {
-		fmt.Fprintf(p.stderr, "warn: interval skipped: %v\n", merr)
-		return energyInterval{}, merr
+		return p.skip(merr)
 	}
 	if merr != nil {
 		return energyInterval{}, merr

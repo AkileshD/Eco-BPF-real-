@@ -111,6 +111,9 @@ type Batch struct {
 	// MissingStacks counts stack ids that were in a key but not in the stack table any
 	// more (cleared between the sample and the read). Those frames come back empty.
 	MissingStacks int
+	// Gap says why samples are missing: the counters of some CPUs had stopped. They run again
+	// from now on. "" if nothing is missing.
+	Gap string
 	// Requests are the requests that the samples' tags mean, and those that began without
 	// getting a sample. nil without Config.Requests.
 	Requests []gohttp.Request

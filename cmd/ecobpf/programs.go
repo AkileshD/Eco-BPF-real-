@@ -9,17 +9,15 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/internal/top"
 )
 
-var openLog = proclog.Open // replaced by tests
+var startLog = (*proclog.Log).Start // replaced by tests
 
-// openPrograms starts to note which programs run. It works without that, too: then those that
-// end within an interval have no names.
-func openPrograms(s sampler.Sampler, warn warner) *proclog.Log {
-	l, err := openLog(procFS, s.CPUs())
-	if err != nil {
+// startPrograms starts to note which programs run, and does it again when the sampler had to
+// open its counters again. It works without that, too: then those that end within an interval
+// have no names.
+func startPrograms(l *proclog.Log, s sampler.Sampler, warn warner) {
+	if err := startLog(l, procFS, s.CPUs()); err != nil {
 		warn.warnOnce("programs", fmt.Sprintf("programs that end within an interval will have no names: %v", err))
-		return &proclog.Log{}
 	}
-	return l
 }
 
 // readPrograms notes what the programs did since the last time. It comes after the samples.

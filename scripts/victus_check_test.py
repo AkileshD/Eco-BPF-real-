@@ -316,6 +316,21 @@ class CheckTest(unittest.TestCase):
         self.assertResult(run(ok=False), "FAIL", "the sums differ")
         self.assertResult(run(warnings="warn: 12 reports about programs that started or ended were lost, so some may have no names (shown once)\n"), "FAIL", "12 reports about programs")
 
+    def test_slept(self):
+        def run(after=99, seconds=24, gap="", said="warn: interval skipped: rapl: implausible energy reading: the computer slept for 10s\n", joules=20.0, ok=True):
+            self.f.put("v37-top.txt", raw("cycles", [(99, 0, 3, 0)] * (seconds - 6)) + gap + raw("cycles", [(after, 0, 3, 0)] * 6))
+            ivs = [{"interval_ms": 1000, "package_j": 20.0, "invariant_ok": ok}] * 20 + [{"interval_ms": 1000, "package_j": joules, "invariant_ok": ok}]
+            self.f.put("v37-energy.txt", said + "\n".join(json.dumps(iv) for iv in ivs))
+            self.f.put("v37-sleep.txt", "[s2idle] deep\nrtcwake: no alarm\n")
+            return vc.cmd_slept(self.f.dir)
+        self.assertResult(run(), "PASS", "slept for 10s; 4 CPUs, their counters went on by themselves; 20.0 W in the middle, 20.0 W at most")
+        self.assertResult(run(gap="warn: the counters of some CPUs had stopped, because the computer slept\n"), "PASS", "had stopped and were opened again")
+        self.assertResult(run(after=0), "FAIL", "hardly any samples after the sleep: [0, 1, 2, 3]")
+        self.assertResult(run(said=""), "CHECK", "did it sleep at all? [s2idle] deep rtcwake: no alarm")
+        self.assertResult(run(joules=90.0), "FAIL", "the energy of the sleep")
+        self.assertResult(run(seconds=12), "FAIL", "only 12 intervals")
+        self.assertResult(run(ok=False), "FAIL", "the sums differ")
+
     def installed(self, **change):
         """A results folder for V18 as a good run leaves it, with some files changed."""
         files = {

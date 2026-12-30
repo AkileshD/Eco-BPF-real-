@@ -24,12 +24,14 @@ type ring struct {
 	mem []byte
 }
 
-// Open starts the reports of these CPUs, for all programs, and adds what runs already. fsys
-// is rooted at "/". It needs root, or CAP_PERFMON. Close the Log when done.
-func Open(fsys fs.FS, cpus []int) (*Log, error) {
+// Start starts the reports of these CPUs, for all programs, and adds what runs already. fsys
+// is rooted at "/". It needs root, or CAP_PERFMON. Close the Log when done. The reports of a
+// CPU end when it is switched off, also for the sleep of the computer: then Start again.
+func (l *Log) Start(fsys fs.FS, cpus []int) error {
+	l.Close()
 	stopped, err := unix.Eventfd(0, unix.EFD_CLOEXEC)
 	if err != nil {
-		return nil, fmt.Errorf("proclog: eventfd: %w", err)
+		return fmt.Errorf("proclog: eventfd: %w", err)
 	}
 	var rings []ring
 	wait := []unix.PollFd{{Fd: int32(stopped), Events: unix.POLLIN}}
@@ -44,23 +46,25 @@ func Open(fsys fs.FS, cpus []int) (*Log, error) {
 		r, err := openRing(cpu)
 		if err != nil {
 			free()
-			return nil, fmt.Errorf("proclog: cpu %d: %w", cpu, err)
+			return fmt.Errorf("proclog: cpu %d: %w", cpu, err)
 		}
 		rings = append(rings, r)
 		wait = append(wait, unix.PollFd{Fd: int32(r.fd), Events: unix.POLLIN})
 	}
-	l := &Log{records: func() (all []Event, until, lost uint64) {
+	if err := l.addRunning(fsys); err != nil {
+		free()
+		return err
+	}
+	l.mu.Lock()
+	l.records = func() (all []Event, until, lost uint64) {
 		until = now() - settle
 		for _, r := range rings {
 			events, n := parse(r.read())
 			all, lost = append(all, events...), lost+n
 		}
 		return all, until, lost
-	}}
-	if err := l.addRunning(fsys); err != nil {
-		free()
-		return nil, err
 	}
+	l.mu.Unlock()
 
 	// Usually Read is often enough. When thousands of programs start in a second, a ring is
 	// full before that, so somebody has to empty it when it is half full.
@@ -84,10 +88,10 @@ func Open(fsys fs.FS, cpus []int) (*Log, error) {
 		<-done
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		l.records = nil
+		l.records, l.early = nil, nil
 		free()
 	}
-	return l, nil
+	return nil
 }
 
 // now is the time on the clock that the reports have.

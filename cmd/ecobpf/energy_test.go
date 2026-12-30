@@ -40,11 +40,11 @@ func steps(n int) (uint64, error) { return uint64(n) * 2_000_000, nil }
 // test and restores them afterwards.
 func energyEnv(t *testing.T, s sampler.Sampler, read func(int) (uint64, error)) *fakeTopSym {
 	t.Helper()
-	realS, realSym, realMeter, realLog, realFS, realEnv := openSampler, openEnergySymbolizer, openEnergyMeter, openLog, procFS, getenv
+	realS, realSym, realMeter, realLog, realFS, realEnv := openSampler, openEnergySymbolizer, openEnergyMeter, startLog, procFS, getenv
 	t.Cleanup(func() {
-		openSampler, openEnergySymbolizer, openEnergyMeter, openLog, procFS, getenv = realS, realSym, realMeter, realLog, realFS, realEnv
+		openSampler, openEnergySymbolizer, openEnergyMeter, startLog, procFS, getenv = realS, realSym, realMeter, realLog, realFS, realEnv
 	})
-	openLog = func(fs.FS, []int) (*proclog.Log, error) { return &proclog.Log{}, nil }
+	startLog = func(*proclog.Log, fs.FS, []int) error { return nil }
 	openSampler = func(sampler.Config) (sampler.Sampler, error) {
 		if s == nil {
 			return nil, sampler.ErrUnsupported
@@ -249,6 +249,46 @@ func TestEnergyImplausible(t *testing.T) {
 	}
 	if strings.Count(errOut, "warn: interval skipped") != 1 || strings.Count(out, "package 1.000 J") != 2 {
 		t.Errorf("implausible interval:\n%s\n%s", out, errOut)
+	}
+}
+
+// waking has a gap in its third batch, as after a sleep of the computer.
+type waking struct {
+	fakeSampler
+	reads int
+}
+
+func (f *waking) Read() (sampler.Batch, error) {
+	f.reads++
+	b := f.batch
+	if f.reads == 3 {
+		b.Gap = "the counters had stopped"
+	}
+	return b, nil
+}
+
+// An interval without the samples of some CPUs is skipped, and the log of the programs starts
+// again with the sampler.
+func TestGap(t *testing.T) {
+	for _, c := range []struct {
+		args            []string
+		table, warning  string
+		tables, started int
+	}{
+		{[]string{"energy", "-idle-watts", "0"}, "package 2.000 J", "warn: interval skipped: the counters had stopped\n", 2, 2},
+		{[]string{"top"}, "event cpu-clock  samples", "warn: the counters had stopped\n", 2, 2},
+		{[]string{"top", "-raw"}, "cpu   samples", "warn: the counters had stopped\n", 3, 0},
+	} {
+		energyEnv(t, &waking{fakeSampler: fakeSampler{batch: busyBatch()}}, steps)
+		realSym, starts := openSymbolizer, 0
+		openSymbolizer = func(*proclog.Log) topSymbolizer { return busySym(nil) }
+		startLog = func(*proclog.Log, fs.FS, []int) error { starts++; return nil }
+		var out, errOut bytes.Buffer
+		code := run(append(c.args, "-interval", "100ms", "-count", "3"), &out, &errOut)
+		openSymbolizer = realSym
+		if code != 0 || strings.Count(out.String(), c.table) != c.tables || strings.Count(errOut.String(), c.warning) != 1 || starts != c.started {
+			t.Errorf("%v: exit %d, log started %d times\n%s%s", c.args, code, starts, &out, &errOut)
+		}
 	}
 }
 

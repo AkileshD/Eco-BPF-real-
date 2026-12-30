@@ -123,9 +123,8 @@ func runTop(args []string, stdout, stderr io.Writer) int {
 
 	var v *topView
 	if !o.raw {
-		programs := openPrograms(s, newWarner(stderr))
-		defer programs.Close()
-		v = newTopView(o, s, programs, stdout, stderr)
+		v = newTopView(o, s, stdout, stderr)
+		defer v.programs.Close()
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -144,8 +143,15 @@ func runTop(args []string, stdout, stderr io.Writer) int {
 				fmt.Fprintf(stderr, "ecobpf top: %v\n", err)
 				return 1
 			}
+			if b.Gap != "" {
+				fmt.Fprintf(stderr, "warn: %s\n", b.Gap)
+			}
 			if o.raw {
 				printRaw(stdout, now, b, o.n)
+				continue
+			}
+			if b.Gap != "" {
+				startPrograms(v.programs, s, v.warner)
 				continue
 			}
 			if err := v.interval(now, b); err != nil {
@@ -160,8 +166,7 @@ func runTop(args []string, stdout, stderr io.Writer) int {
 // topView is the full (symbolized) view: one table or JSON object per interval.
 type topView struct {
 	o              topOptions
-	event          string
-	cpus           int
+	s              sampler.Sampler
 	sym            topSymbolizer
 	programs       *proclog.Log
 	comm           top.CommFunc
@@ -169,11 +174,13 @@ type topView struct {
 	warner
 }
 
-func newTopView(o topOptions, s sampler.Sampler, programs *proclog.Log, stdout, stderr io.Writer) *topView {
+func newTopView(o topOptions, s sampler.Sampler, stdout, stderr io.Writer) *topView {
+	programs := &proclog.Log{}
 	v := &topView{
-		o: o, event: s.Event().String(), cpus: len(s.CPUs()), sym: openSymbolizer(programs), programs: programs,
+		o: o, s: s, sym: openSymbolizer(programs), programs: programs,
 		comm: commOf(programs), stdout: stdout, stderr: stderr, warner: newWarner(stderr),
 	}
+	startPrograms(programs, s, v.warner)
 	if _, err := v.sym.Kernel(); err != nil {
 		what := "kernel frames still count as [kernel]"
 		if o.kernelDetail {
@@ -204,7 +211,7 @@ func (v *topView) interval(at time.Time, b sampler.Batch) error {
 		KernelDetail: v.o.kernelDetail, PID: v.o.pid, Comm: v.o.comm, N: v.o.n, ByTotal: v.o.sort == sortTotal,
 	})
 	iv := topInterval{
-		Time: at, IntervalMS: v.o.interval.Milliseconds(), Event: v.event, CPUs: v.cpus,
+		Time: at, IntervalMS: v.o.interval.Milliseconds(), Event: v.s.Event().String(), CPUs: len(v.s.CPUs()),
 		health: healthOf(b), KernelDetail: v.o.kernelDetail, Table: tb,
 	}
 	v.warnHealth(iv.health)

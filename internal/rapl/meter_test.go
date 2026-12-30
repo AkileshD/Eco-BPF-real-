@@ -3,6 +3,7 @@ package rapl
 import (
 	"errors"
 	"math"
+	"strings"
 	"testing"
 	"time"
 )
@@ -66,6 +67,33 @@ func TestMeter(t *testing.T) {
 	// No time passed: CheckPlausible rejects a zero interval.
 	if _, err := m.Next(); !errors.Is(err, ErrImplausible) {
 		t.Fatalf("zero dt err = %v, want ErrImplausible", err)
+	}
+}
+
+func TestMeterSleep(t *testing.T) {
+	clk := NewManualClock(time.Unix(0, 0))
+	mock, _ := NewMock(MockConfig{Watts: 10, Now: clk.Now})
+	m, err := NewMeter(mock, clk.Now, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var slept time.Duration
+	m.asleep = func() time.Duration { return slept }
+	for i, want := range []string{"", "the computer slept for 8h0m2s", "", ""} {
+		switch i {
+		case 1: // the power of this interval looks fine
+			slept += 8*time.Hour + 2*time.Second
+		case 3: // the two clocks are not read at the same time
+			slept += 3 * time.Millisecond
+		}
+		clk.Advance(time.Second)
+		r, err := m.Next()
+		if want == "" && (err != nil || r.DeltaUJ != 10_000_000) {
+			t.Errorf("interval %d: %+v, %v", i, r, err)
+		}
+		if want != "" && (!errors.Is(err, ErrImplausible) || !strings.Contains(err.Error(), want)) {
+			t.Errorf("interval %d: %v, want %q", i, err, want)
+		}
 	}
 }
 

@@ -21,6 +21,7 @@
 #   sudo scripts/victus.sh V32         # energy per site and page behind Caddy (~2 min; needs caddy)
 #   sudo scripts/victus.sh V35         # the X-ray of a search: before and after its answer (~2 min)
 #   sudo scripts/victus.sh V36         # programs that end within a moment: do they have names (under a minute)
+#   sudo scripts/victus.sh V37         # the laptop sleeps for 10 s: does every CPU count again after it (~1 min; the screen goes dark)
 #   sudo scripts/victus.sh V2 V4       # any subset, in the order given
 #
 # Every command's output goes to victus/results/<UTC time>-<commit>/, plus summary.md:
@@ -751,6 +752,17 @@ V36() { # programs that end within a moment: their names, and what the agent use
 	record V36 "$($CHECK ended "$OUT")"
 }
 
+V37() { # the computer sleeps for 10 s: every CPU has samples after it, and the sleep is left out
+	load_cpus 40 v37-load.txt
+	sleep 2
+	start_bg v37-top.txt bin/ecobpf top -raw -n 1 -count 24
+	start_bg v37-energy.txt bin/ecobpf energy ${MW[@]+"${MW[@]}"} -n 5 -count 24 -json
+	sleep 5
+	{ cat /sys/power/mem_sleep; rtcwake -m mem -s 10; } >"$OUT/v37-sleep.txt" 2>&1
+	wait "$LAST" 2>/dev/null
+	record V37 "$($CHECK slept "$OUT")"
+}
+
 V10() { record V10 $'CHECK	that dashboard is gone, V30 checks the new one: victus/tasks/V30-dashboard.md'; }
 V13() { record V13 $'CHECK	that dashboard is gone, V30 checks the new one: victus/tasks/V30-dashboard.md'; }
 V15() { record V15 $'CHECK	needs a browser, only steps 1 and 6: victus/tasks/V15-usability.md (the rest is in V30)'; }
@@ -884,7 +896,7 @@ V22() { # the check: the same pairs at the same request rate, and what RAPL show
 }
 # ---- run ----
 for t in $TASKS; do
-	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 to V27, V29 to V32, V35, V36; V16 and V28 are done by hand)"
+	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 to V27, V29 to V32, V35 to V37; V16 and V28 are done by hand)"
 done
 {
 	echo "# Victus run $(date -u +%Y-%m-%dT%H:%M:%SZ), commit $COMMIT"
