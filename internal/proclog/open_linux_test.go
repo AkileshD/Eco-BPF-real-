@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/sampler"
@@ -35,6 +35,10 @@ func TestPrivilegedOpen(t *testing.T) {
 	if l.Comm(self) == "" || l.File(self) == "" || len(l.Code(self)) == 0 {
 		t.Errorf("a program that ran before: %q %q %v", l.Comm(self), l.File(self), l.Code(self))
 	}
+	file, err := filepath.EvalSymlinks("/bin/true") // it has another name on some systems
+	if err != nil {
+		t.Fatal(err)
+	}
 	pids := []uint32{}
 	for range 200 {
 		cmd := exec.Command("/bin/true")
@@ -47,7 +51,7 @@ func TestPrivilegedOpen(t *testing.T) {
 	for _, pid := range pids {
 		code := l.Code(pid)
 		hasFile := slices.ContainsFunc(code, func(m symbol.Mapping) bool { return m.Path == l.File(pid) && m.Inode != 0 })
-		if l.Comm(pid) != "true" || !strings.HasSuffix(l.File(pid), "/true") || !hasFile {
+		if l.Comm(pid) != "true" || l.File(pid) != file || !hasFile {
 			t.Fatalf("pid %d: %q %q %v", pid, l.Comm(pid), l.File(pid), code)
 		}
 	}
@@ -73,7 +77,7 @@ func TestPrivilegedOpen(t *testing.T) {
 	l.Close()
 	n := 0
 	for _, p := range l.programs {
-		if p.comm == "true" && strings.HasSuffix(p.file, "/true") && len(p.code) > 1 {
+		if p.comm == "true" && p.file == file && len(p.code) > 1 {
 			n++
 		}
 	}

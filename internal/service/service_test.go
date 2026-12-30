@@ -64,7 +64,7 @@ func TestCgroups(t *testing.T) {
 	m := machine(map[string]uint64{
 		"/": 1, "/system.slice": 2, "/system.slice/caddy.service": 3, "/system.slice/docker-" + id1 + ".scope": 4,
 		"/system.slice/docker-" + id2 + ".scope": 5, "/machine.slice/libpod-" + id2 + ".scope": 6,
-		pod: 7, pod + "/cri-containerd-" + id1 + ".scope": 8, "/kubepods/pod" + id1[:32]: 9,
+		pod: 7, pod + "/cri-containerd-" + id1 + ".scope": 8, "/kubepods/pod" + id1[:32]: 9, "/user.slice/\x1b[2J.service": 10,
 	}, map[string]string{
 		"var/lib/docker/containers/" + id1 + "/config.v2.json":                   `{"ID":"` + id1 + `","Name":"/web","Config":{"Image":"caddy:2"}}`,
 		"var/lib/containers/storage/overlay-containers/containers.json":          `[{"id":"` + id1 + `","names":["other"]},{"id":"` + id2 + `","names":["db","db-1"]}]`,
@@ -76,14 +76,15 @@ func TestCgroups(t *testing.T) {
 	c := New(m)
 	c.now = func() time.Time { return now }
 	for id, want := range map[uint64]Service{
-		1: {"/", Cgroup, "/"},
-		3: {"caddy.service", Systemd, "/system.slice/caddy.service"},
-		4: {"web", Container, "/system.slice/docker-" + id1 + ".scope"},
-		5: {"db", Container, "/system.slice/docker-" + id2 + ".scope"}, // Docker does not know it, Podman does
-		6: {"db", Container, "/machine.slice/libpod-" + id2 + ".scope"},
-		7: {"shop/cart-7d9f", Pod, pod},
-		8: {"shop/cart-7d9f", Pod, pod},
-		9: {"pod " + id1[:32], Pod, "/kubepods/pod" + id1[:32]},
+		1:  {"/", Cgroup, "/"},
+		3:  {"caddy.service", Systemd, "/system.slice/caddy.service"},
+		4:  {"web", Container, "/system.slice/docker-" + id1 + ".scope"},
+		5:  {"db", Container, "/system.slice/docker-" + id2 + ".scope"}, // Docker does not know it, Podman does
+		6:  {"db", Container, "/machine.slice/libpod-" + id2 + ".scope"},
+		7:  {"shop/cart-7d9f", Pod, pod},
+		8:  {"shop/cart-7d9f", Pod, pod},
+		9:  {"pod " + id1[:32], Pod, "/kubepods/pod" + id1[:32]},
+		10: {"?[2J.service", Systemd, "/user.slice/?[2J.service"}, // it would clear the terminal
 	} {
 		if got := c.Service(id); got != want {
 			t.Errorf("cgroup %d: %+v, want %+v", id, got, want)

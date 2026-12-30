@@ -80,6 +80,8 @@ It takes the same flags as `ecobpf serve` and saves them in `/etc/ecobpf/config.
 
 On a laptop it goes on by itself after a sleep. The seconds around the sleep are left out, because nothing can say who used that energy. Watts are joules by the time that was recorded, and the curves in the dashboard have a gap there. If the computer's clock is set while the agent runs, the times of everything it has recorded since its start move along.
 
+The agent is root and reads the file of every program that runs, also of those that nobody should trust. So it believes nothing in them. It reads only regular files, and never more than 256 MB of one. A file that asks for more gets no function names. What a program shows the agent as its file counts for that program alone, and names are cut and cleaned before a terminal sees them. What a function is called is still up to the program that has it.
+
 ## Energy per container, pod and service
 
 ```sh

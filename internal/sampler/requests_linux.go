@@ -95,21 +95,37 @@ func (linuxPlatform) file(pid uint32) (fileID, error) {
 		return fileID{}, err
 	}
 	name, _ := os.Readlink(exe(pid))
-	st := info.Sys().(*syscall.Stat_t)
-	return fileID{dev: st.Dev, inode: st.Ino, mtime: info.ModTime().UnixNano(), path: name}, nil
+	return identify(info, name), nil
 }
 
-func (linuxPlatform) inspect(pid uint32) (gohttp.Server, error) {
+func identify(info os.FileInfo, name string) fileID {
+	st := info.Sys().(*syscall.Stat_t)
+	return fileID{dev: st.Dev, inode: st.Ino, mtime: info.ModTime().UnixNano(), path: name}
+}
+
+// probe opens the file once, and both the look and the probes go through that. A process can
+// start another program at any moment. If the probes went by its pid, they could land in the
+// other program's file, at this one's addresses. A probe changes a byte of the code there, and
+// in the middle of an instruction that breaks the program for everybody who runs it.
+func (l linuxPlatform) probe(pid uint32, id fileID) (gohttp.Server, io.Closer, error) {
 	f, err := os.Open(exe(pid))
 	if err != nil {
-		return gohttp.Server{}, err
+		return gohttp.Server{}, nil, err
 	}
 	defer f.Close()
-	return gohttp.Inspect(f)
+	if info, err := f.Stat(); err != nil || identify(info, id.path) != id {
+		return gohttp.Server{}, nil, errOther
+	}
+	s, err := gohttp.Inspect(f)
+	if err != nil {
+		return s, nil, err
+	}
+	set, err := l.attach(fmt.Sprintf("/proc/self/fd/%d", f.Fd()), s)
+	return s, set, err
 }
 
-func (l linuxPlatform) attach(pid uint32, s gohttp.Server) (io.Closer, error) {
-	program, err := link.OpenExecutable(exe(pid))
+func (l linuxPlatform) attach(file string, s gohttp.Server) (io.Closer, error) {
+	program, err := link.OpenExecutable(file)
 	if err != nil {
 		return nil, err
 	}

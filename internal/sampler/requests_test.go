@@ -76,6 +76,7 @@ func TestNames(t *testing.T) {
 // fakeOS runs made-up programs.
 type fakeOS struct {
 	runs    map[uint32]string // pid -> program
+	becomes map[uint32]string // what it runs as soon as somebody looks into its file
 	log     []string
 	probes  map[string]int
 	servers map[uint32]uint32 // what the kernel part knows: pid -> number
@@ -89,18 +90,31 @@ func (f *fakeOS) file(pid uint32) (fileID, error) {
 	return fileID{path: name}, nil
 }
 
-func (f *fakeOS) inspect(pid uint32) (gohttp.Server, error) {
+func (f *fakeOS) probe(pid uint32, id fileID) (gohttp.Server, io.Closer, error) {
+	if next, ok := f.becomes[pid]; ok { // right now
+		f.runs[pid] = next
+		delete(f.becomes, pid)
+	}
 	name := f.runs[pid]
-	f.log = append(f.log, "inspect "+name)
+	if name != id.path {
+		return gohttp.Server{}, nil, errOther
+	}
+	f.log = append(f.log, "probe "+name)
+	var s gohttp.Server
 	switch {
 	case strings.HasPrefix(name, "future"):
-		return gohttp.Server{}, errors.New("built with go9.9")
-	case strings.HasPrefix(name, "server"), name == "locked":
-		return gohttp.Server{Entry: 0x100, Answers: []uint64{0x200}}, nil
+		return s, nil, errors.New("built with go9.9")
+	case strings.HasPrefix(name, "server"):
+		s = gohttp.Server{Entry: 0x100, Answers: []uint64{0x200}}
+	case name == "locked":
+		return s, nil, errors.New("operation not permitted")
 	case name == "profiled":
-		return gohttp.Server{Entry: 0x100}, nil
+		s = gohttp.Server{Entry: 0x100}
+	default:
+		return s, nil, gohttp.ErrNotServer
 	}
-	return gohttp.Server{}, gohttp.ErrNotServer
+	f.probes[name]++
+	return s, fakeProbe{f, name}, nil
 }
 
 type fakeProbe struct {
@@ -109,15 +123,6 @@ type fakeProbe struct {
 }
 
 func (p fakeProbe) Close() error { p.os.probes[p.name]--; return nil }
-
-func (f *fakeOS) attach(pid uint32, s gohttp.Server) (io.Closer, error) {
-	name := f.runs[pid]
-	if name == "locked" {
-		return nil, errors.New("operation not permitted")
-	}
-	f.probes[name]++
-	return fakeProbe{f, name}, nil
-}
 
 func (f *fakeOS) tell(pid, number uint32, _ gohttp.Server) error { f.servers[pid] = number; return nil }
 func (f *fakeOS) forget(pid uint32) error                        { delete(f.servers, pid); return nil }
@@ -156,6 +161,15 @@ func TestFollower(t *testing.T) {
 	check("the last process of a program ends without another sample", []uint32{7}, 0, 1, 1)
 	sys.runs[1] = "server" // a shell that turns into the server
 	check("a process becomes a server", []uint32{1}, 1, 1, 2)
+	// One that starts another program between two looks gets no probe for the first one, and
+	// nobody remembers that the first one is no server.
+	sys.runs[20], sys.becomes = "server3", map[uint32]string{20: "init"}
+	check("a process is quicker", []uint32{1, 20}, 1, 1, 2)
+	sys.runs[21] = "server3"
+	check("another one runs that program", []uint32{1, 20, 21}, 1, 1, 3)
+	if sys.probes["server3"] != 1 {
+		t.Errorf("no probe in a server that somebody has left before: %v", sys.probes)
+	}
 	f.close()
 	if sys.probes["server"] != 0 || sys.probes["server2"] != 0 || len(sys.servers) != 0 {
 		t.Errorf("after close: probes %v, servers %v", sys.probes, sys.servers)

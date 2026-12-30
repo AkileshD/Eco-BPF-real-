@@ -177,8 +177,9 @@ func runEnergy(args []string, stdout, stderr io.Writer) int {
 }
 
 // packaged matches files that a distribution's package installed: only those have debug
-// files to get.
-var packaged = regexp.MustCompile(`^/(usr/(s?bin|lib[^/]*)|s?bin|lib[^/]*)/.*[^)]$`)
+// files to get. The names end up in a command that somebody runs as root, so nothing that a
+// shell acts on may be in there: in a container, anybody can have any file.
+var packaged = regexp.MustCompile(`^/(usr/(s?bin|lib\w*)|s?bin|lib\w*)/[\w./+@:-]+$`)
 
 // unnamed says how to get the function names of installed programs that came without them,
 // or "" if hardly any energy is in such code.

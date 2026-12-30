@@ -181,6 +181,20 @@ func (w webServer) get(t *testing.T, host, path string) string {
 	return res.Proto
 }
 
+// A process that has started another program since the last look gets no probe.
+func TestProbeOtherFile(t *testing.T) {
+	var l linuxPlatform
+	pid := uint32(os.Getpid())
+	id, err := l.file(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id.inode++
+	if _, probe, err := l.probe(pid, id); err != errOther || probe != nil {
+		t.Errorf("%v, %v", probe, err)
+	}
+}
+
 // TestPrivilegedRequests runs a real server and checks that the samples know their request.
 func TestPrivilegedRequests(t *testing.T) {
 	w := startWebServer(t)

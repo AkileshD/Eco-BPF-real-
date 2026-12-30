@@ -14,6 +14,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
 )
 
 // Service is what a cgroup belongs to.
@@ -118,6 +120,8 @@ func (c *Cgroups) scan() {
 			return nil
 		}
 		e := names.of("/" + strings.TrimPrefix(strings.TrimPrefix(path, base), "/"))
+		// Users can have cgroups with any name.
+		e.Name, e.Cgroup = symbol.Printable(e.Name), symbol.Printable(e.Cgroup)
 		if !known || !e.unnamed { // the file of a container can go before its last sample comes
 			c.known[st.Ino] = e
 		}

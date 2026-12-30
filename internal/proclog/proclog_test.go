@@ -63,6 +63,23 @@ func TestLog(t *testing.T) {
 	check("in the right order", 13, "ls", "/usr/bin/cc", cc)
 }
 
+// One program can have any number of files, with any names. The agent keeps a part of them.
+func TestLogLimits(t *testing.T) {
+	var l Log
+	events := []Event{{Kind: Exec, Time: 1, PID: 7, Comm: "x"}, {Kind: Load, Time: 1, PID: 7, Map: code(0x1000, "/tmp/\x1b[2Jx", 1)}}
+	for i := range uint64(3 * maxCode) {
+		events = append(events, Event{Kind: Load, Time: 2, PID: 7, Map: code(0x10000*(i+1), "/tmp/lib.so", 2)})
+	}
+	l.add(events, 3)
+	if n := len(l.Code(7)); n != maxCode || l.File(7) != "/tmp/?[2Jx" {
+		t.Errorf("%d pieces of code of %q", n, l.File(7))
+	}
+	l.add([]Event{{Kind: Load, Time: 4, PID: 7, Map: code(0x10000, "/tmp/new.so", 3)}}, 5) // in place of another one
+	if got := l.Code(7)[1]; got.Path != "/tmp/new.so" {
+		t.Errorf("what it loads where something was is not noted: %+v", got)
+	}
+}
+
 func TestReadWithoutKernel(t *testing.T) {
 	var l Log
 	l.Read()

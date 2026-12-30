@@ -8,8 +8,6 @@
 package gohttp
 
 import (
-	"debug/buildinfo"
-	"debug/elf"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -101,28 +99,29 @@ var ErrNotServer = errors.New("not a Go web server")
 // Inspect looks for a Go web server in an ELF file. Any error but ErrNotServer means it is
 // one, but its requests can't be told apart.
 func Inspect(r io.ReaderAt) (Server, error) {
-	info, err := buildinfo.Read(r)
+	f, err := symbol.NewFile(r)
 	if err != nil {
 		return Server{}, ErrNotServer
 	}
-	bin, err := symbol.LoadBinary(r, nil)
-	if err != nil {
+	s := Server{GoVersion: f.GoVersion()}
+	if s.GoVersion == "" {
 		return Server{}, ErrNotServer
 	}
-	s := Server{GoVersion: info.GoVersion}
+	bin, err := f.Binary()
+	if errors.Is(err, symbol.ErrNoSymbols) {
+		return Server{}, ErrNotServer
+	} else if err != nil {
+		return Server{}, err
+	}
 	var ok bool
 	if s.Entry, _, ok = bin.Code(ServeHTTP); !ok {
 		return Server{}, ErrNotServer
 	}
-	if s.Layout, err = LayoutOf(info.GoVersion); err != nil {
+	if s.Layout, err = LayoutOf(s.GoVersion); err != nil {
 		return Server{}, err
 	}
 	if off, size, ok := bin.Code("net/http.(*conn).serve"); !ok || !calls(r, off, size, s.Entry) {
 		return Server{}, errors.New("it was built with a profile (PGO), which merged " + ServeHTTP + " into its caller, so it can't be watched")
-	}
-	f, err := elf.NewFile(r)
-	if err != nil {
-		return Server{}, err
 	}
 	s.Answers = answers(r, bin)
 	s.TLS, err = tlsOffset(f)
@@ -161,6 +160,9 @@ func answers(r io.ReaderAt, bin *symbol.Binary) []uint64 {
 // calls says whether the code at off calls the function at entry. On x86 a call is the byte
 // e8 and the distance from the next instruction to the function.
 func calls(r io.ReaderAt, off, size, entry uint64) bool {
+	if size > 1<<20 { // (*conn).serve has 5 KB
+		return false
+	}
 	code := make([]byte, size)
 	if _, err := r.ReadAt(code, int64(off)); err != nil {
 		return false
@@ -177,19 +179,14 @@ func calls(r io.ReaderAt, off, size, entry uint64) bool {
 // tlsOffset finds where a thread keeps the pointer to its goroutine. A thread's own variables
 // end where its FS register points. In a pure Go program that pointer is the only one, 8 bytes
 // before the end. C code that is linked in can have more, and then only the symbol table says.
-func tlsOffset(f *elf.File) (int32, error) {
-	for _, p := range f.Progs {
-		if p.Type != elf.PT_TLS || p.Memsz == 8 {
-			continue
-		}
-		syms, _ := f.Symbols()
-		for _, s := range syms {
-			if s.Name == "runtime.tlsg" {
-				align := max(p.Align, 1)
-				return int32(int64(s.Value) - int64((p.Memsz+align-1)/align*align)), nil
-			}
-		}
+func tlsOffset(f *symbol.File) (int32, error) {
+	size, align := f.ThreadData()
+	if size == 0 || size == 8 {
+		return -8, nil
+	}
+	at, ok := f.Address("runtime.tlsg")
+	if !ok {
 		return 0, errors.New("it has C code with thread variables, and no symbol table")
 	}
-	return -8, nil
+	return int32(int64(at) - int64((size+align-1)/align*align)), nil
 }

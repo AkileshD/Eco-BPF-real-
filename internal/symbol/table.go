@@ -44,6 +44,8 @@ func newTable(sorted []function) table {
 	return t
 }
 
+func (t *table) bytes() int { return 16*len(t.addr) + len(t.names) }
+
 // find returns the place of the function that contains addr, or -1.
 func (t *table) find(addr uint64) int {
 	i := sort.Search(len(t.addr), func(i int) bool { return t.addr[i] > addr }) - 1

@@ -1,7 +1,9 @@
 package symbol
 
 import (
+	"bytes"
 	"debug/elf"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -296,6 +298,7 @@ func TestResolverEnded(t *testing.T) {
 		return &fstest.MapFile{Data: readFile(t, bin), ModTime: t0, Sys: &syscall.Stat_t{Ino: inode}}
 	}
 	running := procFS(t, "exe", 0)
+	running["proc/42/root"+testPath].Sys = &syscall.Stat_t{Ino: 4242}
 	inContainer := fstest.MapFS{ // another process has the same file, and the host has another one
 		"proc/43/maps": running["proc/42/maps"], "proc/43/root" + testPath: running["proc/42/root"+testPath], host: file(5),
 	}
@@ -317,6 +320,97 @@ func TestResolverEnded(t *testing.T) {
 		if fn, mod, ok := r.Resolve(99, addr); ok || mod != "" {
 			t.Errorf("%s: a process that nobody knows: %q %q %v", name, fn, mod, ok)
 		}
+	}
+}
+
+// swapFS says that one file lies at a path, and opens another one. A program can be that quick.
+type swapFS struct {
+	fstest.MapFS
+	opens map[string]*fstest.MapFile
+}
+
+func (s swapFS) Open(name string) (fs.File, error) {
+	if f, ok := s.opens[name]; ok {
+		return fstest.MapFS{"it": f}.Open("it")
+	}
+	return s.MapFS.Open(name)
+}
+
+// A process decides what lies at the paths in its own root. It can fool the agent about itself,
+// but never about others that run the same file.
+func TestResolverHidden(t *testing.T) {
+	const path = "/usr/lib/libx.so"
+	id := func(name string) madeSection {
+		return madeSection{name: name, kind: elf.SHT_NOTE, data: []byte("\x04\x00\x00\x00\x04\x00\x00\x00\x03\x00\x00\x00GNU\x00abcd")}
+	}
+	// file is a library with one function, or without names.
+	file := func(function string, inode uint64) *fstest.MapFile {
+		sections := []madeSection{id(".note.gnu.build-id")}
+		if function != "" {
+			table, names := makeSymbols(true, binary.LittleEndian, sym(function, elf.STT_FUNC, 1, 0x400040, 0x10))
+			sections = append(sections, madeSection{name: ".symtab", kind: elf.SHT_SYMTAB, link: 3, data: table}, madeSection{name: ".strtab", kind: elf.SHT_STRTAB, data: names})
+		}
+		return &fstest.MapFile{Data: makeELF(true, binary.LittleEndian, sections...), ModTime: t0, Sys: &syscall.Stat_t{Dev: 1, Ino: inode}}
+	}
+	const own, other, debug = "proc/42/root" + path, "proc/43/root" + path, "usr/lib/debug/.build-id/61/626364.debug"
+	const unknown = "[unknown] libx.so+0x44"
+	pipe := &fstest.MapFile{Mode: fs.ModeNamedPipe}
+	for name, tc := range map[string]struct {
+		files, opens    map[string]*fstest.MapFile
+		it, others, was string // the names in process 42, in process 43, and in one that has ended
+	}{
+		"nobody hides anything": {map[string]*fstest.MapFile{own: file("real", 4242), other: file("real", 4242)}, nil, "real", "real", "real"},
+		"a file behind another": {map[string]*fstest.MapFile{own: file("fake", 7), other: file("real", 4242)}, nil, "fake", "real", "real"},
+		"another one a moment later": {map[string]*fstest.MapFile{own: file("real", 4242), other: file("real", 4242)},
+			map[string]*fstest.MapFile{own: file("fake", 7)}, "fake", "real", "real"},
+		"a pipe a moment later": {map[string]*fstest.MapFile{own: file("real", 4242), other: file("real", 4242)},
+			map[string]*fstest.MapFile{own: pipe}, unknown, "real", "real"},
+		"false names for the host's file": {map[string]*fstest.MapFile{own: file("", 4242), other: file("", 4242), path[1:]: file("", 4242), "proc/42/root/" + debug: file("fake", 8)},
+			nil, unknown, unknown, unknown},
+		"names of the host for it": {map[string]*fstest.MapFile{own: file("", 4242), other: file("", 4242), path[1:]: file("", 4242), "proc/42/root/" + debug: file("fake", 8), debug: file("real", 9)},
+			nil, "real", "real", "real"},
+		"names for a container's own file": {map[string]*fstest.MapFile{own: file("", 4242), other: file("", 4243), "proc/42/root/" + debug: file("own", 8)},
+			nil, "own", unknown, "own"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			maps := []byte("00400000-00401000 r-xp 00000000 fd:01 4242 " + path + "\n")
+			fsys := swapFS{fstest.MapFS{"proc/42/maps": {Data: maps}, "proc/43/maps": {Data: maps}}, tc.opens}
+			for name, f := range tc.files {
+				fsys.MapFS[name] = f
+			}
+			r := New(fsys, Config{Ended: func(uint32) []Mapping {
+				all, _ := ParseMaps(bytes.NewReader(maps))
+				return all
+			}})
+			for _, look := range []struct {
+				pid  uint32
+				want string
+			}{{42, tc.it}, {43, tc.others}, {44, tc.was}, {42, tc.it}} {
+				if fn, _, _ := r.Resolve(look.pid, 0x400044); fn != look.want {
+					t.Errorf("process %d: %q, want %q", look.pid, fn, look.want)
+				}
+			}
+		})
+	}
+}
+
+// All names together have a limit, and the program with the most of them pays for it.
+func TestResolverKeepsLittle(t *testing.T) {
+	r := New(fstest.MapFS{}, Config{})
+	r.maxKept = 1000
+	entry := func(functions int) *binEntry {
+		return &binEntry{bin: &Binary{elf: newTable(make([]function, functions))}} // 16 bytes for each
+	}
+	a, large, b, c := entry(10), entry(40), entry(5), entry(30)
+	for i, e := range []*binEntry{a, large, b, c} {
+		r.keep(binKey{size: int64(i)}, e)
+	}
+	if a.err != nil || b.err != nil || c.err != nil || !errors.Is(large.err, errTooLarge) || large.bin != nil || r.kept != 45*16 {
+		t.Errorf("%d bytes are kept, errors: %v, %v, %v, %v", r.kept, a.err, large.err, b.err, c.err)
+	}
+	huge := entry(100)
+	if r.keep(binKey{size: 9}, huge); !errors.Is(huge.err, errTooLarge) || c.err != nil || r.kept != 45*16 {
+		t.Errorf("one that is too large by itself: %v, %d bytes are kept", huge.err, r.kept)
 	}
 }
 

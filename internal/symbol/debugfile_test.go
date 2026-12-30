@@ -1,6 +1,7 @@
 package symbol
 
 import (
+	"bytes"
 	"debug/elf"
 	"fmt"
 	"io/fs"
@@ -90,9 +91,9 @@ func TestDebugFileNotNeeded(t *testing.T) {
 
 // Of the names a debug file has for one function, the exported one is shown.
 func TestExportedNameFirst(t *testing.T) {
-	exported := []elf.Symbol{sym("write", elf.STT_FUNC, 1, 0x100, 0x40)}
-	fromDebugFile := []elf.Symbol{sym("__GI___write", elf.STT_FUNC, 1, 0x100, 0x40), sym("hidden", elf.STT_FUNC, 1, 0x200, 0x40)}
-	syms := newTable(functionSymbols(append(exported, fromDebugFile...)))
+	exported := []function{{0x100, 0x40, "write"}}
+	fromDebugFile := []function{{0x100, 0x40, "__GI___write"}, {0x200, 0x40, "hidden"}}
+	syms := newTable(sorted(append(exported, fromDebugFile...)))
 	for addr, want := range map[uint64]string{0x120: "write", 0x220: "hidden"} {
 		if got, ok := syms.lookup(addr); !ok || got != want {
 			t.Errorf("%#x is called %q, want %q", addr, got, want)
@@ -102,14 +103,13 @@ func TestExportedNameFirst(t *testing.T) {
 
 func TestBuildID(t *testing.T) {
 	for name, want := range map[string]string{"id": testBuildID, "id-stripped": testBuildID, "other-id": "c0ffee00"} {
-		f, err := elf.Open(buildVariant(t, name))
+		f, err := NewFile(bytes.NewReader(readFile(t, buildVariant(t, name))))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := buildID(f); got != want {
+		if got := f.buildID(); got != want {
 			t.Errorf("%s: build ID %q, want %q", name, got, want)
 		}
-		f.Close()
 	}
 	// A note that claims a longer hash than it holds.
 	data := readFile(t, buildVariant(t, "id"))
@@ -119,14 +119,11 @@ func TestBuildID(t *testing.T) {
 	}
 	defer f.Close()
 	data[f.Section(".note.gnu.build-id").Offset+5] = 0xff
-	path := filepath.Join(t.TempDir(), "bad-note")
-	os.WriteFile(path, data, 0o600)
-	bad, err := elf.Open(path)
+	bad, err := NewFile(bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer bad.Close()
-	if got := buildID(bad); got != "" {
+	if got := bad.buildID(); got != "" {
 		t.Errorf("a note cut short: %q", got)
 	}
 }

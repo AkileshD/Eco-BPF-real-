@@ -7,7 +7,7 @@
   pages.sure = {
     nav: "now",
     load: async function (ask, v) {
-      const all = await Promise.all([ask("/flow?" + v.window), ask("/functions?n=0&" + v.window), ask("/health")]), flow = F.read(all[0]);
+      const all = await Promise.all([ask("/flow?" + v.window), ask("/functions?by=program&n=0&" + v.window), ask("/health")]), flow = F.read(all[0]);
       const lost = F.sum(all[1].functions, function (f) { return f.function.startsWith("[unknown]") ? f.self_j : 0; }) / F.secondsOf(all[1].window);
       v.memory.last = F.subject(flow.programs, null, v.memory.last);
       return { flow: flow, s: v.memory.last, window: all[1].window, lost: lost, health: all[2] };

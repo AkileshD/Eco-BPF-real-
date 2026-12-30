@@ -50,6 +50,11 @@ type Event struct {
 // so the limit only matters if the ends of programs are not reported.
 const maxPrograms = 100_000
 
+// maxCode is how many pieces of code are noted for one program. Large ones have some hundreds.
+// Every new piece is compared with all that are there, so without a limit one program could
+// keep the agent busy.
+const maxCode = 4096
+
 // Log is what all programs have done so far. The zero value works, but knows nothing.
 type Log struct {
 	mu       sync.Mutex
@@ -162,11 +167,14 @@ func (l *Log) add(events []Event, until uint64) {
 // that a program loads is the one it runs.
 func (p *program) load(m symbol.Mapping) {
 	if p.file == "?" && m.FileBacked() {
-		p.file = m.Path
+		p.file = symbol.Printable(m.Path)
 	}
 	covered := func(old mapping) bool { return old.start < m.End && m.Start < old.end }
 	if slices.ContainsFunc(p.code, covered) {
 		p.code = slices.DeleteFunc(slices.Clone(p.code), covered) // a child can share it
+	}
+	if len(p.code) >= maxCode {
+		return
 	}
 	p.code = append(p.code, mapping{m.Start, m.End, m.Offset, unique.Make(file{m.Path, m.Dev, m.Inode})})
 }

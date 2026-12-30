@@ -37,14 +37,15 @@ var tries = map[string]func(arg string) error{
 	},
 	"eat": func(string) error {
 		var all [][]byte
-		for {
+		for len(all) < 32 { // 2 GB, if nothing stops it
 			b := make([]byte, 64<<20)
 			for i := 0; i < len(b); i += 4096 {
 				b[i] = 1
 			}
 			all = append(all, b)
-			_ = all
+			fmt.Println(64*len(all), "MB")
 		}
+		return nil
 	},
 	"environment": func(string) error { return errors.New(strings.Join(os.Environ(), " ")) },
 	"socket": func(string) error { // the one way in

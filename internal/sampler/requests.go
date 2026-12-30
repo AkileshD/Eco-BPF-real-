@@ -86,12 +86,14 @@ type fileID struct {
 
 // platform is what the follower needs from the system.
 type platform interface {
-	file(pid uint32) (fileID, error)                       // an error: the process is gone, or has none
-	inspect(pid uint32) (gohttp.Server, error)             // looks into that file
-	attach(pid uint32, s gohttp.Server) (io.Closer, error) // puts the probes into it, for all who run it
-	tell(pid uint32, number uint32, s gohttp.Server) error // the kernel part about a server
-	forget(pid uint32) error                               // undoes tell
+	file(pid uint32) (fileID, error)                               // an error: the process is gone, or has none
+	probe(pid uint32, id fileID) (gohttp.Server, io.Closer, error) // looks into that file, and puts the probes into it for all who run it
+	tell(pid uint32, number uint32, s gohttp.Server) error         // the kernel part about a server
+	forget(pid uint32) error                                       // undoes tell
 }
+
+// errOther means that a process has just started another program.
+var errOther = errors.New("it runs another program now")
 
 // follower keeps the probes in step with the programs that run. It looks only at processes
 // that use the CPU: the others have no energy to split.
@@ -155,20 +157,25 @@ func (f *follower) check(pid uint32) {
 	if known {
 		f.leave(pid, p)
 	}
-	if err == nil {
-		f.procs[pid] = process{id, f.join(pid, id)}
+	if err != nil {
+		return
+	}
+	if p := f.join(pid, id); p != nil {
+		f.procs[pid] = process{id, p}
 	}
 }
 
+// join returns the program behind a file, nil if the process has left it already.
 func (f *follower) join(pid uint32, id fileID) *program {
 	p, ok := f.files[id]
 	if !ok {
 		p = &program{}
-		f.files[id] = p
 		var err error
-		if p.server, err = f.os.inspect(pid); err == nil {
-			p.probe, err = f.os.attach(pid, p.server)
+		p.server, p.probe, err = f.os.probe(pid, id)
+		if errors.Is(err, errOther) {
+			return nil // the next look finds the other one
 		}
+		f.files[id] = p
 		if err != nil {
 			p.probe = nil
 			if !errors.Is(err, gohttp.ErrNotServer) {

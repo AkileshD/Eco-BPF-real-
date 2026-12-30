@@ -2,10 +2,10 @@ package symbol
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 	"path"
 	"strings"
 	"sync"
@@ -70,11 +70,13 @@ type Config struct {
 type Resolver struct {
 	fsys        fs.FS
 	maxBinaries int
+	maxKept     int // bytes that all names together may take
 	ended       func(pid uint32) []Mapping
 
 	mu    sync.Mutex
 	procs map[uint32]*procState
 	bins  map[binKey]*binEntry
+	kept  int // bytes of names in bins
 	stats Stats
 
 	kernelOnce sync.Once
@@ -97,10 +99,22 @@ type procState struct {
 	links  map[uint64]*binEntry // mapping Start -> its binary, so stat runs once per mapping
 }
 
+// binKey says which file it is: as the process has it in its memory, and as it was read. These
+// are the same, unless a process hides the file behind another one. That one then gives its
+// names to nobody else.
 type binKey struct {
-	path, dev   string
-	inode       uint64
-	mtime, size int64
+	path, dev          string
+	inode              uint64
+	readDev, readInode uint64
+	mtime, size        int64
+}
+
+func keyOf(m Mapping, info fs.FileInfo) binKey {
+	key := binKey{path: m.File(), dev: m.Dev, inode: m.Inode, mtime: info.ModTime().UnixNano(), size: info.Size()}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		key.readDev, key.readInode = uint64(st.Dev), st.Ino
+	}
+	return key
 }
 
 type binEntry struct {
@@ -116,6 +130,7 @@ func New(fsys fs.FS, cfg Config) *Resolver {
 	return &Resolver{
 		fsys:        fsys,
 		maxBinaries: cfg.MaxBinaries,
+		maxKept:     256 << 20, // a program with 16,000 functions needs 1 MB
 		ended:       cfg.Ended,
 		procs:       map[uint32]*procState{},
 		bins:        map[binKey]*binEntry{},
@@ -123,7 +138,7 @@ func New(fsys fs.FS, cfg Config) *Resolver {
 }
 
 // NewHost returns a Resolver for the running system.
-func NewHost(cfg Config) *Resolver { return New(os.DirFS("/"), cfg) }
+func NewHost(cfg Config) *Resolver { return New(openHost(), cfg) }
 
 // Resolve implements Symbolizer. Kernel addresses go to /proc/kallsyms; user addresses
 // go through the process's maps to the mapped binary.
@@ -146,22 +161,16 @@ func (r *Resolver) Resolve(pid uint32, addr uint64) (string, string, bool) {
 	if module == vdso {
 		return vdso, vdso, true
 	}
-	if !m.FileBacked() {
-		return unknownLabel(m, addr), module, false
+	if m.FileBacked() {
+		if e := r.binaryFor(pid, ps, m); e.err == nil {
+			if vaddr, ok := e.bin.Vaddr(m.FileOffset(addr)); ok {
+				if fn, ok := e.bin.Func(vaddr); ok {
+					return fn, module, true
+				}
+			}
+		}
 	}
-	e := r.binaryFor(pid, ps, m)
-	if e.err != nil {
-		return unknownLabel(m, addr), module, false
-	}
-	vaddr, ok := e.bin.Vaddr(m.FileOffset(addr))
-	if !ok {
-		return unknownLabel(m, addr), module, false
-	}
-	fn, ok := e.bin.Func(vaddr)
-	if !ok {
-		return unknownLabel(m, addr), module, false
-	}
-	return fn, module, true
+	return fmt.Sprintf("[unknown] %s+0x%x", path.Base(module), m.FileOffset(addr)), module, false
 }
 
 // ResolveKernel looks a kernel address up in /proc/kallsyms (read once, on first use).
@@ -252,89 +261,119 @@ func (r *Resolver) binaryFor(pid uint32, ps *procState, m Mapping) *binEntry {
 }
 
 func (r *Resolver) loadCached(pid uint32, m Mapping) *binEntry {
-	p := filePath(pid, m)
+	p, host := filePath(pid, m), strings.TrimPrefix(m.File(), "/")
 	info, err := fs.Stat(r.fsys, p)
 	if err != nil && r.ended != nil { // no way through a process that is gone
-		for key, e := range r.bins {
-			if key.path == m.File() && key.dev == m.Dev && key.inode == m.Inode {
-				return e
+		p = host
+		if info, err = fs.Stat(r.fsys, p); err != nil || inode(info) != m.Inode { // in a container, where another process may have had the same one
+			for key, e := range r.bins {
+				if key.path == m.File() && key.dev == m.Dev && key.inode == m.Inode && key.readInode == m.Inode {
+					return e
+				}
 			}
-		}
-		p = strings.TrimPrefix(m.File(), "/") // the host's file, if it is the same one
-		if info, err = fs.Stat(r.fsys, p); err == nil && !isInode(info, m.Inode) {
-			err = fs.ErrNotExist // another file at the same path in a container
+			err = fs.ErrNotExist
 		}
 	}
 	if err != nil {
 		r.stats.LoadErrors++
 		return &binEntry{err: err}
 	}
-	key := binKey{path: m.File(), dev: m.Dev, inode: m.Inode, mtime: info.ModTime().UnixNano(), size: info.Size()}
-	if e, ok := r.bins[key]; ok {
+	if e, ok := r.bins[keyOf(m, info)]; ok {
 		return e
 	}
-	if len(r.bins) >= r.maxBinaries {
-		r.bins = map[binKey]*binEntry{}
-	}
-	bin, err := r.load(pid, p)
+	f, info, err := r.open(p) // a process can have put another file there by now
 	if err != nil {
+		r.stats.LoadErrors++
+		return &binEntry{err: err}
+	}
+	defer f.Close()
+	key := keyOf(m, info)
+	hosts := false // whether it is the host's file, which can be mapped in a container too
+	if info, err := fs.Stat(r.fsys, host); err == nil {
+		other := keyOf(m, info)
+		hosts = other == key && key.readInode != 0
+	}
+	e := &binEntry{}
+	e.bin, e.err = LoadBinary(f, func(buildID string) (openFile, error) { return r.debugFile(pid, buildID, hosts) })
+	if e.err != nil {
 		r.stats.LoadErrors++
 	} else {
 		r.stats.BinariesLoaded++
 	}
-	e := &binEntry{bin: bin, err: err}
-	r.bins[key] = e // failures are cached too, so a bad file is not re-read every frame
+	r.keep(key, e) // a failure too, so a bad file is not read again for every frame
 	return e
 }
 
-func (r *Resolver) load(pid uint32, p string) (*Binary, error) {
-	f, err := r.open(p)
-	if err != nil {
-		return nil, err
+// keep puts a program into the cache. If all names together take too much memory, the program
+// with the most of them loses them.
+func (r *Resolver) keep(key binKey, e *binEntry) {
+	if len(r.bins) >= r.maxBinaries {
+		r.bins, r.kept = map[binKey]*binEntry{}, 0
 	}
-	defer f.Close()
-	return LoadBinary(f, func(buildID string) (openFile, error) { return r.debugFile(pid, buildID) })
+	r.bins[key] = e
+	for r.kept += e.bin.bytes(); r.kept > r.maxKept; {
+		largest := e
+		for _, other := range r.bins {
+			if other.bin.bytes() > largest.bin.bytes() {
+				largest = other
+			}
+		}
+		r.kept -= largest.bin.bytes()
+		largest.bin, largest.err = nil, errTooLarge
+	}
 }
 
-// debugFile opens the debug file of a build: the one in the process's own file system,
-// or else the host's. A build ID is a hash of the file, so both hold the same names.
-func (r *Resolver) debugFile(pid uint32, buildID string) (openFile, error) {
+// debugFile opens the debug file of a build: the one in the process's own file system, or else
+// the host's. For the host's own files only that one counts, because all processes get these
+// names, and a build ID is easy to copy.
+func (r *Resolver) debugFile(pid uint32, buildID string, hosts bool) (openFile, error) {
 	if len(buildID) < 4 {
 		return nil, fs.ErrNotExist
 	}
 	p := fmt.Sprintf("usr/lib/debug/.build-id/%s/%s.debug", buildID[:2], buildID[2:])
-	if f, err := r.open(fmt.Sprintf("proc/%d/root/%s", pid, p)); err == nil {
-		return f, nil
+	if !hosts {
+		if f, _, err := r.open(fmt.Sprintf("proc/%d/root/%s", pid, p)); err == nil {
+			return f, nil
+		}
 	}
-	return r.open(p)
+	f, _, err := r.open(p)
+	return f, err
 }
 
-// isInode reports whether a file has this number in its file system.
-func isInode(info fs.FileInfo, inode uint64) bool {
-	st, ok := info.Sys().(*syscall.Stat_t)
-	return ok && st.Ino == inode
+// inode returns a file's number in its file system, 0 if it has none.
+func inode(info fs.FileInfo) uint64 {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		return st.Ino
+	}
+	return 0
 }
 
-// open opens a regular file. Anything can lie at a path inside a container, and opening
-// a pipe there would wait forever.
-func (r *Resolver) open(p string) (openFile, error) {
+var errNotRegular = errors.New("not a regular file")
+
+// open opens a regular file, and says which one it is. Anything can lie at a path inside a
+// container, and opening a pipe there would wait forever.
+func (r *Resolver) open(p string) (openFile, fs.FileInfo, error) {
 	info, err := fs.Stat(r.fsys, p)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file", p)
+		return nil, nil, fmt.Errorf("%s: %w", p, errNotRegular)
 	}
 	f, err := r.fsys.Open(p)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	if info, err = f.Stat(); err != nil {
+		f.Close()
+		return nil, nil, err
 	}
 	if of, ok := f.(openFile); ok {
-		return of, nil
+		return of, info, nil
 	}
 	defer f.Close()
 	data, err := io.ReadAll(f)
-	return inMemory{bytes.NewReader(data)}, err
+	return inMemory{bytes.NewReader(data)}, info, err
 }
 
 // inMemory is a file that was read whole, for file systems without ReadAt.
@@ -358,15 +397,10 @@ func moduleOf(m Mapping) string {
 	case m.Path == "":
 		return "[anon]"
 	case m.FileBacked():
-		return m.File()
+		return Printable(m.File())
 	default:
-		return m.Path
+		return Printable(m.Path)
 	}
-}
-
-// unknownLabel is the fallback name "[unknown] module+0xoff", where off is the file offset.
-func unknownLabel(m Mapping, addr uint64) string {
-	return fmt.Sprintf("[unknown] %s+0x%x", path.Base(moduleOf(m)), m.FileOffset(addr))
 }
 
 // ForAttrib adapts a Symbolizer to attrib.Symbolizer, which wants one printable name per

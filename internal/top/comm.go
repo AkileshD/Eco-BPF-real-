@@ -32,6 +32,6 @@ func ProcFile(fsys fs.FS) func(pid uint32) string {
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return "?"
 		}
-		return file
+		return symbol.Printable(file)
 	}
 }

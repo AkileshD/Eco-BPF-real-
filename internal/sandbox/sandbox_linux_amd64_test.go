@@ -110,7 +110,9 @@ func TestLimits(t *testing.T) {
 	if err := Why(command(t, context.Background(), Rules{CPUSeconds: 1}, "spin", "").Run()); err == nil {
 		t.Error("a program over its CPU time ended well")
 	}
-	if out, err := command(t, context.Background(), Rules{}, "eat", "").CombinedOutput(); err == nil || !strings.Contains(string(out), "out of memory") && !strings.Contains(string(out), "cannot allocate memory") {
+	// The limit is 512 MB, and the kernel lets one last piece go over it. Go says "out of memory"
+	// at the end, or it crashes in its garbage collector.
+	if out, err := command(t, context.Background(), Rules{}, "eat", "").CombinedOutput(); err == nil || !strings.Contains(string(out), "\n256 MB\n") || strings.Contains(string(out), "\n640 MB\n") {
 		t.Errorf("a program that eats memory: %v\n%.300s", err, out)
 	}
 }

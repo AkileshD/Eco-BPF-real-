@@ -7,5 +7,6 @@
 // come from /proc/kallsyms. Everything is read through an fs.FS, so it is tested with
 // fake /proc trees and runs (finding nothing) on non-Linux systems.
 //
-// Standard library only: debug/elf and debug/gosym.
+// The files belong to other people's programs, and the agent is root. file.go, gotable.go and
+// host_linux.go say what follows from that.
 package symbol

@@ -282,8 +282,9 @@ func TestProcFile(t *testing.T) {
 	proc := fstest.MapFS{
 		"proc/2/comm": {Data: []byte("kthreadd\n")},
 		"proc/7/exe":  {Data: []byte("/usr/bin/app (deleted)"), Mode: fs.ModeSymlink},
+		"proc/8/exe":  {Data: []byte("/tmp/\x1b]0;hello\a"), Mode: fs.ModeSymlink},
 	}
-	for pid, want := range map[uint32]string{2: "", 7: "/usr/bin/app (deleted)", 9: ""} {
+	for pid, want := range map[uint32]string{2: "", 7: "/usr/bin/app (deleted)", 8: "/tmp/?]0;hello?", 9: ""} {
 		if got := ProcFile(proc)(pid); got != want {
 			t.Errorf("the file of %d = %q, want %q", pid, got, want)
 		}
