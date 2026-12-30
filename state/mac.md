@@ -4,7 +4,7 @@
 
 **In progress** _(claim here before starting, commit + push the claim, clear it when done)_: small faults of the dashboard since S47 (backlog, from S49): the Functions table, the Stacks sentence, the times on Compare, the names on What if (claimed 2026-12-30).
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `web/`
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `web/`, `internal/export/server.go`
 
 **Next session (Mac):** every session on the road for the Mac is built. The owner decides when to open a first real pull request to try S38, and whether the X-ray gets a page of the dashboard (mockup first). Until then: bugs, and lines from `state/backlog.md` that need no decision.
 
