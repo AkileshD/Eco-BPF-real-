@@ -112,7 +112,7 @@ type Batch struct {
 	// more (cleared between the sample and the read). Those frames come back empty.
 	MissingStacks int
 	// Requests are the requests that the samples' tags mean, and those that began without
-	// getting a sample. Only with Config.Requests.
+	// getting a sample. nil without Config.Requests.
 	Requests []gohttp.Request
 }
 

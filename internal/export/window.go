@@ -26,7 +26,7 @@ type Interval struct {
 	Funcs  []Func
 	Stacks []Stack
 
-	Requests []Request // which page a web server's energy was for
+	Requests []Request // which page a web server's energy was for; nil if nobody looked
 
 	Basis          chance.Basis   // of all energy that was split
 	ProcessesBasis []chance.Basis // of each of Processes, in the same order
@@ -87,7 +87,7 @@ type Meta struct {
 	Health    api.Health
 	Services  service.Namer           // says which service a cgroup is; may be nil
 	File      func(pid uint32) string // says which file a process runs; may be nil
-	Requests  []gohttp.Request        // what the samples' tags mean
+	Requests  []gohttp.Request        // what the samples' tags mean; nil if nobody looked
 }
 
 // NewInterval builds the kept form of one interval. res must come from

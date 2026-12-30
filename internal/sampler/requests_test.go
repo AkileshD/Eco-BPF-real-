@@ -65,6 +65,9 @@ func TestNames(t *testing.T) {
 	if len(n) > maxNames+1 {
 		t.Errorf("%d names are kept, want at most %d", len(n), maxNames)
 	}
+	if got := n.requests([]Record{sample(7, 0)}, nil); got == nil || len(got) != 0 {
+		t.Errorf("nobody asked for anything: %#v, want an empty list", got)
+	}
 	if got := n.requests([]Record{sample(7, 50)}, nil); len(got) != 1 || got[0].Path != "/cart" {
 		t.Errorf("a request in use was forgotten: %+v", got)
 	}

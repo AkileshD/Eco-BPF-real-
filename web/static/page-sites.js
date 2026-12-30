@@ -44,7 +44,7 @@
     const all = { at: null, comm: null, service: null, pid: null }, held = v.route.site || v.route.comm || v.route.pid;
     const now = { q: "What runs now?", a: "Follow the program that uses the most", href: v.link("now", all) };
     if (v.past && !d.intervals) {
-      return { title: "Nothing is known about requests at that time", sub: "EcoBPF remembers requests for a few minutes and does not save them.", body: function () {
+      return { title: "Nothing is known about requests at that time", sub: v.health && v.health.history ? "The agent did not run then, or it did not look at requests." : "This agent saves no history, so it only knows the last minutes.", body: function () {
         return S.lines([{ q: "What ran then?", a: "The programs and functions of that time", href: v.link("now") }, now]);
       } };
     }

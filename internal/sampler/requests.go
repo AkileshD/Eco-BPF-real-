@@ -25,7 +25,8 @@ const maxNames = 8192
 // names remembers which request a tag means.
 type names map[uint32]gohttp.Request
 
-// requests lists what the samples of one interval worked for, and what began in it.
+// requests lists what the samples of one interval worked for, and what began in it. It is
+// never nil: nil would mean that nobody looked.
 func (n names) requests(records []Record, began []gohttp.Request) []gohttp.Request {
 	type key struct{ tgid, tag uint32 }
 	out := map[key]gohttp.Request{}
@@ -56,9 +57,11 @@ func (n names) requests(records []Record, began []gohttp.Request) []gohttp.Reque
 			}
 		}
 	}
-	return slices.SortedFunc(maps.Values(out), func(a, b gohttp.Request) int {
+	list := slices.AppendSeq(make([]gohttp.Request, 0, len(out)), maps.Values(out))
+	slices.SortFunc(list, func(a, b gohttp.Request) int {
 		return strings.Compare(a.Host+a.Path+a.Method, b.Host+b.Path+b.Method)
 	})
+	return list
 }
 
 // text reads a string that the kernel part has copied. Anyone can send any bytes as a path,

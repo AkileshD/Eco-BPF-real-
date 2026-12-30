@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: backlog lines about names (inlined functions, handlers, frames that point to no code), and pages in the history and in Prometheus (claimed 2026-12-30). In the cloud: does the new question for the model (`advisor.Question`) help?
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: gRPC servers (`endpoint.GRPC`: which method a stack works for), and short names for Go's generic functions (claimed 2026-12-30). In the cloud: does the new question for the model (`advisor.Question`) help?
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/owner/`, `internal/endpoint/`, `internal/symbol/`, `internal/export/`, `cmd/ecobpf/`, `internal/advisor/`
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/endpoint/`, `internal/symbol/`, `internal/ghost/`, `internal/flow/`, `internal/owner/`, `web/`, `internal/advisor/`
 
 **Next session (Mac):** every session on the road for the Mac is built. The owner decides when to open a first real pull request to try S38, and whether the X-ray gets a page of the dashboard (mockup first). Until then: bugs, and lines from `state/backlog.md` that need no decision.
 
@@ -469,3 +469,16 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - Pages need `serve -requests`. Without it, the list says so. The last line of the pages is what counts for no page.
   - Tried in a real terminal with the made-up server, 80×24 and 60×16.
 - **After S35 (2026-12-30, Mac):** two small flags from the backlog. `ecobpf energy -endpoints` prints the energy per request handler, without an agent, as a table or with `-json`; it uses the same code as `/api/v1/endpoints`. `-sort total` in `energy` and `top` puts the callers first.
+- **After S35 (2026-12-30, Mac):** three wrong names, all from the backlog.
+  - **Callers that are no code are left out.** Programs without frame pointers, such as Redis on Ubuntu 22.04, have other values where their callers should be. Before, 97.5% of Redis's energy was in stacks that started with such a value, now 0%, and a quarter of a minute has 47 different stacks and not 144 (cloud, both versions one after the other). Such a frame is out if its address is in no code of the process (`symbol.NoCode`, `symbol.Caller`). If the process is gone, nobody knows, so its frames stay.
+  - **A function of Go's standard library is no request handler,** except those that are made as one (`net/http/pprof`, `expvar`, the proxy). Before, `time.Since` and `url.(*URL).EscapedPath` had their own rows of about 0.1%.
+  - **`web.(*Server).Handler.(*Server).gated` is `web.(*Server).gated`:** Go writes the function that it has built another one into in front.
+- **After S35 (2026-12-30, Mac):** pages of web servers in the history and in Prometheus (backlog, from S34).
+  - With `serve -requests -history`, every saved interval has its pages: how many requests, how much energy, how many samples. So `/requests` takes `from` and `to`, the dashboard's page Sites works for old times, and there is `ecobpf requests -from 07:34 -window 1m`.
+  - A minute keeps the 50 pages of each server that used the most by name. The rest is one line, because a bot can ask for any number of paths. A minute with 12 busy pages takes 25 KB instead of 21.
+  - Old files and an agent without `-requests` know nothing about requests, which is not the same as "nobody asked for a page": that time is not in the answer's window.
+  - `/metrics` has `ecobpf_page_joules_total` and `ecobpf_page_requests_total` with `site`, `method`, `path`, `comm` and `service`. One divided by the other is the energy of a request. Nothing there without `-requests`.
+  - **In the cloud** (run 52750444308, a real Caddy, On Campus and Prometheus 3.0, mock watts): all page rows together are 19.98 of 20.00 W, the README's query gives 147 mJ for `/search` in On Campus and 7.7 mJ in Caddy, and after a restart of the agent the pages of the minute before are still there. The first run found a fault: a server that answers without getting a sample had a second row without a program name. It now keeps the name it had before.
+  - The X-ray is not saved: it needs every stack for every step of time.
+- **After S35 (2026-12-30, Mac):** a container that is renamed while it runs (`docker rename web web-old`) has its new name in EcoBPF within a minute (`internal/service`, backlog from S30). If its file is gone, it keeps the last one.
+- **After S35 (2026-12-30, Mac):** On Campus's comments and the dashboard's advice no longer say that the redundant versions work "after the answer". The X-ray showed that two thirds of Prefetch's guesses run while the page is still being written. What is true: the answer does not wait for them.

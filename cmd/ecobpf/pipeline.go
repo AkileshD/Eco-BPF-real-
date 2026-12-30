@@ -7,6 +7,7 @@ import (
 	"io"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
+	"github.com/AkileshD/Eco-BPF-real-/internal/gohttp"
 	"github.com/AkileshD/Eco-BPF-real-/internal/rapl"
 	"github.com/AkileshD/Eco-BPF-real-/internal/sampler"
 	"github.com/AkileshD/Eco-BPF-real-/internal/service"
@@ -65,6 +66,7 @@ type pipeline struct {
 	source     string  // energy source name
 	idleWatts  float64 // idle baseline in use
 	idleSource string  // where it came from: -idle-watts, a file path, or none
+	requests   bool    // the sampler tells requests apart
 	warn       warner
 	stderr     io.Writer
 }
@@ -80,7 +82,7 @@ type processes struct {
 // before the meter's first reading, so the first interval's samples and energy cover
 // the same window. Close it when done.
 func openPipeline(f pipelineFlags, stderr io.Writer) (*pipeline, error) {
-	p := &pipeline{warn: newWarner(stderr), stderr: stderr}
+	p := &pipeline{warn: newWarner(stderr), stderr: stderr, requests: f.requests}
 	p.idleWatts, p.idleSource = idleWatts(f.idleWatts, f.calib, p.warn)
 	var err error
 	p.s, p.sym, p.who, err = openEnergySampler(f, stderr)
@@ -138,6 +140,9 @@ func (p *pipeline) next(opt energy.Options) (energyInterval, error) {
 	}
 	if res.IdleExceedsPackage {
 		p.warn.warnOnce("idle-exceeds", fmt.Sprintf("idle baseline (%.2f W) is above package power; active energy clamped to 0. Re-run ecobpf calibrate (shown once)", p.idleWatts))
+	}
+	if p.requests && b.Requests == nil { // a made-up workload without any
+		b.Requests = []gohttp.Request{}
 	}
 	return energyInterval{
 		Time: r.At, IntervalMS: r.Dt.Milliseconds(), Event: p.s.Event().String(), CPUs: len(p.s.CPUs()),

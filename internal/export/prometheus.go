@@ -24,12 +24,14 @@ import (
 // most, and only those get a counter. Everything else counts in the row [other], so the rows
 // of a table always grow by exactly the energy of what ran.
 type Metrics struct {
-	mu     sync.Mutex
-	marks  string // the labels on every row: node="victus",source="package-0"
-	node   string
-	totals [6]float64 // in the order of totalMetrics
-	tables [4]*table  // in the order of tableMetrics
-	picked time.Time
+	mu      sync.Mutex
+	marks   string // the labels on every row: node="victus",source="package-0"
+	node    string
+	totals  [6]float64 // in the order of totalMetrics
+	tables  [5]*table  // in the order of tableMetrics
+	paged   bool       // the agent tells requests apart, so there is a table of pages
+	servers map[uint32]names
+	picked  time.Time
 }
 
 // totalMetrics are the counters without names.
@@ -42,8 +44,8 @@ var totalMetrics = [6][2]string{
 	{"samples_dropped", "Samples lost because the eBPF map was full."},
 }
 
-// tableMetrics are the counters with names.
-var tableMetrics = [4]struct {
+// tableMetrics are the counters with names. The pages come last, and have a second counter.
+var tableMetrics = [5]struct {
 	name, help string
 	labels     []string
 }{
@@ -51,12 +53,17 @@ var tableMetrics = [4]struct {
 	{"program_joules", "Estimated energy per program.", []string{"comm", "service"}},
 	{"function_self_joules", "Estimated energy per function, without what it calls.", []string{"function", "comm", "service"}},
 	{"endpoint_joules", "Estimated energy per request handler. [no request] is all work outside of them.", []string{"endpoint", "comm", "service"}},
+	{"page_joules", "Estimated energy per page of the Go web servers. [no page] is all other work.", []string{"site", "method", "path", "comm", "service"}},
 }
+
+// pageRequests is the second counter of a page. The first divided by it is the energy of one
+// request.
+var pageRequests = [2]string{"page_requests", "Requests per page of the Go web servers."}
 
 // NewMetrics returns the Exporter of the machine called node. Its tables pick the top names
 // that use the most, and never have more than twice as many rows, plus [other].
 func NewMetrics(node string, top int) *Metrics {
-	m := &Metrics{node: node}
+	m := &Metrics{node: node, servers: map[uint32]names{}}
 	for i := range m.tables {
 		m.tables[i] = &table{top: top, rows: map[names]*row{}, minute: map[names]float64{}}
 	}
@@ -81,24 +88,45 @@ func (m *Metrics) Export(meta Meta, res energy.Result) error {
 		m.totals[i] += v
 	}
 
-	services, programs, functions, endpoints := m.tables[0], m.tables[1], m.tables[2], m.tables[3]
+	services, programs, functions, endpoints, pages := m.tables[0], m.tables[1], m.tables[2], m.tables[3], m.tables[4]
 	program := make(map[uint32]names, len(res.Processes)) // comm and service
 	for _, p := range res.Processes {
 		s := meta.Services.Of(p.CgroupID)
 		program[p.PID] = names{p.Comm, s.Name}
-		services.add(names{s.Name, s.Kind}, p.EnergyJ)
-		programs.add(program[p.PID], p.EnergyJ)
+		services.add(names{s.Name, s.Kind}, p.EnergyJ, 0)
+		programs.add(program[p.PID], p.EnergyJ, 0)
 	}
 	for _, r := range res.Rows {
-		functions.add(names{r.Function, program[r.PID][0], program[r.PID][1]}, r.SelfJ)
+		functions.add(names{r.Function, program[r.PID][0], program[r.PID][1]}, r.SelfJ, 0)
 	}
 	for _, s := range res.Report.Stacks {
 		name := names{"[no request]"}
 		if handler, ok := endpoint.Default.Handler(s.Frames); ok {
 			name = names{endpoint.Label(handler), program[s.TGID][0], program[s.TGID][1]}
 		}
-		endpoints.add(name, s.EnergyUJ/1e6)
+		endpoints.add(name, s.EnergyUJ/1e6, 0)
 	}
+	if meta.Requests == nil {
+		return nil
+	}
+	m.paged = true
+	if len(m.servers) > 10_000 { // months of a server that starts again and again
+		clear(m.servers)
+	}
+	rest := res.ActiveJ - res.UnattributedJ
+	for _, r := range requestsOf(meta.Requests, res.Report) {
+		rest -= r.EnergyJ
+		if by, ok := program[r.TGID]; ok {
+			m.servers[r.TGID] = by
+		}
+		// A server can answer without getting a sample. Its name is then the one it had before.
+		if by, ok := m.servers[r.TGID]; r.Other || !ok {
+			pages.other.add(r.EnergyJ, r.Count)
+		} else {
+			pages.add(names{r.Host, r.Method, r.Path, by[0], by[1]}, r.EnergyJ, r.Count)
+		}
+	}
+	pages.add(names{"[no page]"}, max(0, rest), 0) // not -1e-17
 	return nil
 }
 
@@ -107,28 +135,34 @@ func (m *Metrics) Export(meta Meta, res energy.Result) error {
 const stay = 10 * time.Minute
 
 // names are the label values of a row. The ones that a table does not need are "".
-type names [3]string
+type names [5]string
 
 // table is a set of counters that stays small.
 type table struct {
 	top    int
 	rows   map[names]*row
-	other  float64           // joules of names without a row
+	other  row               // all names without a row
 	minute map[names]float64 // joules of every name since the last pick
 }
 
 type row struct {
-	joules float64
-	until  time.Time
+	joules   float64
+	requests uint64 // only of a page
+	until    time.Time
 }
 
-func (t *table) add(n names, joules float64) {
+func (r *row) add(joules float64, requests uint64) {
+	r.joules += joules
+	r.requests += requests
+}
+
+func (t *table) add(n names, joules float64, requests uint64) {
 	t.minute[n] += joules
-	if r := t.rows[n]; r != nil {
-		r.joules += joules
-	} else {
-		t.other += joules
+	r := t.rows[n]
+	if r == nil {
+		r = &t.other
 	}
+	r.add(joules, requests)
 }
 
 // pick gives the names that used the most since the last pick a row, and takes the rows
@@ -179,13 +213,20 @@ func (m *Metrics) text() []byte {
 		head(metric[0], metric[1])
 		line(metric[0], "", m.totals[i])
 	}
-	for i, metric := range tableMetrics {
-		head(metric.name, metric.help)
-		t := m.tables[i]
+	rows := func(t *table, metric, help string, keys []string, value func(r *row) float64) {
+		head(metric, help)
 		for _, n := range slices.SortedFunc(maps.Keys(t.rows), func(a, b names) int { return slices.Compare(a[:], b[:]) }) {
-			line(metric.name, ","+labels(metric.labels, n[:]...), t.rows[n].joules)
+			line(metric, ","+labels(keys, n[:]...), value(t.rows[n]))
 		}
-		line(metric.name, ","+labels(metric.labels[:1], "[other]"), t.other)
+		line(metric, ","+labels(keys[:1], "[other]"), value(&t.other))
+	}
+	joules := func(r *row) float64 { return r.joules }
+	for i, metric := range tableMetrics[:4] {
+		rows(m.tables[i], metric.name, metric.help, metric.labels, joules)
+	}
+	if pages := tableMetrics[4]; m.paged {
+		rows(m.tables[4], pages.name, pages.help, pages.labels, joules)
+		rows(m.tables[4], pageRequests[0], pageRequests[1], pages.labels, func(r *row) float64 { return float64(r.requests) })
 	}
 	return b.Bytes()
 }

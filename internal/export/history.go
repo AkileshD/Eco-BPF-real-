@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,7 +20,9 @@ import (
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
 	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
+	"github.com/AkileshD/Eco-BPF-real-/internal/chance"
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
+	"github.com/AkileshD/Eco-BPF-real-/internal/gohttp"
 	"github.com/AkileshD/Eco-BPF-real-/internal/owner"
 	"github.com/AkileshD/Eco-BPF-real-/internal/service"
 	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
@@ -61,6 +65,7 @@ const (
 	historyDraft = "unfinished" // becomes a historyFile once it is written
 	historyTop   = 10           // functions in a summary
 	historyMost  = 200          // programs in a summary; hardly any minute has more
+	historyPages = 50           // pages of each web server; a bot can ask for any number of them
 )
 
 // OpenHistory uses dir for the history, and never more than limit bytes of it. It keeps
@@ -124,7 +129,7 @@ func (h *History) save() error {
 	var b bytes.Buffer
 	z := gzip.NewWriter(&b)
 	enc := json.NewEncoder(z)
-	h.err = errors.Join(enc.Encode(h.minute.finish()), enc.Encode(h.minute), z.Close())
+	h.err = errors.Join(enc.Encode(h.minute.finish()), enc.Encode(h.minute.fewerPages()), z.Close())
 	if h.err == nil {
 		h.err = h.write(h.minute.summary.From, b.Bytes())
 	}
@@ -351,12 +356,14 @@ type minute struct {
 	Names     [][2]string       `json:"names"`     // every function once, and the file it is in
 	Services  []service.Service `json:"services"`  // every service once; files from before S30 have none
 	Stacks    []savedStack      `json:"stacks"`    // every stack once
+	Pages     []savedPage       `json:"pages"`     // every page of a web server once; null if the agent did not look, or was older than that
 	Intervals []savedInterval   `json:"intervals"` // oldest first
 
 	summary  api.HistoryMinute
 	names    map[[2]string]int           // number in Names
 	services map[service.Service]int     // number in Services
 	stacks   map[string]int              // number in Stacks
+	pages    map[savedPage]int           // number in Pages
 	joules   []float64                   // of each stack, over the minute
 	programs map[[2]string]*savedProgram // by comm and file
 }
@@ -366,6 +373,15 @@ type savedStack struct {
 	Comm    string `json:"comm"`
 	Service int    `json:"service"` // number in Services
 	Frames  []int  `json:"frames"`  // numbers in Names, root first
+}
+
+// savedPage is one kind of request to one web server.
+type savedPage struct {
+	PID    uint32 `json:"pid"`
+	Method string `json:"method,omitempty"`
+	Host   string `json:"host,omitempty"`
+	Path   string `json:"path,omitempty"`
+	Other  bool   `json:"other,omitempty"` // all those that have no entry of their own
 }
 
 // savedInterval is what energy.Compute needs to work the interval out again.
@@ -382,10 +398,13 @@ type savedInterval struct {
 	// Stacks has three numbers for each stack: which one of minute.Stacks, its sample weight,
 	// and how many samples of equal size that is. Files from before S48 have no third one.
 	Stacks [][3]uint64 `json:"stacks"`
+	// Requests has four numbers for each page: which one of minute.Pages, how many requests for
+	// it began, their energy in µJ, and how many samples of equal size that is.
+	Requests [][4]uint64 `json:"requests,omitempty"`
 }
 
 func newMinute() *minute {
-	return &minute{names: map[[2]string]int{}, services: map[service.Service]int{}, stacks: map[string]int{}, programs: map[[2]string]*savedProgram{}}
+	return &minute{names: map[[2]string]int{}, services: map[service.Service]int{}, stacks: map[string]int{}, pages: map[savedPage]int{}, programs: map[[2]string]*savedProgram{}}
 }
 
 func (m *minute) add(meta Meta, res energy.Result) {
@@ -441,7 +460,62 @@ func (m *minute) add(meta Meta, res energy.Result) {
 		m.joules[n] += st.EnergyUJ / 1e6
 		iv.Stacks = append(iv.Stacks, [3]uint64{uint64(n), st.Weight, st.Basis.Equal(st.EnergyUJ)})
 	}
+	if meta.Requests != nil && m.Pages == nil {
+		m.Pages = []savedPage{}
+	}
+	for _, r := range requestsOf(meta.Requests, res.Report) {
+		page := savedPage{r.TGID, r.Method, r.Host, r.Path, r.Other}
+		if uj := uint64(math.Round(1e6 * r.EnergyJ)); r.Count > 0 || uj > 0 {
+			iv.Requests = append(iv.Requests, [4]uint64{uint64(number(&m.Pages, m.pages, page)), r.Count, uj, r.Basis.Equal(r.EnergyJ)})
+		}
+	}
 	m.Intervals = append(m.Intervals, iv)
+}
+
+// fewerPages is the minute to save. It keeps the pages of each web server that used the most,
+// and makes one of all others. The minute itself stays as it is: Between can be reading it.
+func (m *minute) fewerPages() minute {
+	out := *m
+	if m.Pages == nil {
+		return out
+	}
+	uj := make([]uint64, len(m.Pages)) // of each page
+	order := make([]int, len(m.Pages))
+	for n := range order {
+		order[n] = n
+	}
+	for _, iv := range m.Intervals {
+		for _, r := range iv.Requests {
+			uj[r[0]] += r[2]
+		}
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(uj[b], uj[a]) })
+
+	out.Pages = []savedPage{}
+	numbers, kept := map[savedPage]int{}, map[uint32]int{}
+	becomes := make([]int, len(m.Pages)) // the number that a page gets
+	for _, n := range order {
+		page := m.Pages[n]
+		if kept[page.PID]++; kept[page.PID] > historyPages {
+			page = savedPage{PID: page.PID, Other: true}
+		}
+		becomes[n] = number(&out.Pages, numbers, page)
+	}
+	out.Intervals = slices.Clone(m.Intervals)
+	for i := range out.Intervals {
+		iv := &out.Intervals[i]
+		sums := map[int][4]uint64{}
+		for _, r := range iv.Requests {
+			n := becomes[r[0]]
+			s := sums[n]
+			sums[n] = [4]uint64{uint64(n), s[1] + r[1], s[2] + r[2], s[3] + r[3]}
+		}
+		iv.Requests = nil
+		for _, n := range slices.Sorted(maps.Keys(sums)) {
+			iv.Requests = append(iv.Requests, sums[n])
+		}
+	}
+	return out
 }
 
 // addProgram counts the energy of a process for its program. All of the kernel's own
@@ -565,10 +639,19 @@ func (m *minute) between(from, to time.Time) []Interval {
 		res := energy.Compute(energy.Input{
 			Start: iv.Start, End: iv.End, PackageUJ: iv.PackageUJ, IdleWatts: iv.IdleWatts, Samples: samples,
 		}, names, func(pid uint32) string { return comm[pid] }, energy.Options{})
-		out = append(out, NewInterval(Meta{
+		again := NewInterval(Meta{
 			Seq: iv.Seq, End: iv.End, Dt: iv.End.Sub(iv.Start), Event: iv.Event, Source: iv.Source, CPUs: iv.CPUs,
 			IdleWatts: iv.IdleWatts, Health: iv.Health, Services: services,
-		}, res))
+		}, res)
+		if m.Pages != nil {
+			again.Requests = make([]Request, 0, len(iv.Requests))
+		}
+		for _, r := range iv.Requests {
+			p, energyJ := m.Pages[r[0]], float64(r[2])/1e6
+			again.Requests = append(again.Requests, Request{EnergyJ: energyJ, Basis: chance.Of(energyJ, r[3]),
+				Request: gohttp.Request{TGID: p.PID, Method: p.Method, Host: p.Host, Path: p.Path, Count: r[1], Other: p.Other}})
+		}
+		out = append(out, again)
 	}
 	return out
 }

@@ -121,7 +121,7 @@ A page is a method, a host and a path. Numbers in a path become `{id}`, so `/tim
 
 Know this before you switch it on:
 - **It puts a probe into every running program with Go's `net/http`**: the kernel stops the program for a moment at the start of each request. On two cloud machines that cost 4 and 15 µs per request, so 1,000 requests a second take 0.4 to 1.5% of one core. The probes are gone when the agent stops.
-- Whoever can open the API can see which hosts and paths are asked for.
+- Whoever can open the API can see which hosts and paths are asked for. The history on disk keeps them too.
 - One request alone has no number. It works for a page that is asked for again and again.
 - What belongs to no page is in a line of its own: garbage collection, and work that a handler starts in the background. `ecobpf ghosts` names that work.
 - It works for Go 1.17 to 1.27, over HTTP/1.1 and HTTP/2. HTTP/3 is not covered. For another Go version, and for the few servers whose compiler merged the watched function into its caller (it can when it gets a profile, "PGO"), `serve` prints a warning and shows no pages for that program. Servers in other languages, such as nginx, are not split.
@@ -211,9 +211,13 @@ Joules per second are watts, so these are good questions to start with:
 ```
 sum by (node, source) (rate(ecobpf_active_joules_total[5m]))                # watts above idle, per machine
 topk(10, sum by (node, service) (rate(ecobpf_service_joules_total[5m])))    # the services that use the most
+
+# With `serve -requests`: joules per request, for each page of the Go web servers
+sum by (comm, site, path) (rate(ecobpf_page_joules_total{site!~"\\[.*"}[5m]))
+  / (sum by (comm, site, path) (rate(ecobpf_page_requests_total[5m])) > 0)
 ```
 
-Prometheus keeps everything it ever saw a name for, so the page names only the 50 services, programs, functions and endpoints that use the most (`-metrics-top`). It picks them once a minute. The rest is in the row `[other]`, so the sums are still complete.
+Prometheus keeps everything it ever saw a name for, so the page names only the 50 services, programs, functions, endpoints and pages that use the most (`-metrics-top`). It picks them once a minute. The rest is in the row `[other]`, so the sums are still complete.
 
 ### A page for Grafana
 
@@ -374,9 +378,10 @@ The service also saves every interval on disk, in `/var/lib/ecobpf`. `ecobpf ser
 ```sh
 ecobpf history                                   # the last 24 h: the minutes far above the usual power, and the function behind each
 ecobpf record -from 07:34 -for 1m spike.json     # any time in the past, for compare, whatif and ghosts
+ecobpf requests -from 07:34 -window 1m           # the pages that were asked for, with `serve -requests`
 ```
 
-The folder never grows above `-history-mb` (500 MB): the oldest minutes go first. A crash loses at most the last minute. In the API, `/functions`, `/processes`, `/flame`, `/endpoints` and `/intervals` take `from` and `to` (such as `2027-02-13T09:30:00Z`) in place of `window`.
+The folder never grows above `-history-mb` (500 MB): the oldest minutes go first. A crash loses at most the last minute. In the API, `/functions`, `/processes`, `/flame`, `/endpoints`, `/requests` and `/intervals` take `from` and `to` (such as `2027-02-13T09:30:00Z`) in place of `window`.
 
 ## What doesn't belong here?
 

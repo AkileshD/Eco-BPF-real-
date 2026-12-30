@@ -185,8 +185,8 @@ func (s *Server) requests(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "by: want site, or leave it out to get every page")
 		return
 	}
-	if q, ok := s.read(w, r, true); ok {
-		resp := Requests(s.ring.Snapshot(), q.span, q.filter, q.n, by == "site") // the history has no requests
+	if q, ivs, ok := s.ask(w, r, true); ok {
+		resp := Requests(ivs, q.span, q.filter, q.n, by == "site")
 		resp.Window.Node = s.info.Node
 		writeJSON(w, resp)
 	}

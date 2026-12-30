@@ -367,13 +367,21 @@ func (d *campusDay) Read() (sampler.Batch, error) {
 	for cpu := range campusCPUs {
 		b.CPUs = append(b.CPUs, sampler.CPUStats{CPU: cpu, Samples: campusSamples / campusCPUs, Idle: 99 - campusSamples/campusCPUs})
 	}
-	for i, p := range campusPages {
-		if d.requests {
-			b.Requests = append(b.Requests, gohttp.Request{TGID: campusPrograms[p.program].pid, Tag: uint32(2 + i),
-				Method: p.method, Host: p.host, Path: p.path, Count: p.perSecond})
-		}
-	}
+	b.Requests = d.asked(1)
 	return b, nil
+}
+
+// asked lists what is asked for in some seconds, nil if nobody looks at requests.
+func (d *campusDay) asked(seconds uint64) []gohttp.Request {
+	if !d.requests {
+		return nil
+	}
+	requests := []gohttp.Request{}
+	for i, p := range campusPages {
+		requests = append(requests, gohttp.Request{TGID: campusPrograms[p.program].pid, Tag: uint32(2 + i),
+			Method: p.method, Host: p.host, Path: p.path, Count: p.perSecond * seconds})
+	}
+	return requests
 }
 
 func (d *campusDay) Event() sampler.Event { return sampler.EventCycles }
@@ -397,7 +405,7 @@ func (d *campusDay) remember(h *export.History, from, to time.Time) error {
 		res := energy.Compute(energy.Input{Start: t, End: t.Add(step), PackageUJ: uint64(now.watts * step.Seconds() * 1e6),
 			IdleWatts: idle, Samples: b.Samples()}, d.sym, d.who.comm, energy.Options{})
 		meta := export.Meta{Seq: 1, End: t.Add(step), Dt: step, Event: d.Event().String(), Source: d.power.Name(), CPUs: campusCPUs,
-			IdleWatts: idle, Health: api.Health{CPUSamples: 5920}, Services: d.who.services, File: d.who.file}
+			IdleWatts: idle, Health: api.Health{CPUSamples: 5920}, Services: d.who.services, File: d.who.file, Requests: d.asked(uint64(step / time.Second))}
 		if err := h.Export(meta, res); err != nil {
 			return err
 		}

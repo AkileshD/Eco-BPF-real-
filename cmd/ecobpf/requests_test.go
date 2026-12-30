@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"math"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
+	"github.com/AkileshD/Eco-BPF-real-/internal/export"
 )
 
 // The made-up college server has two sites behind Caddy.
@@ -65,6 +67,40 @@ func TestRequestsCommand(t *testing.T) {
 	}
 }
 
+// The pages of an hour ago are in the history. An agent without one says so.
+func TestRequestsCommandPast(t *testing.T) {
+	energyEnv(t, nil, nil)
+	from := time.Now().Add(-time.Hour).Truncate(time.Minute)
+	campus, err := newCampusDay(from, 15.6, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	h, err := export.OpenHistory(dir, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(campus.remember(h, from, from.Add(3*time.Minute)), h.Close()); err != nil {
+		t.Fatal(err)
+	}
+	// The made-up past has steps of a minute, and the middle of one says where it belongs.
+	past := []string{"-from", from.Format(pastTime), "-window", "30s"}
+	r := startServe(t, "-mock-watts", "15", "-idle-watts", "5", "-requests", "-history", dir)
+	out, errOut, code := runCLI(append([]string{"requests", "-agent", r.base}, past...)...)
+	for _, want := range []string{" in 60 s above idle, for ", "  GET campus.example/search\n", "  for no page in particular"} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Errorf("exit %d, no %q in\n%s%s", code, want, out, errOut)
+		}
+	}
+	r.finish(t)
+
+	r = startServe(t, "-mock-watts", "15", "-idle-watts", "5", "-requests")
+	if _, errOut, code := runCLI(append([]string{"requests", "-agent", r.base}, past...)...); code != 1 || !strings.Contains(errOut, "knows nothing about requests in the 30s from ") {
+		t.Errorf("without a history: exit %d\n%s", code, errOut)
+	}
+	r.finish(t)
+}
+
 func TestRequestsCommandWithout(t *testing.T) {
 	energyEnv(t, nil, nil)
 	r := startServe(t, "-mock-watts", "15", "-idle-watts", "5")
@@ -72,8 +108,10 @@ func TestRequestsCommandWithout(t *testing.T) {
 	if _, errOut, code := runCLI("requests", "-agent", r.base); code != 1 || !strings.Contains(errOut, "start it with -requests") {
 		t.Errorf("an agent without -requests: exit %d\n%s", code, errOut)
 	}
-	if _, _, code := runCLI("requests", "-n", "0"); code != 2 {
-		t.Errorf("-n 0: exit %d", code)
+	for _, bad := range [][]string{{"-n", "0"}, {"-window", "0s"}, {"-from", "yesterday"}} {
+		if _, _, code := runCLI(append([]string{"requests"}, bad...)...); code != 2 {
+			t.Errorf("%v: exit %d", bad, code)
+		}
 	}
 	r.finish(t)
 
@@ -86,7 +124,7 @@ func TestRequestsCommandWithout(t *testing.T) {
 	now := time.Now()
 	w := api.Window{From: now.Add(-10 * time.Second), To: now}
 	printRequests(&out, api.RequestsResponse{Window: w}, "script", false)
-	if !strings.Contains(out.String(), "No request to a Go web server in the last 10 s.") {
+	if !strings.Contains(out.String(), "No request to a Go web server in 10 s.") {
 		t.Errorf("no server:\n%s", &out)
 	}
 	out.Reset()

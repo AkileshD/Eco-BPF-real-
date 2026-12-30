@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
 	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
+	"github.com/AkileshD/Eco-BPF-real-/internal/gohttp"
 	"github.com/AkileshD/Eco-BPF-real-/internal/service"
 )
 
@@ -105,6 +107,71 @@ func TestMetrics(t *testing.T) {
 	}
 }
 
+// The pages of web servers have a table if the agent looks at requests, with a second counter.
+func TestMetricsPages(t *testing.T) {
+	m := NewMetrics("node1", 3)
+	if err := m.Export(resultOf(scriptedInput(1))); err != nil {
+		t.Fatal(err)
+	}
+	if _, n := sum(scrape(t, m), "page_joules"); n != 0 {
+		t.Errorf("%d rows of pages, and nobody looked at requests", n)
+	}
+	m = NewMetrics("node1", 3)
+	web := func(tag uint32, weight uint64) attrib.Sample {
+		return attrib.Sample{TGID: 43, CgroupID: cgWeb, User: []uint64{aHash}, Weight: weight, Count: 1, Tag: tag}
+	}
+	for seq := 1; seq <= 4; seq++ {
+		meta, res := resultOf(seq, 2_000_000, 0, []attrib.Sample{web(10, 600), web(11, 200), web(12, 100), web(1, 50), web(0, 50),
+			{TGID: 42, CgroupID: cgBusy, User: []uint64{aHot}, Weight: 1000, Count: 1}})
+		for tag, path := range map[uint32]string{10: "/cart", 11: "/", 12: "/rare", 13: "/idle"} {
+			meta.Requests = append(meta.Requests, gohttp.Request{TGID: 43, Tag: tag, Method: "GET", Host: "a.example", Path: path, Count: uint64(tag)})
+		}
+		meta.Requests = append(meta.Requests, gohttp.Request{TGID: 43, Tag: 1, Other: true})
+		if err := m.Export(meta, res); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := scrape(t, m)
+	marks := `{node="node1",source="script",site=`
+	for k, want := range map[string]float64{ // the first interval went to [other]
+		`ecobpf_page_joules_total` + marks + `"a.example",method="GET",path="/cart",comm="webapp",service="web"}`:   3 * 0.6,
+		`ecobpf_page_requests_total` + marks + `"a.example",method="GET",path="/cart",comm="webapp",service="web"}`: 3 * 10,
+		`ecobpf_page_joules_total` + marks + `"a.example",method="GET",path="/",comm="webapp",service="web"}`:       3 * 0.2,
+		`ecobpf_page_joules_total` + marks + `"[no page]",method="",path="",comm="",service=""}`:                    3 * 1.05,
+		`ecobpf_page_joules_total` + marks + `"[other]"}`:                                                           2 + 3*(0.1+0.05),
+		`ecobpf_page_requests_total` + marks + `"[other]"}`:                                                         46 + 3*(12+13),
+	} {
+		if got, ok := rows[k]; !ok || !near(got, want) {
+			t.Errorf("%s = %v (there: %v), want %v", k, got, ok, want)
+		}
+	}
+	if j, n := sum(rows, "page_joules"); !near(j, 8) || n != 4 {
+		t.Errorf("%d rows of pages add up to %v J, want 4 and 8", n, j)
+	}
+	if all, _ := sum(rows, "page_requests"); all != 4*46 {
+		t.Errorf("%v requests, want %d", all, 4*46)
+	}
+
+	// Quick answers get no sample. A server's name is then known from before. 44 never had one.
+	meta, res := resultOf(5, 2_000_000, 0, []attrib.Sample{{TGID: 42, CgroupID: cgBusy, User: []uint64{aHot}, Weight: 1000, Count: 1}})
+	meta.Requests = []gohttp.Request{{TGID: 43, Tag: 10, Method: "GET", Host: "a.example", Path: "/cart", Count: 5}, {TGID: 44, Tag: 1, Host: "b.example", Path: "/", Count: 7}}
+	if err := m.Export(meta, res); err != nil {
+		t.Fatal(err)
+	}
+	after := scrape(t, m)
+	for k, more := range map[string]float64{
+		`"a.example",method="GET",path="/cart",comm="webapp",service="web"}`: 5,
+		`"[other]"}`: 7,
+	} {
+		if k = `ecobpf_page_requests_total` + marks + k; after[k]-rows[k] != more {
+			t.Errorf("%s grew by %v, want %v", k, after[k]-rows[k], more)
+		}
+	}
+	if _, n := sum(after, "page_requests"); n != 4 {
+		t.Errorf("%d rows of requests, want the same 4", n)
+	}
+}
+
 // Names come and go for three hours, many more than fit. A table never grows, its counters
 // never go back, and every interval they grow by exactly the energy of what ran.
 func TestMetricsStayBounded(t *testing.T) {
@@ -116,16 +183,23 @@ func TestMetricsStayBounded(t *testing.T) {
 		var samples []attrib.Sample
 		for range 60 {
 			age := seq / (1 + rng.Intn(200)) // new programs all the time, and some that stay
-			samples = append(samples, attrib.Sample{TGID: uint32(1000*age + rng.Intn(40)), CgroupID: uint64(age), User: []uint64{uint64(rng.Intn(1e6)) << 12}, Weight: uint64(1 + rng.Intn(1000))})
+			samples = append(samples, attrib.Sample{TGID: uint32(1000*age + rng.Intn(40)), CgroupID: uint64(age), User: []uint64{uint64(rng.Intn(1e6)) << 12}, Weight: uint64(1 + rng.Intn(1000)), Tag: uint32(rng.Intn(3) * 1000 * age)})
 		}
 		n, pkg, idle, _ := scriptedInput(10 * seq)
 		meta, res := resultOf(n, pkg, idle, samples)
 		meta.Services = func(id uint64) service.Service { return service.Service{Name: fmt.Sprint("s", id), Kind: "pod"} }
+		meta.Requests = []gohttp.Request{}
+		for _, s := range samples {
+			r := gohttp.Request{TGID: s.TGID, Tag: s.Tag, Host: "a", Path: fmt.Sprint(s.Tag), Count: 1}
+			if s.Tag != 0 && !slices.Contains(meta.Requests, r) {
+				meta.Requests = append(meta.Requests, r)
+			}
+		}
 		if err := m.Export(meta, res); err != nil {
 			t.Fatal(err)
 		}
 		rows := scrape(t, m)
-		for _, table := range tableNames {
+		for _, table := range append(tableNames, "page_joules") {
 			grown := 0.0
 			for k, v := range rows {
 				if strings.HasPrefix(k, "ecobpf_"+table) {
@@ -162,7 +236,7 @@ func TestPick(t *testing.T) {
 	now := t0
 	round := func(joules map[string]float64) string {
 		for n, j := range joules {
-			tab.add(names{n}, j)
+			tab.add(names{n}, j, 0)
 		}
 		now = now.Add(time.Minute)
 		tab.pick(now)

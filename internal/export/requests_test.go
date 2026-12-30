@@ -1,6 +1,9 @@
 package export
 
 import (
+	"fmt"
+	"math"
+	"math/rand"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -35,7 +38,7 @@ func requestedRun() []Interval {
 	other := gohttp.Request{TGID: 43, Tag: 1, Other: true}
 	idle := gohttp.Request{TGID: 77, Tag: 90, Method: "GET", Host: "c", Path: "/", Count: 1} // a server without a sample
 	return []Interval{
-		requested(1, nil, web(0, 300), busy), // it starts: nothing is asked for yet
+		requested(1, []gohttp.Request{}, web(0, 300), busy), // it starts: nothing is asked for yet
 		requested(2, []gohttp.Request{page(10, "a", "/cart", 4), page(11, "a", "/", 9), page(12, "b", "/", 1), other},
 			web(10, 1000), web(11, 200), web(12, 500), web(1, 100), web(0, 400), busy),
 		requested(3, []gohttp.Request{page(10, "a", "/cart", 0), page(12, "b", "/", 2), idle}, web(10, 600), web(12, 700), web(0, 200), busy),
@@ -104,6 +107,76 @@ func TestRequests(t *testing.T) {
 	}
 }
 
+// After a restart, the pages of an old time have the energy that they had. Of a server with
+// very many, those that used the most are still there by name.
+func TestRequestsFromHistory(t *testing.T) {
+	const pages = 3 * historyPages
+	rng := rand.New(rand.NewSource(49))
+	dir := t.TempDir()
+	h := openHistory(t, dir, 1<<20)
+	var live []Interval
+	for seq := 1; seq <= 90; seq++ {
+		requests := []gohttp.Request{{TGID: 44, Tag: 1, Method: "GET", Host: "b", Path: "/", Count: 1}}
+		var samples []attrib.Sample
+		for n := range pages {
+			requests = append(requests, gohttp.Request{TGID: 43, Tag: uint32(10 + n), Method: "GET", Host: "a", Path: fmt.Sprint("/", n), Count: uint64(rng.Intn(3))})
+			if count := rng.Intn(1 + (pages-n)/10); count > 0 {
+				samples = append(samples, attrib.Sample{TGID: 43, CgroupID: cgWeb, User: []uint64{aHash}, Weight: uint64(count * (700 + rng.Intn(600))), Count: uint64(count), Tag: uint32(10 + n)})
+			}
+		}
+		samples = append(samples, attrib.Sample{TGID: 43, CgroupID: cgWeb, User: []uint64{aHash}, Weight: 9000, Count: 9},
+			attrib.Sample{TGID: 44, CgroupID: cgWeb, User: []uint64{aHash}, Weight: 1000, Count: 1, Tag: 1})
+		meta, res := resultOf(seq, 20_000_000, 2, samples)
+		meta.Requests = requests
+		live = append(live, NewInterval(meta, res))
+		if err := h.Export(meta, res); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unsaved, err := h.Between(at(60), at(90)) // the minute that is not on disk yet has all pages
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Close(); err != nil {
+		t.Fatal(err)
+	}
+	past, err := openHistory(t, dir, 1<<20).Between(at(0), at(90))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name        string
+		past, live  []Interval
+		by          bool
+		pages, seen int // of the big server: in the answer, and compared here
+	}{
+		{"unsaved", unsaved, live[60:], false, pages, pages},
+		{"saved", past[:60], live[:60], false, historyPages, historyPages / 2},
+		{"both minutes, by site", past, live, true, 1, 0},
+	} {
+		got, want := Requests(tc.past, Last(time.Hour), api.Filter{}, 0, tc.by), Requests(tc.live, Last(time.Hour), api.Filter{}, 0, tc.by)
+		close := func(a, b float64) bool { return math.Abs(a-b) < 1e-3 } // saved in millionths of a joule
+		if len(got.Servers) != 2 || got.Window.Intervals != len(tc.live) || got.Servers[0].Count != tc.pages {
+			t.Fatalf("%s: %d servers, %d intervals, %d pages", tc.name, len(got.Servers), got.Window.Intervals, got.Servers[0].Count)
+		}
+		for i, w := range want.Servers {
+			g := got.Servers[i]
+			sum := g.MoreJ + g.RestJ
+			for _, p := range g.Pages {
+				sum += p.EnergyJ
+			}
+			if g.PID != w.PID || g.Requests != w.Requests || !close(g.EnergyJ, w.EnergyJ) || !close(g.RestJ, w.RestJ) || !close(sum, g.EnergyJ) {
+				t.Errorf("%s: server %d has %v J for %d requests, %v J for none, in parts %v J; want %v J, %d, %v J", tc.name, g.PID, g.EnergyJ, g.Requests, g.RestJ, sum, w.EnergyJ, w.Requests, w.RestJ)
+			}
+		}
+		for i, w := range want.Servers[0].Pages[:tc.seen] {
+			if g := got.Servers[0].Pages[i]; g.Path != w.Path || g.Requests != w.Requests || !close(g.EnergyJ, w.EnergyJ) || math.Abs(g.MarginJ-w.MarginJ) > 0.25*w.MarginJ {
+				t.Errorf("%s: page %d is %+v, want %+v", tc.name, i, g, w)
+			}
+		}
+	}
+}
+
 func TestRequestsEndpoint(t *testing.T) {
 	ring := NewRing[Interval](10)
 	for _, iv := range requestedRun() {
@@ -130,12 +203,20 @@ func TestRequestsEndpoint(t *testing.T) {
 		t.Error("/health does not say that requests are told apart")
 	}
 
-	// The saved minutes hold no requests. So a time that is only in them is unknown, and not a
-	// time when nobody asked for a page.
+	// For the first three seconds of the history, the agent ran without -requests. So that time
+	// is unknown, and not a time when nobody asked for a page. The X-ray is never saved.
 	dir := t.TempDir()
 	saved := openHistory(t, dir, 1<<20)
 	for seq := 1; seq <= 5; seq++ {
-		if err := saved.Export(resultOf(scriptedInput(seq))); err != nil {
+		meta, res := resultOf(scriptedInput(seq))
+		if seq == 4 {
+			saved.Close()
+			saved = openHistory(t, dir, 1<<20)
+		}
+		if seq >= 4 {
+			meta.Requests = []gohttp.Request{{TGID: 43, Tag: 5, Method: "GET", Host: "a", Path: "/", Count: 2}}
+		}
+		if err := saved.Export(meta, res); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -148,11 +229,13 @@ func TestRequestsEndpoint(t *testing.T) {
 	if get(t, later, api.PathFunctions+past, 200, &f); f.Window.Intervals != 5 {
 		t.Errorf("the history has %d intervals, want 5", f.Window.Intervals)
 	}
-	for _, path := range []string{api.PathRequests, api.PathXray} {
-		var r struct{ Window api.Window }
-		if get(t, later, path+past, 200, &r); r.Window.Intervals != 0 {
-			t.Errorf("%s knows about %d saved intervals", path, r.Window.Intervals)
-		}
+	r = api.RequestsResponse{}
+	if get(t, later, api.PathRequests+past, 200, &r); r.Window.Intervals != 2 || len(r.Servers) != 1 || r.Servers[0].Requests != 4 {
+		t.Errorf("the requests of the last two seconds: %+v", r)
+	}
+	var x api.XrayResponse
+	if get(t, later, api.PathXray+past, 200, &x); x.Window.Intervals != 0 {
+		t.Errorf("the X-ray knows about %d saved intervals", x.Window.Intervals)
 	}
 
 	plain, _ := newTestServer(t, 10, 2)

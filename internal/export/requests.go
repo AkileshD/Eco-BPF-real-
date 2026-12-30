@@ -14,6 +14,9 @@ import (
 // requestsOf gives each request of an interval its energy. One that began without getting a
 // sample has none, and still counts as a request.
 func requestsOf(requests []gohttp.Request, report attrib.Report) []Request {
+	if requests == nil {
+		return nil
+	}
 	type key struct{ pid, tag uint32 }
 	of := make(map[key]attrib.RequestEnergy, len(report.Requests))
 	for _, e := range report.Requests {
@@ -43,7 +46,12 @@ type page struct{ method, host, path string }
 // garbage collection, connections that wait for a request, and work that goes on in the
 // background after the answer.
 func Requests(ivs []Interval, span Span, f api.Filter, n int, bySite bool) api.RequestsResponse {
-	sel := Select(ivs, span)
+	var sel []Interval
+	for _, iv := range Select(ivs, span) {
+		if iv.Requests != nil { // the agent ran with -requests then
+			sel = append(sel, iv)
+		}
+	}
 	resp := api.RequestsResponse{Window: windowOf(sel, span, f), Servers: []api.ServerEnergy{}}
 	type sum struct {
 		requests uint64

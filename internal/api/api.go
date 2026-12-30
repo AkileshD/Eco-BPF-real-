@@ -312,8 +312,9 @@ type ServiceEnergy struct {
 }
 
 // RequestsResponse is GET /requests?window=&pid=&comm=&service=&n=&by=: joules per page of
-// every Go web server that had a request (serve -requests). by=site sums them per host. Only
-// what the agent has in memory: the history on disk doesn't know requests.
+// every Go web server that had a request (serve -requests). by=site sums them per host. The
+// window counts only the time when the agent looked at requests. In the history, a minute has
+// the 50 pages of each server that used the most by name, and the rest in more_j.
 type RequestsResponse struct {
 	Window  Window         `json:"window"`
 	Servers []ServerEnergy `json:"servers"` // by energy descending
@@ -350,7 +351,7 @@ type PageEnergy struct {
 
 // XrayResponse is GET /xray?window=&pid=&comm=&service=&method=&host=&path=&n=: when the
 // requests for a page use their energy (serve -xray). Every kind of request that matches has a
-// row. Only what the agent has in memory, like /requests.
+// row. Only what the agent has in memory: the history on disk doesn't know it.
 type XrayResponse struct {
 	Window Window `json:"window"`
 	Count  int    `json:"count"` // before the n cut

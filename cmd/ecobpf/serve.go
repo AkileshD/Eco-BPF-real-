@@ -61,9 +61,9 @@ func (o *serveOptions) register(fl *flag.FlagSet) {
 	fl.StringVar(&o.history, "history", "", "also save every interval in this folder, to look at past spikes (see ecobpf history)")
 	fl.IntVar(&o.historyMB, "history-mb", defaultHistoryMB, "the most disk space the history may take, in MB; the oldest minutes go first")
 	fl.StringVar(&o.metricsAddr, "metrics-addr", "", "serve the Prometheus page /metrics at this address too, and nothing else there: for a Prometheus on another machine, such as :9464")
-	fl.BoolVar(&o.requests, "requests", false, "tell the requests of Go web servers apart, such as Caddy's: energy per site and page (see ecobpf requests). It puts a probe into every running program with Go's net/http, and keeps the hosts and paths they are asked for in memory")
+	fl.BoolVar(&o.requests, "requests", false, "tell the requests of Go web servers apart, such as Caddy's: energy per site and page (see ecobpf requests). It puts a probe into every running program with Go's net/http, and keeps the hosts and paths they are asked for in memory, and with -history on disk")
 	fl.BoolVar(&o.xray, "xray", false, "also find out when a request uses its energy, before its answer or after it (see ecobpf xray). It switches -requests on and puts a second probe into those programs, where an answer ends")
-	fl.IntVar(&o.metricsTop, "metrics-top", defaultMetricsTop, "how many services, programs, functions and endpoints /metrics names each: those that used the most")
+	fl.IntVar(&o.metricsTop, "metrics-top", defaultMetricsTop, "how many services, programs, functions, endpoints and pages /metrics names each: those that used the most")
 }
 
 func (o *serveOptions) validate() error {

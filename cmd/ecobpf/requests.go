@@ -9,6 +9,7 @@ import (
 	"io"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
 )
@@ -19,15 +20,20 @@ func runRequests(args []string, stdout, stderr io.Writer) int {
 	fl := flag.NewFlagSet("requests", flag.ContinueOnError)
 	agent := fl.String("agent", agentURL, "the running agent's address; it needs serve -requests")
 	window := fl.Duration("window", api.DefaultWindow, "how far back to look")
+	since := fl.String("from", "", "look at the past instead, from this time on for the length of -window, such as 07:34 (needs serve -history)")
 	comm := fl.String("comm", "", "only the servers with this program name, such as caddy")
 	sites := fl.Bool("sites", false, "one line for each site instead of one for each page")
 	n := fl.Int("n", 20, "the most lines for each server")
 	asJSON := fl.Bool("json", false, "print the API's JSON")
-	if !parseFlags(fl, args, stderr, func() error {
+	var from time.Time
+	if !parseFlags(fl, args, stderr, func() (err error) {
 		if *window <= 0 || *n < 1 {
 			return errors.New("-window must be above 0, and -n at least 1")
 		}
-		return nil
+		if *since != "" {
+			from, err = parsePast(*since, time.Now())
+		}
+		return err
 	}) {
 		return 2
 	}
@@ -36,7 +42,14 @@ func runRequests(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, "requests", err)
 	}
-	r, err := c.Requests(ctx, api.Query{Window: *window, Comm: *comm, N: *n, BySite: *sites})
+	q := api.Query{Window: *window, Comm: *comm, N: *n, BySite: *sites}
+	if !from.IsZero() {
+		q.Window, q.From, q.To = 0, from, from.Add(*window)
+	}
+	r, err := c.Requests(ctx, q)
+	if err == nil && !from.IsZero() && r.Window.Intervals == 0 {
+		err = fmt.Errorf("the agent knows nothing about requests in the %v from %s on", *window, from.Format(pastTime))
+	}
 	if err != nil {
 		return fail(stderr, "requests", err)
 	}
@@ -57,7 +70,7 @@ func printRequests(w io.Writer, r api.RequestsResponse, source string, sites boo
 		return
 	}
 	if len(r.Servers) == 0 {
-		fmt.Fprintf(w, "No request to a Go web server in the last %.0f s. Others, such as nginx, can't be told apart.\n", seconds)
+		fmt.Fprintf(w, "No request to a Go web server in %.0f s. Others, such as nginx, can't be told apart.\n", seconds)
 		return
 	}
 	what, whats := "page", "pages"
