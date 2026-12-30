@@ -14,25 +14,26 @@ import (
 )
 
 var (
-	clause  = regexp.MustCompile(`(?m)^package `)
+	clause  = regexp.MustCompile(`(?m)^package (\w+).*$`)
 	version = regexp.MustCompile(`^v[0-9]+$`)
 )
 
 // merge puts the declarations of an answer into the target's file. One that the file has
 // already is replaced, and a new one goes to the end. The work can also be in a function that
 // the target calls, so a new version of that one will do. Small models like to repeat what
-// they were shown of the other files: that is left out.
+// they were shown of the other files: that is left out. They also forget the package line, or
+// write it below the imports.
 func (t Target) merge(block string) (string, error) {
 	pkg := t.files[t.at].syntax.Name.Name
-	if !clause.MatchString(block) {
-		block = "package " + pkg + "\n\n" + block
+	if at := clause.FindStringSubmatchIndex(block); at != nil {
+		if name := block[at[2]:at[3]]; name != pkg {
+			return "", fmt.Errorf("the file is in package %s, not %s", pkg, name)
+		}
+		block = block[:at[0]] + block[at[1]:]
 	}
-	answer, err := parse("answer.go", block)
+	answer, err := parse("answer.go", "package "+pkg+"\n\n"+block)
 	if err != nil {
 		return "", fmt.Errorf("this is not Go: %w", err)
-	}
-	if name := answer.syntax.Name.Name; name != pkg {
-		return "", fmt.Errorf("the file is in package %s, not %s", pkg, name)
 	}
 	type change struct {
 		from, to int

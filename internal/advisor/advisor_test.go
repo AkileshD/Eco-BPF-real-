@@ -74,6 +74,12 @@ func TestPatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, line := range []string{"\npackage search\n\n//go:noinline", "\n// Package search ranks.\npackage search // here\n\n//go:noinline"} {
+		late, err := target.Patch(context.Background(), strings.Replace(fix, "//go:noinline", line, 1))
+		if err != nil || string(late) != string(patch) {
+			t.Errorf("with the package line below the imports: %v\n%s", err, late)
+		}
+	}
 	dir := t.TempDir()
 	file := filepath.Join(dir, target.File)
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
