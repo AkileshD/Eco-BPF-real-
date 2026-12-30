@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: lab mode (backlog, from S39 and S40): reject a patch that ends the app at its start at once, a roll call and a second student between the looks, a flag for the versions, a better question for the model (claimed 2026-12-30).
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: lab mode (backlog, from S39 and S40): reject a patch that ends the app at its start at once, a roll call and a second student between the looks, a flag for the versions, a better question for the model (claimed 2026-12-30). And the X-ray (backlog, from S35): background work goes to the page that started it, and the functions on the goroutine that answers have names.
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/lab/`, `internal/advisor/`, `cmd/ecobpf-lab/`, `demo/app/main.go`, `demo/app/web/registry.go`
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/lab/`, `internal/advisor/`, `cmd/ecobpf-lab/`, `demo/app/main.go`, `demo/app/web/registry.go`, `internal/export/xray.go`, `internal/owner/`, `cmd/ecobpf/xray.go`
 
 **Next session (Mac):** every session on the road for the Mac is built. The owner decides when to open a first real pull request to try S38, and whether the X-ray gets a page of the dashboard (mockup first). Until then: bugs, and lines from `state/backlog.md` that need no decision.
 
