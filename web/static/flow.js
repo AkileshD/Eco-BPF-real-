@@ -384,7 +384,7 @@
       e.to = m.to;
       e.minutes += (m.to - m.from) / 60000;
       e.all += m.watts * (m.to - m.from) / 60000;
-      e.cause += m.cause.watts * (m.to - m.from) / 60000;
+      e.cause += (m.cause.program_watts || m.cause.watts) * (m.to - m.from) / 60000; // an old minute only knows its functions
       const name = m.cause.caller || m.cause.function;
       e.names.set(name, (e.names.get(name) || 0) + m.cause.watts);
     }

@@ -40,7 +40,7 @@ func TestWhatIfOnTheMockWorkload(t *testing.T) {
 			t.Fatalf("no main.hot in %+v", f.Functions)
 		}
 		near := func(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
-		if now := f.Functions[i].TotalJ; now <= 0 || !near(p.SavedJ, now/2) || !near(p.FunctionJ.Then, now/2) ||
+		if now := f.Functions[i].TotalJ; now <= 0 || !near(p.SavedJ, now/2) || !near(p.Functions[0].Then, now/2) ||
 			!near(p.ProgramJ.Now, f.Window.ShownJ) || !near(p.PackageJ.Then, f.Window.PackageJ-now/2) || !strings.HasPrefix(p.Note, "prediction") {
 			t.Errorf("%+v, want half of %.6f J", p, now)
 		}
@@ -69,10 +69,16 @@ func TestWhatIf(t *testing.T) {
 	if out, _, _ = runCLI("whatif", "-file", file, "notices.compressAll", "12.5%"); !strings.Contains(out, "got 12.5% cheaper") {
 		t.Errorf("percent sign:\n%s", out)
 	}
+	out, errOut, code = runCLI("whatif", "-file", file, "notices.compressAll", "50", "web.(*Server).search", "100%")
+	for _, want := range []string{"if notices.compressAll and everything it calls got 50% cheaper, and web.(*Server).search and everything it calls were gone, oncampus would use ", "nothing is saved twice"} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Errorf("exit %d, no %q in:\n%s%s", code, want, out, errOut)
+		}
+	}
 	if _, errOut, code = runCLI("whatif", "-file", file, "compressAll", "50"); code != 1 || !strings.Contains(errOut, "did you mean notices.compressAll?") {
 		t.Errorf("exit %d: %s", code, errOut)
 	}
-	for _, bad := range [][]string{{"main.hot"}, {"main.hot", "0"}, {"main.hot", "101"}, {"main.hot", "half"}, {"main.hot", "NaN"}, {"-window", "0s", "main.hot", "5"}} {
+	for _, bad := range [][]string{{}, {"main.hot"}, {"main.hot", "50", "main.cold"}, {"main.hot", "50", "main.cold", "0"}, {"main.hot", "0"}, {"main.hot", "101"}, {"main.hot", "half"}, {"main.hot", "NaN"}, {"-window", "0s", "main.hot", "5"}} {
 		if _, _, code := runCLI(append([]string{"whatif", "-file", file}, bad...)...); code != 2 {
 			t.Errorf("%v: exit %d", bad, code)
 		}

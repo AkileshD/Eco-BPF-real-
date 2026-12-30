@@ -65,6 +65,32 @@ func Margin(part float64, b Basis, whole float64, all Basis) float64 {
 	return 1.96 * math.Sqrt(max(0, variance))
 }
 
+// Spread is the ± of an energy by how much it differed from one part of the time to the next:
+// work that comes and goes is less sure than work that is always there. What chance does is in
+// it as well, because it does that in every part. 0 if there are fewer than three parts.
+//
+// Each part is compared with what it would have at the same power all the time.
+func Spread(joules, seconds []float64) float64 {
+	n := len(joules)
+	if n < 3 || n != len(seconds) {
+		return 0
+	}
+	var all, time, squares float64
+	for i, j := range joules {
+		all += j
+		time += seconds[i]
+	}
+	for i, j := range joules {
+		d := j - all/time*seconds[i]
+		squares += d * d
+	}
+	return student[min(n-1, len(student)-1)] * math.Sqrt(squares*float64(n)/float64(n-1))
+}
+
+// student is what stands in for 1.96 when a spread is known from only a few values: Student's
+// t for 95%, by their number minus one.
+var student = [...]float64{0, 12.71, 4.30, 3.18, 2.78, 2.57, 2.45, 2.36, 2.31, 2.26, 2.23, 2.20}
+
 // Change is the ± of the difference between two values that have these margins, 0 if one of
 // them is not known.
 func Change(before, after float64) float64 {

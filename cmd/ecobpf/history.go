@@ -65,17 +65,23 @@ func printHistory(w io.Writer, r spike.Report, window time.Duration) {
 	}
 	fmt.Fprintf(w, "The highest minutes, at least %.0f%% above that. Watts per function are ESTIMATED.\n\n", 100*(spike.Above-1))
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "Minute from\tPower\tHighest\tRose the most above its usual")
+	fmt.Fprintln(tw, "Minute from\tPower\tHighest\tProgram that rose the most\tIts function that rose the most")
 	for _, m := range r.Minutes {
-		cause := "-"
+		program, function := "-", "-"
 		if c := m.Cause; c != nil {
-			name := c.Function
-			if c.Caller != "" {
-				name += ", called by " + c.Caller
+			program = c.Comm
+			if c.ProgramWatts > 0 {
+				program += fmt.Sprintf(": %.1f W, usually %.1f W", c.ProgramWatts, c.ProgramUsualWatts)
 			}
-			cause = fmt.Sprintf("%s (%s): %.1f W, usually %.1f W", name, c.Comm, c.Watts, c.UsualWatts)
+			if c.Function != "" {
+				function = c.Function
+				if c.Caller != "" {
+					function += ", called by " + c.Caller
+				}
+				function += fmt.Sprintf(": %.1f W, usually %.1f W", c.Watts, c.UsualWatts)
+			}
 		}
-		fmt.Fprintf(tw, "%s\t%.1f W\t%.1f W\t%s\n", m.From.Local().Format(pastTime), m.Watts, m.PeakWatts, cause)
+		fmt.Fprintf(tw, "%s\t%.1f W\t%.1f W\t%s\t%s\n", m.From.Local().Format(pastTime), m.Watts, m.PeakWatts, program, function)
 	}
 	tw.Flush()
 	fmt.Fprintln(w, "\nWhat did the first one do differently from a usual minute?")

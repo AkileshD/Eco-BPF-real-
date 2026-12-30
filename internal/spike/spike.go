@@ -1,5 +1,5 @@
-// Package spike finds the minutes in a saved history that used far more power than
-// usual, and the function behind each (S28). It only reads what /api/v1/history answers.
+// Package spike finds the minutes in a saved history that used far more power than usual,
+// and the program and function behind each (S28). It only reads what /api/v1/history answers.
 package spike
 
 import (
@@ -32,17 +32,20 @@ type Minute struct {
 	To        time.Time `json:"to"`
 	Watts     float64   `json:"watts"`      // package power, idle included
 	PeakWatts float64   `json:"peak_watts"` // its highest interval
-	Cause     *Cause    `json:"cause"`      // null if no function rose
+	Cause     *Cause    `json:"cause"`      // null if nothing rose
 }
 
-// Cause is the function that rose the most above its own usual watts. The one that used
-// the most is often the one that always does. A program's own functions go first: when
-// Go's garbage collector rises, it is because the program made more garbage.
+// Cause is the program that rose the most above its own usual watts, and the function in it
+// that did. What used the most is often what always does. A program's own functions go first:
+// when Go's garbage collector rises, it is because the program made more garbage.
 type Cause struct {
-	Comm       string  `json:"comm"`
-	Function   string  `json:"function"`
-	Caller     string  `json:"caller"` // the program's own function that called it; "" if none or not known
-	Watts      float64 `json:"watts"`
+	Comm              string  `json:"comm"`
+	ProgramWatts      float64 `json:"program_watts"` // of the whole program; 0 if saved before 2026-12-26
+	ProgramUsualWatts float64 `json:"program_usual_watts"`
+
+	Function   string  `json:"function"` // "" if none of the program's biggest ones rose
+	Caller     string  `json:"caller"`   // the program's own function that called it; "" if none or not known
+	Watts      float64 `json:"watts"`    // of the function
 	UsualWatts float64 `json:"usual_watts"`
 }
 
@@ -63,15 +66,23 @@ func Find(minutes []api.HistoryMinute, n int) Report {
 		return r
 	}
 
-	type function struct{ comm, name string }
-	usual := map[function][]float64{} // watts in every minute it is listed in
+	type name struct{ comm, function string } // without a function, it is the whole program
+	watts := map[name][]float64{}             // in every minute it is listed in
 	var all []Minute
 	for _, m := range minutes {
 		all = append(all, Minute{From: m.From, To: m.To, Watts: m.PackageJ / m.Seconds, PeakWatts: m.PeakWatts})
 		for _, f := range m.Functions {
-			k := function{f.Comm, f.Function}
-			usual[k] = append(usual[k], f.EnergyJ/m.Seconds)
+			k := name{f.Comm, f.Function}
+			watts[k] = append(watts[k], f.EnergyJ/m.Seconds)
 		}
+		for _, p := range m.Programs {
+			k := name{comm: p.Comm}
+			watts[k] = append(watts[k], p.EnergyJ/m.Seconds)
+		}
+	}
+	usual := map[name]float64{}
+	for k, w := range watts {
+		usual[k] = middle(w, len(minutes))
 	}
 	highestFirst := func(a, b Minute) int { return cmp.Compare(b.Watts, a.Watts) }
 	r.Usual = slices.SortedStableFunc(slices.Values(all), highestFirst)[len(all)/2]
@@ -81,21 +92,37 @@ func Find(minutes []api.HistoryMinute, n int) Report {
 		if spike.Watts < Above*r.Usual.Watts {
 			continue
 		}
-		var own, other *Cause // the ones that rose the most
+		// The program first, because its energy can be in a thousand small functions.
+		var program Cause
+		for _, p := range m.Programs {
+			c := Cause{Comm: p.Comm, ProgramWatts: p.EnergyJ / m.Seconds, ProgramUsualWatts: usual[name{comm: p.Comm}]}
+			if c.ProgramWatts-c.ProgramUsualWatts > program.ProgramWatts-program.ProgramUsualWatts {
+				program = c
+			}
+		}
+		var own, other *Cause // the functions that rose the most
 		for _, f := range m.Functions {
+			if program.Comm != "" && f.Comm != program.Comm {
+				continue
+			}
 			best := &other
 			if isOwn(f) {
 				best = &own
 			}
-			c := &Cause{f.Comm, owner.Short(f.Function), owner.Short(f.Caller), f.EnergyJ / m.Seconds,
-				middle(usual[function{f.Comm, f.Function}], len(minutes))}
+			c := program
+			c.Comm, c.Function, c.Caller = f.Comm, owner.Short(f.Function), owner.Short(f.Caller)
+			c.Watts, c.UsualWatts = f.EnergyJ/m.Seconds, usual[name{f.Comm, f.Function}]
 			if c.rise() > 0 && (*best == nil || c.rise() > (*best).rise()) {
-				*best = c
+				*best = &c
 			}
 		}
-		spike.Cause = other
-		if own != nil && (other == nil || own.rise() >= explains*(spike.Watts-r.Usual.Watts)) {
+		switch {
+		case own != nil && (other == nil || own.rise() >= explains*(spike.Watts-r.Usual.Watts)):
 			spike.Cause = own
+		case other != nil:
+			spike.Cause = other
+		case program.Comm != "":
+			spike.Cause = &program
 		}
 		r.Minutes = append(r.Minutes, spike)
 	}

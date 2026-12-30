@@ -42,7 +42,7 @@ func WriteList(w io.Writer, d Diff, n int) {
 		row(r.Energy, r.describe(d.Name))
 		listed++
 	}
-	rest.judge(d.machine)
+	rest.judge(d.whole)
 	if others == 1 {
 		row(rest, "1 other function")
 	} else if others > 1 {
@@ -51,7 +51,7 @@ func WriteList(w io.Writer, d Diff, n int) {
 	row(d.Energy, "total")
 	tw.Flush()
 	if known {
-		fmt.Fprintln(w, "\nA change smaller than its ± can be chance, so those functions are counted with the others.\nA bigger one can still come from the load. Record twice before you believe it.")
+		fmt.Fprintln(w, "\nA change smaller than its ± can be chance, or a load that comes and goes, so those functions\nare counted with the others. A bigger one can still come from a different load. Record twice\nbefore you believe it.")
 	}
 	fmt.Fprintln(w, "\nA function's energy includes the library code it calls, not your other functions.")
 }

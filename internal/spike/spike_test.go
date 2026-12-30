@@ -1,6 +1,7 @@
 package spike
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -38,7 +39,7 @@ func TestFind(t *testing.T) {
 		t.Fatalf("spikes: %+v", r.Minutes)
 	}
 	// search.rank and steady use power in the highest minute too, as always.
-	if c := r.Minutes[0].Cause; c == nil || *c != (Cause{"app", "report.build", "", 7, 0}) || r.Minutes[0].PeakWatts != 13 {
+	if c := r.Minutes[0].Cause; c == nil || *c != (Cause{Comm: "app", Function: "report.build", Watts: 7}) || r.Minutes[0].PeakWatts != 13 {
 		t.Errorf("the highest: %+v, cause %+v", r.Minutes[0], c)
 	}
 	if c := r.Minutes[1].Cause; c == nil || c.Function != "search.rank" || c.UsualWatts != 0.5 {
@@ -59,12 +60,13 @@ func TestFindOwnFirst(t *testing.T) {
 		old   bool // saved before kinds were
 		want  Cause
 	}{
-		{"own code and the collector", map[string]float64{gc: 11.5, own: 8.7}, false, Cause{"app", "search.Tokenize", "search.rank", 8.7, 0}},
-		{"an older file", map[string]float64{gc: 11.5, own: 8.7}, true, Cause{"app", "search.Tokenize", "", 8.7, 0}},
-		{"only the collector", map[string]float64{gc: 11.5}, false, Cause{"app", gc, "", 11.5, 0}},
-		{"own code hardly rose", map[string]float64{kernel: 18, own: 0.2}, false, Cause{"app", kernel, "", 18, 0}},
-		{"nothing else rose", map[string]float64{own: 0.2}, false, Cause{"app", "search.Tokenize", "search.rank", 0.2, 0}},
+		{"own code and the collector", map[string]float64{gc: 11.5, own: 8.7}, false, Cause{Function: "search.Tokenize", Caller: "search.rank", Watts: 8.7}},
+		{"an older file", map[string]float64{gc: 11.5, own: 8.7}, true, Cause{Function: "search.Tokenize", Watts: 8.7}},
+		{"only the collector", map[string]float64{gc: 11.5}, false, Cause{Function: gc, Watts: 11.5}},
+		{"own code hardly rose", map[string]float64{kernel: 18, own: 0.2}, false, Cause{Function: kernel, Watts: 18}},
+		{"nothing else rose", map[string]float64{own: 0.2}, false, Cause{Function: "search.Tokenize", Caller: "search.rank", Watts: 0.2}},
 	} {
+		tc.want.Comm = "app"
 		m := minute(2, 60, 25, tc.watts)
 		for i := range m.Functions {
 			switch f := &m.Functions[i]; {
@@ -79,6 +81,48 @@ func TestFindOwnFirst(t *testing.T) {
 		if len(r.Minutes) != 1 || r.Minutes[0].Cause == nil || *r.Minutes[0].Cause != tc.want {
 			t.Errorf("%s: %+v, want %+v", tc.name, r.Minutes[0].Cause, tc.want)
 		}
+	}
+}
+
+// A compiler's energy is in a thousand small functions. The program is named all the same, and
+// not a function of another program that rose a little.
+func TestFindProgram(t *testing.T) {
+	with := func(m api.HistoryMinute, programs map[string]float64) api.HistoryMinute {
+		m.Programs = []api.HistoryProgram{}
+		for comm, w := range programs {
+			m.Programs = append(m.Programs, api.HistoryProgram{Comm: comm, EnergyJ: w * m.Seconds})
+		}
+		return m
+	}
+	const rank = "example.com/x/search.rank"
+	usual := []api.HistoryMinute{
+		with(minute(0, 60, 5, map[string]float64{rank: 0.5}), map[string]float64{"app": 3.5, "compile": 0.2}),
+		with(minute(1, 60, 5, map[string]float64{rank: 0.5}), map[string]float64{"app": 3.5, "compile": 0.2}),
+		with(minute(2, 60, 5, map[string]float64{rank: 0.5}), map[string]float64{"app": 3.5}),
+	}
+	high := with(minute(3, 60, 20, map[string]float64{rank: 1.5}), map[string]float64{"app": 4.5, "compile": 14})
+	cause := func() Cause {
+		r := Find(append(slices.Clone(usual), high), 1)
+		if len(r.Minutes) != 1 || r.Minutes[0].Cause == nil {
+			t.Fatalf("%+v", r)
+		}
+		return *r.Minutes[0].Cause
+	}
+	want := Cause{Comm: "compile", ProgramWatts: 14, ProgramUsualWatts: 0.2}
+	if got := cause(); got != want {
+		t.Errorf("no function of it is listed: %+v, want %+v", got, want)
+	}
+	high.Functions = append(high.Functions,
+		api.HistoryFunction{Comm: "compile", Function: "runtime.gcBgMarkWorker", Kind: "Go's garbage collector", EnergyJ: 2 * 60},
+		api.HistoryFunction{Comm: "compile", Function: "cmd/compile/internal/ssa.Compile", EnergyJ: 0.3 * 60})
+	want.Function, want.Watts = "runtime.gcBgMarkWorker", 2
+	if got := cause(); got != want {
+		t.Errorf("its own code is flat: %+v, want %+v", got, want)
+	}
+	high.Functions[len(high.Functions)-1].EnergyJ = 3 * 60
+	want.Function, want.Watts = "ssa.Compile", 3
+	if got := cause(); got != want {
+		t.Errorf("its own code goes first: %+v, want %+v", got, want)
 	}
 }
 

@@ -41,27 +41,64 @@ func TestPredict(t *testing.T) {
 		{"the same name in two programs", "oncampus", "search.Tokenize", 10, app + "search.Tokenize", "oncampus", 3, 30, 60},
 		{"the other program", "loadgen", "search.Tokenize", 10, "other/search.Tokenize", "loadgen", 2, 20, 20},
 	} {
-		p, err := Predict(flame(), tc.comm, tc.function, tc.percent)
+		p, err := Predict(flame(), tc.comm, Cheaper{tc.function, tc.percent})
 		if err != nil {
 			t.Errorf("%s: %v", tc.name, err)
 			continue
 		}
-		near := func(got, want float64) bool { return math.Abs(got-want) < 1e-9 }
-		if p.Function != tc.full || p.Comm != tc.of || p.Percent != tc.percent || p.Seconds != 10 || p.Note != Note ||
-			!near(p.SavedJ, tc.saved) || !near(p.FunctionJ.Now, tc.now) || !near(p.ProgramJ.Now, tc.program) || !near(p.PackageJ.Now, 100) {
+		f := p.Functions[0]
+		if len(p.Functions) != 1 || f.Function != tc.full || p.Comm != tc.of || f.Percent != tc.percent || p.Seconds != 10 || p.Note != Note ||
+			!near(p.SavedJ, tc.saved) || !near(f.Now, tc.now) || !near(p.ProgramJ.Now, tc.program) || !near(p.PackageJ.Now, 100) {
 			t.Errorf("%s: %+v", tc.name, p)
 		}
-		for _, c := range []Change{p.FunctionJ, p.ProgramJ, p.PackageJ} { // nothing else changes
+		for _, c := range []Change{f.Change, p.ProgramJ, p.PackageJ} { // nothing else changes
 			if !near(c.Now-c.Then, tc.saved) {
 				t.Errorf("%s: %+v, want %.1f J less", tc.name, c, tc.saved)
 			}
 		}
-		if tc.percent == 100 && p.FunctionJ.Then != 0 {
-			t.Errorf("%s: %g J left of a function that is gone", tc.name, p.FunctionJ.Then)
+		if tc.percent == 100 && f.Then != 0 {
+			t.Errorf("%s: %g J left of a function that is gone", tc.name, f.Then)
 		}
 	}
 	if !strings.Contains(Note, "prediction") {
 		t.Error("the note must call it a prediction")
+	}
+}
+
+func near(got, want float64) bool { return math.Abs(got-want) < 1e-9 }
+
+// By hand: rankNaive uses 40 J, 30 of them in Tokenize, which it calls. walk is somewhere else.
+func TestPredictSeveral(t *testing.T) {
+	rank, token, walk := app+"search.rankNaive", app+"search.Tokenize", app+"report.walk"
+	for _, tc := range []struct {
+		name, comm string
+		changes    []Cheaper
+		then       []float64 // of each function
+		saved      float64
+	}{
+		{"apart", "", []Cheaper{{"search.rankNaive", 50}, {"report.walk", 25}}, []float64{20, 6}, 22},
+		{"one calls the other", "", []Cheaper{{"search.rankNaive", 50}, {"search.Tokenize", 80}}, []float64{8, 3}, 32},
+		{"the other way round", "oncampus", []Cheaper{{"search.Tokenize", 80}, {"search.rankNaive", 50}}, []float64{3, 8}, 32},
+		{"the caller is gone", "", []Cheaper{{"search.rankNaive", 100}, {"search.Tokenize", 10}}, []float64{0, 0}, 40},
+		{"all three", "", []Cheaper{{"report.walk", 100}, {"search.rankNaive", 50}, {"search.Tokenize", 50}}, []float64{0, 12.5, 7.5}, 35.5},
+	} {
+		p, err := Predict(flame(), tc.comm, tc.changes...)
+		if err != nil || p.Comm != "oncampus" || !near(p.SavedJ, tc.saved) || !near(p.ProgramJ.Then, 60-tc.saved) || !near(p.PackageJ.Then, 100-tc.saved) {
+			t.Errorf("%s: %+v %v, want %g J less", tc.name, p, err, tc.saved)
+			continue
+		}
+		for i, f := range p.Functions {
+			if now := map[string]float64{rank: 40, token: 30, walk: 8}[f.Function]; f.Now != now || !near(f.Then, tc.then[i]) {
+				t.Errorf("%s: %+v, want %g to %g", tc.name, f, now, tc.then[i])
+			}
+		}
+	}
+	if _, err := Predict(flame(), "", Cheaper{"search.rankNaive", 50}, Cheaper{rank, 10}); err == nil || !strings.Contains(err.Error(), "search.rankNaive is there twice") {
+		t.Errorf("one function twice: %v", err)
+	}
+	// The first function says which program is meant.
+	if _, err := Predict(flame(), "", Cheaper{"main.main", 50}, Cheaper{"search.rankNaive", 10}); err == nil || !strings.Contains(err.Error(), "no function is called") {
+		t.Errorf("functions of two programs: %v", err)
 	}
 }
 
@@ -81,14 +118,15 @@ func TestPredictNeedsOneFunction(t *testing.T) {
 		{"another program's", flame(), "loadgen", "search.rankNaive", "no function is called"},
 		{"nothing recorded", api.FlameResponse{}, "", "main.hot", "no function is called"},
 	} {
-		if p, err := Predict(tc.flame, tc.comm, tc.function, 50); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if p, err := Predict(tc.flame, tc.comm, Cheaper{tc.function, 50}); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %+v, %v", tc.name, p, err)
 		}
 	}
 }
 
 // Whatever the stacks are: a saving is never more than the program used, it grows evenly
-// with the percentage, and a caller's is at least that of the function it always calls.
+// with the percentage, and a caller's is at least that of the function it always calls. Two
+// functions together save at least as much as the better one, and at most as much as both.
 func TestPredictStaysPossible(t *testing.T) {
 	rng := rand.New(rand.NewPCG(24, 26))
 	names := []string{"a.A", "a.B", "a.C", "a.D"}
@@ -107,7 +145,7 @@ func TestPredictStaysPossible(t *testing.T) {
 			f.Window.PackageJ += s.EnergyJ
 		}
 		saved := func(function string, percent float64) float64 {
-			p, err := Predict(f, "", function, percent)
+			p, err := Predict(f, "", Cheaper{function, percent})
 			if err != nil {
 				return 0 // not in these stacks
 			}
@@ -123,6 +161,16 @@ func TestPredictStaysPossible(t *testing.T) {
 		}
 		if c, d := saved("a.C", 100), saved("a.D", 100); d > c+1e-9 {
 			t.Fatalf("a.D saves %g, its only caller %g", d, c)
+		}
+		a, b := Cheaper{"a.A", 100 * rng.Float64()}, Cheaper{"a.B", 100 * rng.Float64()}
+		if p, err := Predict(f, "", a, b); err == nil { // both are in these stacks
+			one, other := saved(a.Function, a.Percent), saved(b.Function, b.Percent)
+			if p.SavedJ < max(one, other)-1e-9 || p.SavedJ > one+other+1e-9 {
+				t.Fatalf("%g and %g save %g together", one, other, p.SavedJ)
+			}
+			if q, _ := Predict(f, "", b, a); !near(p.SavedJ, q.SavedJ) {
+				t.Fatalf("%g J, and %g J the other way round", p.SavedJ, q.SavedJ)
+			}
 		}
 	}
 }

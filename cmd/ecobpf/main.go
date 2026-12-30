@@ -59,18 +59,18 @@ var summaries = map[string]string{
 	"xray":      "when a page uses its energy: before its answer or after it, from an agent with -xray",
 	"record":    "save the next 20 s of a running agent, or a time in the past, to a file for compare",
 	"compare":   "what changed between two recorded runs: a list, and flamegraphs with -svg",
-	"history":   "past spikes: the minutes that used the most power, and the function behind each",
+	"history":   "past spikes: the minutes that used the most power, and what was behind each",
 	"odd":       "new programs that use a lot of energy, such as a hidden miner",
 	"ghosts":    "energy a server uses outside its requests, and its background work that may be waste",
-	"whatif":    "predict the energy saved if a function got cheaper",
+	"whatif":    "predict the energy saved if one or more functions got cheaper",
 	"doctor":    "check this machine: kernel, BTF, PMU, RAPL, permissions",
 	"install":   "set the agent up as a systemd service: starts now and at every boot",
 	"uninstall": "stop the service and remove everything install put on the machine",
 	"version":   "print the build: git commit, commit time, Go version",
 }
 
-// arguments names what a command needs besides flags.
-var arguments = map[string]string{"xray": "PAGE", "record": "FILE", "compare": "BEFORE AFTER", "whatif": "FUNCTION PERCENT"}
+// arguments names what a command needs besides flags. "..." means all of them, once or more often.
+var arguments = map[string]string{"xray": "PAGE", "record": "FILE", "compare": "BEFORE AFTER", "whatif": "FUNCTION PERCENT ..."}
 
 // order fixes the order subcommands appear in the usage text.
 var order = []string{"power", "calibrate", "top", "energy", "serve", "tui", "services", "requests", "xray", "record", "compare", "history", "odd", "ghosts", "whatif", "doctor", "install", "uninstall", "version"}

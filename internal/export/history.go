@@ -63,7 +63,8 @@ type historyFile struct {
 const (
 	historyName  = "20060102T150405.000Z.json.gz"
 	historyDraft = "unfinished" // becomes a historyFile once it is written
-	historyTop   = 10           // functions in a summary
+	historyTop   = 10           // the functions that used the most, in a summary
+	historyEach  = 3            // and as many of each of the historyTop biggest programs
 	historyMost  = 200          // programs in a summary; hardly any minute has more
 	historyPages = 50           // pages of each web server; a bot can ask for any number of them
 )
@@ -207,10 +208,29 @@ func (h *History) Minutes(from, to time.Time) (minutes []api.HistoryMinute, unre
 		case err != nil:
 			unreadable++
 		case s.To.After(from):
+			s.Programs = biggest(s.Programs)
 			minutes = append(minutes, s)
 		}
 	}
 	return minutes, unreadable
+}
+
+// biggest adds up the programs with the same name, whatever file they run, and returns the
+// ones that used the most.
+func biggest(programs []api.HistoryProgram) []api.HistoryProgram {
+	at := map[string]int{}
+	var out []api.HistoryProgram
+	for _, p := range programs {
+		if _, seen := at[p.Comm]; !seen {
+			at[p.Comm] = len(out)
+			out = append(out, api.HistoryProgram{Comm: p.Comm})
+		}
+		out[at[p.Comm]].EnergyJ += p.EnergyJ
+	}
+	slices.SortFunc(out, func(a, b api.HistoryProgram) int {
+		return cmp.Or(cmp.Compare(b.EnergyJ, a.EnergyJ), cmp.Compare(a.Comm, b.Comm))
+	})
+	return out[:min(historyTop, len(out))]
 }
 
 // Programs returns every program that ran in a time span, out of the saved minutes that
@@ -223,7 +243,7 @@ func (h *History) Programs(from, to time.Time, points int) api.ProgramsResponse 
 	r := api.ProgramsResponse{From: from, To: to, Programs: []api.Program{}}
 	type key struct{ comm, file string }
 	programs := map[key]*api.Program{}
-	var c curve
+	c := newCurve(max(1, int(to.Sub(from)/time.Minute)), max(1, points))
 	for _, f := range files {
 		if f.start.Before(from) {
 			continue
@@ -244,8 +264,7 @@ func (h *History) Programs(from, to time.Time, points int) api.ProgramsResponse 
 		r.PackageJ += s.PackageJ
 		part := 0
 		if points > 0 {
-			minutes := max(1, int(to.Sub(from)/time.Minute))
-			part = c.part(int(s.From.Unix()/60), partSize(minutes, points), s.To, s.Seconds)
+			part = c.part(int(s.From.Unix()/60), s.To, s.Seconds)
 			c.add(&c.Package, part, s.PackageJ)
 			c.add(&c.Idle, part, s.PackageJ-s.ActiveJ)
 			c.add(&c.Shown, part, s.ActiveJ)
@@ -588,12 +607,27 @@ func (m *minute) finish() savedSummary {
 	slices.SortFunc(m.summary.Functions, func(a, b api.HistoryFunction) int {
 		return cmp.Or(cmp.Compare(b.EnergyJ, a.EnergyJ), cmp.Compare(a.Comm, b.Comm), cmp.Compare(a.Function, b.Function))
 	})
-	m.summary.Functions = m.summary.Functions[:min(historyTop, len(m.summary.Functions))]
 
-	s := savedSummary{HistoryMinute: m.summary, Programs: []savedProgram{}}
+	s := savedSummary{Programs: []savedProgram{}}
+	var byName []api.HistoryProgram
 	for _, p := range m.programs {
 		s.Programs = append(s.Programs, *p)
+		byName = append(byName, api.HistoryProgram{Comm: p.Comm, EnergyJ: p.EnergyJ})
 	}
+	// A big program can have a thousand small functions, so each big program keeps a few.
+	left := map[string]int{}
+	for _, p := range biggest(byName) {
+		left[p.Comm] = historyEach
+	}
+	var kept []api.HistoryFunction
+	for i, f := range m.summary.Functions {
+		if i < historyTop || left[f.Comm] > 0 {
+			kept = append(kept, f)
+		}
+		left[f.Comm]--
+	}
+	m.summary.Functions = slices.Clip(kept)
+	s.HistoryMinute = m.summary
 	slices.SortFunc(s.Programs, func(a, b savedProgram) int {
 		return cmp.Or(cmp.Compare(b.EnergyJ, a.EnergyJ), cmp.Compare(a.Comm, b.Comm), cmp.Compare(a.File, b.File))
 	})

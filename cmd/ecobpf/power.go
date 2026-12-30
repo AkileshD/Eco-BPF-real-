@@ -72,9 +72,12 @@ func parseFlags(fl *flag.FlagSet, args []string, stderr io.Writer, validate func
 	if err := fl.Parse(args); err != nil {
 		return false
 	}
-	if want := arguments[fl.Name()]; want != "" && fl.NArg() != len(strings.Fields(want)) {
-		fmt.Fprintf(stderr, "ecobpf %s: want %s, after any flags\n", fl.Name(), want)
-		return false
+	if want := arguments[fl.Name()]; want != "" {
+		once, often := strings.CutSuffix(want, " ...")
+		if n := len(strings.Fields(once)); fl.NArg() != n && !(often && fl.NArg() > 0 && fl.NArg()%n == 0) {
+			fmt.Fprintf(stderr, "ecobpf %s: want %s, after any flags\n", fl.Name(), want)
+			return false
+		}
 	}
 	if err := applyConfig(fl, *cfg); err != nil {
 		fmt.Fprintf(stderr, "ecobpf %s: %v\n", fl.Name(), err)

@@ -857,7 +857,8 @@ class Pair:
         self.slot, self.now, self.then = name.split("-")
         slots = (load(out + "/v21-status.json") or {}).get("slots", [])
         self.functions = {v["name"]: [v["func"]] + v["helpers"] for s in slots if s["name"] == self.slot for v in s["variants"]}
-        self.predictions = jsonl("%s/v21-%s-whatif.json" % (out, name))
+        # A file from before 2026-12-30 has its one function at the top.
+        self.predictions = [dict(p, **p["functions"][0]) if "functions" in p else p for p in jsonl("%s/v21-%s-whatif.json" % (out, name))]
         self.title = "%s %s > %s" % (self.slot, self.now, self.then)
 
     def cycles(self, version):

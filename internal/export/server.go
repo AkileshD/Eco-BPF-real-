@@ -158,8 +158,16 @@ func (s *Server) processes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) flame(w http.ResponseWriter, r *http.Request) {
+	points, err := parsePoints(r.URL.Query())
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if q, ivs, ok := s.ask(w, r, false); ok {
 		resp := Flame(ivs, q.span, q.filter)
+		if points > 0 {
+			FlameCurves(&resp, ivs, q.span, q.filter, points)
+		}
 		resp.Window.Node = s.info.Node
 		writeJSON(w, resp)
 	}

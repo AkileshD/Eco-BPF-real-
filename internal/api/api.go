@@ -217,9 +217,12 @@ type Stack struct {
 	Frames       []string `json:"frames"`  // root first, leaf last; the leaf gets EnergyJ as self
 	EnergyJ      float64  `json:"energy_j"`
 	chance.Basis          // for the ± of any group of stacks: see Window.Margin
+
+	// Curve is in watts, over the parts of Window.Curve. Only with points=.
+	Curve []float64 `json:"curve,omitempty"`
 }
 
-// FlameResponse is GET /flame?window=&pid=&comm=&service=. Σ stacks energy_j over all
+// FlameResponse is GET /flame?window=&pid=&comm=&service=&points=. Σ stacks energy_j over all
 // processes = Σ self of all functions.
 type FlameResponse struct {
 	Window Window  `json:"window"`
@@ -471,7 +474,14 @@ type HistoryMinute struct {
 	PackageJ  float64           `json:"package_j"`
 	ActiveJ   float64           `json:"active_j"`
 	PeakWatts float64           `json:"peak_watts"` // package power of its highest interval
-	Functions []HistoryFunction `json:"functions"`  // the ones that used the most, first
+	Functions []HistoryFunction `json:"functions"`  // the biggest ones, and the biggest of each of Programs
+	Programs  []HistoryProgram  `json:"programs"`   // the biggest ones; null if saved before 2026-12-26
+}
+
+// HistoryProgram is every process with one name.
+type HistoryProgram struct {
+	Comm    string  `json:"comm"`
+	EnergyJ float64 `json:"energy_j"`
 }
 
 // HistoryFunction is one of a program's own functions, with the library code it called.

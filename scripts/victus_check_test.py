@@ -598,7 +598,9 @@ class CheckTest(unittest.TestCase):
         joules = {"x/rankNaive": 60, "x/checkEveryCore": 40, "x/checkOnCore": 20}
 
         def answer(function, percent):
-            return json.dumps({"note": "prediction, not a result", "function": function, "percent": percent, "seconds": 10.0, "saved_j": joules[function] * percent / 100})
+            one = {"function": function, "percent": percent}
+            return json.dumps(dict({"note": "prediction, not a result", "seconds": 10.0, "saved_j": joules[function] * percent / 100},
+                                   **one if function == "x/rankNaive" else {"functions": [one]}))  # as before 2026-12-30, and as now
         files = {"v21-status.json": json.dumps({"slots": slots}), "v22-health.json": json.dumps({"source": source}),
                  "whatif-served.txt": "".join("%s %s\n" % (name, rate) for name in ["v21-" + w for w in weights] +
                                               ["v22-%s-%d" % (p, i) for p in ("search-naive-optimized", "login-everycore-standard") for i in range(1, 5)]),

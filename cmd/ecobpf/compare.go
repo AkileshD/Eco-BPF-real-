@@ -21,6 +21,10 @@ import (
 // agentURL is where record finds a running agent.
 const agentURL = "http://" + defaultServeAddr
 
+// recordParts is in how many parts record cuts the time, for compare to see how much each
+// function's energy differs from one part to the next.
+const recordParts = 10
+
 // pollEvery is how often record asks the agent whether the run is complete.
 var pollEvery = 200 * time.Millisecond
 
@@ -86,7 +90,7 @@ func record(ctx context.Context, c *api.Client, length time.Duration) (compare.R
 			}
 			if !h.LastInterval.Before(done) {
 				run.Agent = h
-				run.Flame, err = c.Flame(ctx, api.Query{Window: length})
+				run.Flame, err = c.Flame(ctx, api.Query{Window: length, Points: recordParts})
 				return run, err
 			}
 		}
@@ -105,7 +109,7 @@ func recordPast(ctx context.Context, c *api.Client, from time.Time, length time.
 	if run.Agent, err = c.Health(ctx); err != nil {
 		return run, err
 	}
-	run.Flame, err = c.Flame(ctx, api.Query{From: from, To: from.Add(length)})
+	run.Flame, err = c.Flame(ctx, api.Query{From: from, To: from.Add(length), Points: recordParts})
 	if err == nil && run.Flame.Window.Intervals == 0 {
 		err = fmt.Errorf("the agent has nothing of the %v from %s on", length, from.Format(pastTime))
 	}

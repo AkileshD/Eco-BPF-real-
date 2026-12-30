@@ -323,17 +323,10 @@ func Curves(resp *api.FunctionsResponse, ivs []Interval, span Span, pick Pick, p
 		rows[pick.key(api.ProcessEnergy{PID: r.PID, Comm: r.Comm, Service: r.Service}, r.Function)] = r
 	}
 	sel := Select(ivs, span)
-	var c curve
+	c := newCurve(len(sel), points)
 	for _, iv := range sel {
-		i := c.part(int(iv.Seq), partSize(len(sel), points), iv.Time, iv.Time.Sub(iv.Start).Seconds())
-		c.add(&c.Package, i, iv.PackageJ)
-		c.add(&c.Idle, i, iv.IdleJ)
+		i := c.interval(iv, pick.Filter)
 		procs := iv.byPID()
-		for _, p := range iv.Processes {
-			if keep(pick.Filter, p) {
-				c.add(&c.Shown, i, p.EnergyJ)
-			}
-		}
 		for _, fn := range iv.Funcs {
 			if r := rows[pick.key(procs[fn.PID], fn.Name)]; r != nil && keep(pick.Filter, procs[fn.PID]) {
 				c.add(&r.SelfCurve, i, fn.SelfJ)
@@ -352,18 +345,32 @@ func Curves(resp *api.FunctionsResponse, ivs []Interval, span Span, pick Pick, p
 type curve struct {
 	api.Curve
 	seconds []float64 // of each part
+	size    int       // how many intervals go into one part
 	group   int       // of the part being filled
 }
 
-// partSize is how many of n intervals go into one part of a curve with about points parts.
-// There can be one part more, because the first and the last one can be shorter.
-func partSize(n, points int) int { return (n + points - 1) / points }
+// newCurve is a curve over n intervals with about points parts. There can be one part more,
+// because the first and the last one can be shorter.
+func newCurve(n, points int) curve { return curve{size: (n + points - 1) / points} }
+
+// interval adds the energy of the machine in one interval, and returns the part it belongs to.
+func (c *curve) interval(iv Interval, f api.Filter) int {
+	i := c.part(int(iv.Seq), iv.Time, iv.Time.Sub(iv.Start).Seconds())
+	c.add(&c.Package, i, iv.PackageJ)
+	c.add(&c.Idle, i, iv.IdleJ)
+	for _, p := range iv.Processes {
+		if keep(f, p) {
+			c.add(&c.Shown, i, p.EnergyJ)
+		}
+	}
+	return i
+}
 
 // part returns the part that the interval with this number belongs to, and adds its time.
 // Parts go by the number and not by the position in the window: then a curve that is drawn
 // every second moves, but keeps its shape.
-func (c *curve) part(number, size int, end time.Time, seconds float64) int {
-	if group := number / size; len(c.seconds) == 0 || group != c.group {
+func (c *curve) part(number int, end time.Time, seconds float64) int {
+	if group := number / c.size; len(c.seconds) == 0 || group != c.group {
 		c.group = group
 		c.seconds, c.Times = append(c.seconds, 0), append(c.Times, end)
 	}
@@ -553,6 +560,35 @@ func Flame(ivs []Interval, span Span, f api.Filter) api.FlameResponse {
 	})
 	resp.Count = len(resp.Stacks)
 	return resp
+}
+
+// FlameCurves adds the power over time to an answer of Flame for the same time and filter:
+// about points values for the machine and for every stack in it.
+func FlameCurves(resp *api.FlameResponse, ivs []Interval, span Span, f api.Filter, points int) {
+	type key struct {
+		pid  uint32
+		path string
+	}
+	rows := make(map[key]*api.Stack, len(resp.Stacks))
+	for i := range resp.Stacks {
+		s := &resp.Stacks[i]
+		rows[key{s.PID, strings.Join(s.Frames, "\x00")}] = s
+	}
+	sel := Select(ivs, span)
+	c := newCurve(len(sel), points)
+	for _, iv := range sel {
+		i := c.interval(iv, f)
+		procs := iv.byPID()
+		for _, s := range iv.Stacks {
+			if keep(f, procs[s.PID]) {
+				c.add(&rows[key{s.PID, strings.Join(s.Frames, "\x00")}].Curve, i, s.EnergyJ)
+			}
+		}
+	}
+	for i := range resp.Stacks {
+		c.watts(&resp.Stacks[i].Curve)
+	}
+	resp.Window.Curve = c.finish()
 }
 
 // Flow follows the energy of a window through every program (package flow).

@@ -1,7 +1,7 @@
-// Package whatif predicts what a cheaper function would save (S24): so many percent of
-// the energy of the function and everything it calls. It is arithmetic on a profile, not
-// an experiment, so every answer is called a prediction. Only a run with the change
-// shows what it really saves (ecobpf compare).
+// Package whatif predicts what cheaper functions would save (S24): so many percent of the
+// energy of each function and everything it calls. It is arithmetic on a profile, not an
+// experiment, so every answer is called a prediction. Only a run with the change shows what
+// it really saves (ecobpf compare).
 package whatif
 
 import (
@@ -16,51 +16,80 @@ import (
 // Note stands in every prediction.
 const Note = "prediction, not a result: the same work, and nothing else changes"
 
-// Prediction is what a program would use if one of its functions got cheaper.
+// Prediction is what a program would use if some of its functions got cheaper.
 type Prediction struct {
-	Note     string  `json:"note"`
-	Comm     string  `json:"comm"`
-	Function string  `json:"function"`
-	Percent  float64 `json:"percent"` // how much cheaper; 100 = gone
-	Seconds  float64 `json:"seconds"` // the time the joules are from
-	SavedJ   float64 `json:"saved_j"`
+	Note      string     `json:"note"`
+	Comm      string     `json:"comm"`
+	Functions []Function `json:"functions"`
+	Seconds   float64    `json:"seconds"` // the time the joules are from
+	SavedJ    float64    `json:"saved_j"`
 
-	FunctionJ Change `json:"function_j"` // the function with everything it calls
-	ProgramJ  Change `json:"program_j"`
-	PackageJ  Change `json:"package_j"` // the whole CPU, idle included: what RAPL shows
+	ProgramJ Change `json:"program_j"`
+	PackageJ Change `json:"package_j"` // the whole CPU, idle included: what RAPL shows
 }
 
-// Change is energy now, and then if the prediction holds.
+// Cheaper is a change to a function.
+type Cheaper struct {
+	Function string  `json:"function"`
+	Percent  float64 `json:"percent"` // how much cheaper; 100 = gone
+}
+
+// Function is one that gets cheaper, with the energy of everything it calls.
+type Function struct {
+	Cheaper
+	Change
+}
+
+// Change is energy in joules now, and then if the prediction holds.
 type Change struct {
 	Now  float64 `json:"now"`
 	Then float64 `json:"then"`
 }
 
-// Predict answers "what if this function, with everything it calls, got percent cheaper
-// (0 to 100)?" for the time that flame covers. The function's full name or its short one
-// (search.rankNaive) will do. An empty comm means any program.
-func Predict(flame api.FlameResponse, comm, function string, percent float64) (Prediction, error) {
-	comm, function, err := find(flame.Stacks, comm, function)
-	if err != nil {
-		return Prediction{}, err
+// Predict answers "what if these functions of one program, each with everything it calls, got
+// so many percent cheaper (0 to 100)?" for the time that flame covers. A function's full name
+// or its short one (search.rankNaive) will do. An empty comm means any program.
+//
+// Where one of the functions calls another, both make the work cheaper, but nothing is saved
+// twice: 50% and then 50% of the rest leaves 25%.
+func Predict(flame api.FlameResponse, comm string, changes ...Cheaper) (Prediction, error) {
+	p := Prediction{Note: Note, Seconds: flame.Window.To.Sub(flame.Window.From).Seconds()}
+	for _, c := range changes {
+		var err error
+		if comm, c.Function, err = find(flame.Stacks, comm, c.Function); err != nil {
+			return Prediction{}, err
+		}
+		if slices.ContainsFunc(p.Functions, func(f Function) bool { return f.Function == c.Function }) {
+			return Prediction{}, fmt.Errorf("%s is there twice", owner.Short(c.Function))
+		}
+		p.Functions = append(p.Functions, Function{Cheaper: c})
 	}
-	var ofFunction, ofProgram float64
+	p.Comm = comm
 	for _, s := range flame.Stacks {
 		if s.Comm != comm {
 			continue
 		}
-		ofProgram += s.EnergyJ
-		if slices.Contains(s.Frames, function) { // once per stack, even if it calls itself
-			ofFunction += s.EnergyJ
+		then := s.EnergyJ
+		var runs []*Function // the ones in this stack; once each, even if it calls itself
+		for i := range p.Functions {
+			if f := &p.Functions[i]; slices.Contains(s.Frames, f.Function) {
+				runs = append(runs, f)
+				then *= 1 - f.Percent/100
+			}
 		}
+		for _, f := range runs {
+			f.add(s.EnergyJ, then)
+		}
+		p.ProgramJ.add(s.EnergyJ, then)
 	}
-	saved := ofFunction * (percent / 100)
-	change := func(now float64) Change { return Change{Now: now, Then: now - saved} }
-	return Prediction{
-		Note: Note, Comm: comm, Function: function, Percent: percent, SavedJ: saved,
-		Seconds:   flame.Window.To.Sub(flame.Window.From).Seconds(),
-		FunctionJ: change(ofFunction), ProgramJ: change(ofProgram), PackageJ: change(flame.Window.PackageJ),
-	}, nil
+	p.SavedJ = p.ProgramJ.Now - p.ProgramJ.Then
+	p.PackageJ = Change{Now: flame.Window.PackageJ, Then: flame.Window.PackageJ - p.SavedJ}
+	return p, nil
+}
+
+func (c *Change) add(now, then float64) {
+	c.Now += now
+	c.Then += then
 }
 
 // find returns the one program and the full name of the one function that are meant.

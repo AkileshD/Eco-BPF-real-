@@ -120,3 +120,52 @@ func TestMargin(t *testing.T) {
 		t.Error("the ± of a change is √(a² + b²), and unknown if one of them is")
 	}
 }
+
+// TestSpreadHolds records a load that changes from second to second. The true value has to be
+// inside the ± in about 19 of 20 recordings, and the ± of chance alone is too small for that.
+func TestSpreadHolds(t *testing.T) {
+	const times, watts, sample = 4000, 5.0, 0.1 // J that one sample stands for
+	rng := rand.New(rand.NewPCG(48, 2))
+	for _, tc := range []struct{ change, least, mostByChance float64 }{
+		{0, 0.94, 1}, {0.2, 0.94, 0.91}, {0.5, 0.93, 0.70},
+	} {
+		inside, byChance := 0, 0
+		for range times {
+			joules, seconds := make([]float64, 11), make([]float64, 11)
+			var all, time float64
+			for i := range joules {
+				seconds[i] = 2
+				if i == 0 || i == 10 {
+					seconds[i] = 1 // the first and the last part of a curve can be shorter
+				}
+				power := watts * max(0, 1+tc.change*rng.NormFloat64()/math.Sqrt(seconds[i]/2))
+				for range int(200 * seconds[i]) { // a steady load has chance in it too
+					if rng.Float64() < power/200/sample {
+						joules[i] += sample
+					}
+				}
+				all += joules[i]
+				time += seconds[i]
+			}
+			off := math.Abs(all - watts*time)
+			if off <= Spread(joules, seconds) {
+				inside++
+			}
+			if off <= Margin(all, Of(all, uint64(math.Round(all/sample))), 1e6, Basis{Samples: 1e7, Variance: 1e5}) {
+				byChance++
+			}
+		}
+		if got := float64(inside) / times; got < tc.least || got > 0.985 {
+			t.Errorf("load ±%.0f%% a part: the value is inside the spread in %.1f%% of the recordings", 100*tc.change, 100*got)
+		}
+		if got := float64(byChance) / times; got > tc.mostByChance {
+			t.Errorf("load ±%.0f%% a part: chance alone would do in %.1f%% of the recordings", 100*tc.change, 100*got)
+		}
+	}
+	if Spread([]float64{1, 2}, []float64{1, 1}) != 0 || Spread(nil, nil) != 0 || Spread([]float64{1, 2, 3}, []float64{1}) != 0 {
+		t.Error("two parts say nothing about a spread")
+	}
+	if got := Spread([]float64{4, 8, 12, 4}, []float64{1, 2, 3, 1}); got > 1e-12 {
+		t.Errorf("the same power all the time has a spread of %g", got)
+	}
+}

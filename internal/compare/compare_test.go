@@ -199,3 +199,43 @@ func TestCompareMargins(t *testing.T) {
 		t.Errorf("one run without samples: %+v", d.Rows)
 	}
 }
+
+// A function that comes and goes is less sure than its samples say. A steady one is not.
+func TestCompareBursts(t *testing.T) {
+	page := app + "web.(*Server).render"
+	inParts := func(r Run) Run { // four parts, and the page is only there in the first one
+		w := &r.Flame.Window
+		w.Curve = &api.Curve{}
+		for i := range 4 {
+			w.Curve.Times = append(w.Curve.Times, w.From.Add(w.To.Sub(w.From)*time.Duration(i+1)/4))
+		}
+		for i := range r.Flame.Stacks {
+			s := &r.Flame.Stacks[i]
+			watts := s.EnergyJ / r.Seconds()
+			s.Curve = []float64{watts, watts, watts, watts}
+			if slices.Contains(s.Frames, page) {
+				s.Curve = []float64{4 * watts, 0, 0, 0}
+			}
+		}
+		return r
+	}
+	without := Compare(counted(naive), counted(optimized), perRequest)
+	d := Compare(inParts(counted(naive)), inParts(counted(optimized)), perRequest)
+	for i, r := range d.Rows {
+		was := without.Rows[i]
+		if r.Function != was.Function || !near(r.Before, was.Before) || !near(r.After, was.After) {
+			t.Errorf("row %d is %+v, without curves %+v", i, r, was)
+		}
+		if r.Function != page && !near(r.Margin, was.Margin) {
+			t.Errorf("%s: ± %g, but it is steady, and its samples say ± %g", r.Function, r.Margin, was.Margin)
+		}
+		// By hand: parts of 5, 0, 0 and 0 J differ by √(3.75² + 3·1.25²) = 4.33 J from their
+		// middle. That is 5 J with n − 1, so all of the energy, and for 3 it is times 3.18.
+		if want := 3.18 * math.Hypot(5.0/500, 88.0/8000); r.Function == page && !near(r.Margin, want) {
+			t.Errorf("%s: ± %g, want %g", r.Function, r.Margin, want)
+		}
+	}
+	if d.Tree.Margin != d.Margin || d.Margin <= without.Margin {
+		t.Errorf("the total has ± %g, the tree ± %g, and without curves ± %g", d.Margin, d.Tree.Margin, without.Margin)
+	}
+}

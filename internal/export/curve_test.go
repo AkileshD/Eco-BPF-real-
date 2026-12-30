@@ -148,6 +148,26 @@ func TestFunctionsByProgram(t *testing.T) {
 	}
 }
 
+// Every stack has its own curve, with the same energy as the number beside it.
+func TestFlameCurves(t *testing.T) {
+	ivs, span, f := scriptedRun(20), Last(10*time.Second), api.Filter{Comm: "webapp"}
+	r := Flame(ivs, span, f)
+	FlameCurves(&r, ivs, span, f, 10)
+	c := r.Window.Curve
+	if len(r.Stacks) != 2 || len(c.Times) != 10 || !near(joules(c.Package, slices.Repeat([]float64{1}, 10)), r.Window.PackageJ) {
+		t.Fatalf("%d stacks, curve %+v", len(r.Stacks), c)
+	}
+	for _, s := range r.Stacks {
+		if len(s.Curve) != 10 || !near(joules(s.Curve, slices.Repeat([]float64{1}, 10)), s.EnergyJ) {
+			t.Errorf("%v has %v W under its curve, want %g J", s.Frames, s.Curve, s.EnergyJ)
+		}
+	}
+	none := Flame(nil, span, f)
+	if FlameCurves(&none, nil, span, f, 10); none.Window.Curve == nil {
+		t.Error("a curve without intervals must be there, and empty")
+	}
+}
+
 func TestFunctionsByName(t *testing.T) {
 	r := Functions(scriptedRun(20), Last(10*time.Second), Pick{Names: []string{"main.round"}}, 0)
 	all := Functions(scriptedRun(20), Last(10*time.Second), Pick{}, 0)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math"
 	"math/rand"
 	"net/http/httptest"
@@ -274,6 +275,36 @@ func TestHistoryCallerAndKind(t *testing.T) {
 	}
 }
 
+// Each of the biggest programs has a few functions in the summary, even if ten functions of
+// another one are bigger than all of its own.
+func TestHistoryFlatProgram(t *testing.T) {
+	m := newMinute()
+	add := func(comm string, functions int, joules float64) {
+		m.programs[[2]string{comm, "/bin/" + comm}] = &savedProgram{Comm: comm, File: "/bin/" + comm, EnergyJ: float64(functions) * joules}
+		for i := range functions {
+			name := number(&m.Names, m.names, [2]string{fmt.Sprintf("example.com/%s/x.f%03d", comm, i), comm})
+			m.Stacks = append(m.Stacks, savedStack{PID: 1, Comm: comm, Frames: []int{name}})
+			m.joules = append(m.joules, joules+0.0001*float64(functions-i))
+		}
+	}
+	add("server", 12, 5)
+	add("compile", 400, 0.2)
+	for i := range 20 {
+		add(fmt.Sprintf("small%02d", i), 1, 0.1+float64(i)/1000)
+	}
+	listed := map[string]int{}
+	for _, f := range m.finish().Functions {
+		listed[f.Comm]++
+	}
+	want := map[string]int{"server": 10, "compile": historyEach}
+	for i := 12; i < 20; i++ { // with these two, ten programs
+		want[fmt.Sprintf("small%02d", i)] = 1
+	}
+	if !maps.Equal(listed, want) {
+		t.Errorf("functions of each program: %v, want %v", listed, want)
+	}
+}
+
 func TestHistoryMinutes(t *testing.T) {
 	h := openHistory(t, t.TempDir(), 1<<20)
 	for seq := 1; seq <= 130; seq++ {
@@ -300,6 +331,16 @@ func TestHistoryMinutes(t *testing.T) {
 		if !near(f.EnergyJ, joules[f.Function]) {
 			t.Errorf("%+v, /functions says %v J", f, joules[f.Function])
 		}
+	}
+	if len(m.Programs) == 0 || len(m.Programs) > historyTop || m.Programs[0].EnergyJ < m.Programs[len(m.Programs)-1].EnergyJ {
+		t.Errorf("programs: %+v", m.Programs)
+	}
+	all := 0.0
+	for _, p := range m.Programs {
+		all += p.EnergyJ
+	}
+	if !near(all, m.ActiveJ-want.Window.UnattributedJ) {
+		t.Errorf("the programs used %v J of %v", all, m.ActiveJ)
 	}
 	if got, _ := h.Minutes(at(70), at(80)); len(got) != 1 || !got[0].From.Equal(at(60)) {
 		t.Errorf("minutes around 70 s: %+v", got)

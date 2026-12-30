@@ -286,6 +286,9 @@ test("a day", () => {
   assert.deepEqual(e.map((x) => [x.comm, x.minutes]), [["miner", 2], ["app", 2], ["restic", 2]], "the newest first, a smaller one at the same time is left out");
   assert.ok(e[0].isNew && e[0].more === 4 && !e[1].isNew);
   assert.deepEqual([e[2].watts, e[2].more, e[2].name], [10, 5, "restic.g"]);
+  assert.equal(e[2].own, 5, "an old minute only knows the function's 4 and 6 W");
+  spikes.minutes.slice(0, 2).forEach((m) => { m.cause.program_watts = m.watts - 1; });
+  assert.equal(F.eventsOf(spikes, odd)[2].own, 9, "the whole program's 8 and 10 W");
   assert.equal(F.highest(e).comm, "app");
   assert.equal(F.highest([]), null);
   assert.deepEqual(F.eventsOf({ usual: null, minutes: [] }, null), []);

@@ -171,6 +171,7 @@ func TestFlameEndpoint(t *testing.T) {
 	}
 	get(t, srv, api.PathFlame+"?n=5", 400, nil)
 	get(t, srv, api.PathFlame+"?window=nope", 400, nil)
+	get(t, srv, api.PathFlame+"?points=0", 400, nil)
 }
 
 func TestEndpointsEndpoint(t *testing.T) {
@@ -464,7 +465,7 @@ func TestJSONKeysPinned(t *testing.T) {
 		api.PathHistory + "?from=2026-12-04T10:00:00Z&to=2026-12-04T11:00:00Z": {
 			"from", "minutes", "minutes[].active_j", "minutes[].from", "minutes[].functions", "minutes[].functions[].comm",
 			"minutes[].functions[].caller", "minutes[].functions[].energy_j", "minutes[].functions[].function", "minutes[].functions[].kind",
-			"minutes[].package_j", "minutes[].peak_watts",
+			"minutes[].package_j", "minutes[].peak_watts", "minutes[].programs", "minutes[].programs[].comm", "minutes[].programs[].energy_j",
 			"minutes[].seconds", "minutes[].to", "node", "to", "unreadable",
 		},
 		api.PathPrograms + "?from=2026-12-04T10:00:00Z&to=2026-12-04T11:00:00Z": {

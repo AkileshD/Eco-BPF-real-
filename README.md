@@ -266,26 +266,27 @@ ecobpf record after.json
 ecobpf compare -comm oncampus -svg diff.svg before.json after.json
 ```
 
-On Campus's search, Naive against Optimized (cloud, mock watts, `-rps 509,6011`, some smaller changes left out here):
+On Campus's search, Naive against Optimized (cloud, mock watts, `-rps 399,4074`, some smaller changes left out here):
 
 ```
-oncampus: 37.60 mJ per request before, 2.76 mJ per request after. That is 93% less.
+oncampus: 59.13 mJ per request before, 4.92 mJ per request after. That is 92% less.
 
-  CHANGE     ±  BEFORE  AFTER  mJ per request, ESTIMATED
-  -13.39  0.45   13.39      -  search.Tokenize, called by search.rankNaive
-  -13.31  0.45   13.31      -  search.rankNaive, called by web.(*Server).search
-   -5.33  0.33    5.66   0.33  runtime.gcBgMarkWorker (Go's garbage collector)
+ CHANGE     ±  BEFORE  AFTER  mJ per request, ESTIMATED
+ -23.97  1.29   23.97      -  search.Tokenize, called by search.rankNaive
+ -20.82  0.75   20.82      -  search.rankNaive, called by web.(*Server).search
+  -7.08  0.66    7.58   0.50  runtime.gcBgMarkWorker (Go's garbage collector)
    ...
-   +0.16  0.02       -   0.16  search.rankOptimized, called by web.(*Server).search
-   -0.18  0.22    2.19   2.01  26 other functions
-  -34.84  0.19   37.60   2.76  total
+  +0.29  0.04       -   0.29  search.rankOptimized, called by web.(*Server).search
+  -0.21  0.49    4.02   3.80  25 other functions
+ -54.21  2.17   59.13   4.92  total
 ```
 
-- If you record the same work 20 times, about 19 of the values are off by no more than their ±. Changes that can be chance are counted in "other functions". A bigger change can still come from other requests, so record twice before you believe it.
+- The ± has two reasons: the agent only takes samples, and a load changes all the time. For the second one, each recording is cut into ten parts. A change that is smaller than its ± is counted in "other functions".
 - The lines add up to the total. A line is a function of your own code with the library code it calls, or work of the Go runtime.
 - If the two runs did not serve the same load, add `-rps BEFORE,AFTER`, the requests per second your load generator printed.
 - `diff.svg` holds both runs as flamegraphs with the same scale: green uses less, red uses more, grey is about the same.
-- Two recordings of the same program differ too: by up to 10% for one function in our cloud test. Record twice before you trust a small change.
+- A load that comes and goes has a large ±. A longer recording (`-for 60s`) makes it smaller.
+- No ± can know that there were other requests in the second recording. Record twice before you trust a small change.
 
 ## Which commit did it?
 
@@ -367,6 +368,7 @@ Is a function worth the work? `ecobpf whatif` predicts what a cheaper version wo
 ```sh
 ecobpf whatif search.rankNaive 90                      # 90% cheaper, the last 10 s of a running agent
 ecobpf whatif -file before.json search.rankNaive 90    # or a recorded run
+ecobpf whatif search.rankNaive 50 web.render 20        # two functions, each with its own percentage
 ```
 
 ```
@@ -385,7 +387,7 @@ It is arithmetic on a profile: that part of the function's joules goes away, and
 The service also saves every interval on disk, in `/var/lib/ecobpf`. `ecobpf serve` does it with `-history FOLDER`. So you can still ask hours later, and after a restart:
 
 ```sh
-ecobpf history                                   # the last 24 h: the minutes far above the usual power, and the function behind each
+ecobpf history                                   # the last 24 h: the minutes far above the usual power, and the program and function behind each
 ecobpf record -from 07:34 -for 1m spike.json     # any time in the past, for compare, whatif and ghosts
 ecobpf requests -from 07:34 -window 1m           # the pages that were asked for, with `serve -requests`
 ```
