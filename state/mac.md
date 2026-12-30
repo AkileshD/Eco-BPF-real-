@@ -2,11 +2,11 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: `scripts/victus.sh todo`, one command for every hardware task that has no result yet, and an hour of `serve` to see what grows (both in the cloud; claimed 2026-12-30).
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: nothing.
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `scripts/`, `internal/`, `cmd/ecobpf/`, `web/`
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: none.
 
-**Next session (Mac):** every session on the road for the Mac is built. The owner decides when to open a first real pull request to try S38, and whether the X-ray gets a page of the dashboard (mockup first). Until then: bugs, and lines from `state/backlog.md` that need no decision.
+**Next session (Mac):** every session on the road for the Mac is built. Next come bugs and lines from `state/backlog.md` that need no decision, first of all races in which both versions take turns (last line there, planned, no code yet). **Try in the cloud first:** the new limits of V4, V8 and V14 on a machine with real CPU counters, and P3 of V16 in both orders. Both were tested with made-up results only. The owner decides when to open a first real pull request to try S38, and whether the X-ray gets a page of the dashboard (mockup first).
 
 **Notes for the Victus (2026-12-23):** your next sessions are S14 and S15 (PLAN.md → "Road to 2027-02-19"). 13 sessions there run on the Victus before 2027-02-13, about two a week.
 1. **Before the next reboot,** copy V16's raw data out of `/tmp`: `bl*.json`, `bl*.perf`, `p2.json`, `p2.turbo`, `p2.err`. V16 saves only the summaries of P1 and P2 in `victus/results/`.
