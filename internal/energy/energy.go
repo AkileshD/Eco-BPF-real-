@@ -7,7 +7,9 @@
 package energy
 
 import (
+	"cmp"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -37,9 +39,11 @@ type Options struct {
 	ByTotal bool // the biggest total first, not the biggest self
 
 	KernelDetail bool // the kernel's functions by name; [kernel] is then their sum
+
+	ByProgram bool // one row for all processes with the same name, not one for each
 }
 
-// Row is one function of one process. Energies are in joules.
+// Row is one function of one process, or with ByProgram of one program. Energies are in joules.
 type Row struct {
 	Rank     int     `json:"rank"`
 	SelfJ    float64 `json:"self_j"`  // stacks where it is the leaf
@@ -48,8 +52,10 @@ type Row struct {
 	TotalPct float64 `json:"total_pct"` // percentages are of Result.ShownJ
 	Function string  `json:"function"`
 	Module   string  `json:"module"`
-	PID      uint32  `json:"pid"`
+	PID      uint32  `json:"pid"` // 0 if there are several
 	Comm     string  `json:"comm"`
+	// Processes is how many processes this adds up. Only with ByProgram.
+	Processes int `json:"processes,omitempty"`
 	// SelfWeight and TotalWeight are the sample weights behind SelfJ and TotalJ: CPU
 	// cycles (or ns with the cpu-clock fallback). They are the exact share.
 	SelfWeight  uint64 `json:"self_weight"`
@@ -141,18 +147,27 @@ func Compute(in Input, sym symbol.Symbolizer, comm top.CommFunc, opt Options) Re
 	}
 	res.ShownJ = shownUJ / 1e6
 
-	for _, f := range rep.Functions { // already sorted by self, then total
-		if !keep(f.TGID) {
-			continue
+	shown := make([]function, 0, len(rep.Functions)) // sorted by self, then total
+	for _, f := range rep.Functions {
+		if keep(f.TGID) {
+			shown = append(shown, function{FunctionEnergy: f, module: rec.module(f.TGID, f.Name)})
 		}
+	}
+	if opt.ByProgram {
+		shown = byProgram(shown, commOf)
+	}
+	for _, f := range shown {
 		r := Row{
 			SelfJ: f.SelfUJ / 1e6, TotalJ: f.TotalUJ / 1e6,
-			Function: strings.TrimPrefix(f.Name, inKernel), Module: rec.module(f.TGID, f.Name),
-			PID: f.TGID, Comm: commOf(f.TGID),
+			Function: strings.TrimPrefix(f.Name, inKernel), Module: f.module,
+			PID: f.TGID, Comm: commOf(f.TGID), Processes: f.processes,
 			SelfWeight: f.SelfWeight, TotalWeight: f.TotalWeight,
 			SelfSamples: f.SelfBasis.Samples, TotalSamples: f.TotalBasis.Samples,
 			SelfMarginJ:  rep.Margin(f.SelfUJ, f.SelfBasis) / 1e6,
 			TotalMarginJ: rep.Margin(f.TotalUJ, f.TotalBasis) / 1e6,
+		}
+		if f.processes > 1 {
+			r.PID = 0
 		}
 		if shownUJ > 0 {
 			r.SelfPct = 100 * f.SelfUJ / shownUJ
@@ -171,6 +186,42 @@ func Compute(in Input, sym symbol.Symbolizer, comm top.CommFunc, opt Options) Re
 		res.Rows[i].Rank = i + 1
 	}
 	return res
+}
+
+// function is one row before it is written: a function of one process, or of several.
+type function struct {
+	attrib.FunctionEnergy // TGID is one of them
+	module                string
+	processes             int // 0 = not added up
+}
+
+// byProgram adds up the processes with the same name. It keeps the order of the rows: by self,
+// then total.
+func byProgram(rows []function, comm func(pid uint32) string) []function {
+	type key struct{ comm, name string }
+	at := map[key]int{}
+	sums := rows[:0:0]
+	for _, r := range rows {
+		k := key{comm(r.TGID), r.Name}
+		i, seen := at[k]
+		if !seen {
+			i = len(sums)
+			at[k] = i
+			sums = append(sums, function{FunctionEnergy: attrib.FunctionEnergy{TGID: r.TGID, Name: r.Name}, module: r.module})
+		}
+		s := &sums[i]
+		s.processes++ // a process has a function once
+		s.SelfUJ += r.SelfUJ
+		s.TotalUJ += r.TotalUJ
+		s.SelfWeight += r.SelfWeight
+		s.TotalWeight += r.TotalWeight
+		s.SelfBasis.Add(r.SelfBasis)
+		s.TotalBasis.Add(r.TotalBasis)
+	}
+	slices.SortStableFunc(sums, func(a, b function) int {
+		return cmp.Or(cmp.Compare(b.SelfUJ, a.SelfUJ), cmp.Compare(b.TotalUJ, a.TotalUJ))
+	})
+	return sums
 }
 
 // CheckInvariant checks the attribution invariant of one report:

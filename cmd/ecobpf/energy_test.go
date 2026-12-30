@@ -92,6 +92,8 @@ func TestEnergyFlags(t *testing.T) {
 		{"bad event", []string{"energy", "-event", "llc"}, 2, "", "unknown event"},
 		{"bad sort", []string{"energy", "-sort", "name"}, 2, "", "want self or total"},
 		{"sorted handlers", []string{"energy", "-endpoints", "-sort", "total"}, 2, "", "does not take -sort"},
+		{"handlers by program", []string{"energy", "-endpoints", "-by", "program"}, 2, "", "does not take -sort or -by"},
+		{"bad by", []string{"energy", "-by", "pid"}, 2, "", "want process or program"},
 		{"handlers of the kernel", []string{"energy", "-endpoints", "-kernel-detail"}, 2, "", "does not take -kernel-detail"},
 		{"unknown flag", []string{"energy", "-raw"}, 2, "", "flag provided but not defined"},
 	} {
@@ -142,6 +144,12 @@ func TestEnergyTable(t *testing.T) {
 	out, _, _ = runEnergyCLI("-idle-watts", "0", "-count", "1", "-comm", "busyloop", "-n", "2", "-sort", "total")
 	if !strings.Contains(out, "   1    0.0000   0.0980    1.0000   0.3250    0.0%  main.main") {
 		t.Errorf("-sort total:\n%s", out)
+	}
+	// With -by program, the end of a row says how many processes it adds up.
+	energyEnv(t, &fakeSampler{batch: busyBatch()}, steps)
+	out, _, _ = runEnergyCLI("-idle-watts", "0", "-count", "1", "-comm", "busyloop", "-n", "1", "-by", "program")
+	if !strings.Contains(out, "function  module    program   processes\n   1    0.7000   0.3114    0.7000   0.3114   70.0%  main.hot  busyloop  busyloop  1\n") {
+		t.Errorf("-by program:\n%s", out)
 	}
 
 	// Idle above package power: warned once, active clamped.

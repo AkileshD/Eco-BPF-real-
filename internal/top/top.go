@@ -30,9 +30,10 @@ type Options struct {
 	Comm         string // keep only processes with this comm; "" = all
 	N            int    // keep the first N rows; 0 = all
 	ByTotal      bool   // the biggest total first, not the biggest self
+	ByProgram    bool   // one row for all processes with the same name, not one for each
 }
 
-// Row is one function of one process.
+// Row is one function of one process, or with ByProgram of one program.
 type Row struct {
 	Rank        int     `json:"rank"`
 	SelfPct     float64 `json:"self_pct"`  // share of Table.ShownWeight where it is the leaf
@@ -41,8 +42,9 @@ type Row struct {
 	TotalWeight uint64  `json:"total_weight"`
 	Function    string  `json:"function"`
 	Module      string  `json:"module"`
-	PID         uint32  `json:"pid"` // the process (TGID)
+	PID         uint32  `json:"pid"` // the process (TGID), 0 if there are several
 	Comm        string  `json:"comm"`
+	Processes   int     `json:"processes,omitempty"` // how many this adds up; only with ByProgram
 }
 
 // Table is one interval's ranking.
@@ -76,12 +78,27 @@ func Aggregate(samples []attrib.Sample, sym symbol.Symbolizer, comm CommFunc, op
 		}
 		return c
 	}
+	programs := map[string]uint32{} // with ByProgram: the first process with this name
+	counted := map[rowKey]bool{}    // and which processes are in Row.Processes
 	get := func(pid uint32, f frame) *Row {
 		k := rowKey{pid, f.fn, f.mod}
+		own := k
+		if opt.ByProgram {
+			if _, ok := programs[commOf(pid)]; !ok {
+				programs[commOf(pid)] = pid
+			}
+			k.pid = programs[commOf(pid)]
+		}
 		r, ok := rows[k]
 		if !ok {
 			r = &Row{Function: f.fn, Module: f.mod, PID: pid, Comm: commOf(pid)}
 			rows[k] = r
+		}
+		if opt.ByProgram && !counted[own] {
+			counted[own] = true
+			if r.Processes++; r.Processes > 1 {
+				r.PID = 0
+			}
 		}
 		return r
 	}

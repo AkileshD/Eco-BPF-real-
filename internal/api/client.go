@@ -38,6 +38,7 @@ type Query struct {
 	Method, Host, Path string // only for /xray: the page; "" = all
 
 	// Only for /functions:
+	ByProgram bool     // one row for all processes of a program
 	Functions []string // full names; none = all
 	Points    int      // with curves of at most this many points
 }
@@ -65,6 +66,9 @@ func (q Query) values() url.Values {
 	}
 	if q.BySite {
 		v.Set("by", "site")
+	}
+	if q.ByProgram {
+		v.Set("by", "program")
 	}
 	for k, value := range map[string]string{"method": q.Method, "host": q.Host, "path": q.Path} {
 		if value != "" {

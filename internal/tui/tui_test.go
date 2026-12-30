@@ -43,6 +43,9 @@ func (a *agent) Intervals(_ context.Context, since uint64) (api.IntervalsRespons
 func (a *agent) Functions(_ context.Context, q api.Query) (api.FunctionsResponse, error) {
 	a.Lock()
 	defer a.Unlock()
+	if !q.ByProgram {
+		return api.FunctionsResponse{}, errors.New("a program with two processes would be there twice")
+	}
 	return api.FunctionsResponse{Window: api.Window{From: start, To: start.Add(q.Window)}}, a.err
 }
 

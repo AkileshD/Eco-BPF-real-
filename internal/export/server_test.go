@@ -94,7 +94,7 @@ func TestFunctionsEndpoint(t *testing.T) {
 	if r.Window.Intervals != 10 || r.Window.FirstSeq != 21 || r.Window.Seconds != 10 || r.Count != 8 || len(r.Functions) != 8 {
 		t.Fatalf("default: %+v", r.Window)
 	}
-	want := Functions(ring.Snapshot(), Last(10*time.Second), api.Filter{}, nil, api.DefaultN)
+	want := Functions(ring.Snapshot(), Last(10*time.Second), Pick{}, api.DefaultN)
 	if !reflect.DeepEqual(r.Functions[0], want.Functions[0]) || !near(r.Window.ActiveJ, want.Window.ActiveJ) || !r.Window.InvariantOK {
 		t.Errorf("served %+v, direct %+v", r.Functions[0], want.Functions[0])
 	}
@@ -106,7 +106,11 @@ func TestFunctionsEndpoint(t *testing.T) {
 	if r.Window.Intervals != 30 || r.Count != 4 || len(r.Functions) != 4 || r.Functions[0].Function != "main.hot" {
 		t.Errorf("all/busyloop: %+v", r)
 	}
-	for _, q := range []string{"window=0s", "window=-1s", "window=x", "pid=-2", "pid=99999999999", "n=-1", "n=x"} {
+	get(t, srv, api.PathFunctions+"?window=all&by=program&n=1&points=5", 200, &r)
+	if f := r.Functions[0]; r.Count != 8 || f.Processes != 1 || f.PID == 0 || len(f.SelfCurve) == 0 {
+		t.Errorf("by program: %+v", r)
+	}
+	for _, q := range []string{"window=0s", "window=-1s", "window=x", "pid=-2", "pid=99999999999", "n=-1", "n=x", "by=site"} {
 		var e api.Error
 		get(t, srv, api.PathFunctions+"?"+q, 400, &e)
 		if e.Error == "" {

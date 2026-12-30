@@ -113,6 +113,8 @@ func TestTopCLI(t *testing.T) {
 		{"bad n", []string{"top", "-raw", "-n", "0"}, 2, "", "-n"},
 		{"bad sort", []string{"top", "-sort", "comm"}, 2, "", "want self or total"},
 		{"raw with sort", []string{"top", "-raw", "-sort", "total"}, 2, "", "-raw does not take"},
+		{"raw by program", []string{"top", "-raw", "-by", "program"}, 2, "", "-raw does not take"},
+		{"bad by", []string{"top", "-by", "comm"}, 2, "", "want process or program"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) { checkCLI(t, tc) })
@@ -251,6 +253,13 @@ func TestTopFullView(t *testing.T) {
 	sym = busySym(nil)
 	if out, errOut, code := run1("-comm", "busyloop", "-count", "1", "-n", "1", "-sort", "total"); code != 0 || !strings.Contains(out, "   1    0.0%  100.0%  main.main  busyloop") {
 		t.Errorf("-sort total: exit %d\n%s%s", code, out, errOut)
+	}
+
+	// With -by program, the end of a row says how many processes it adds up.
+	sym = busySym(nil)
+	if out, errOut, code := run1("-comm", "busyloop", "-count", "1", "-n", "1", "-by", "program"); code != 0 ||
+		!strings.Contains(out, "module    program   processes\n   1   70.0%   70.0%  main.hot  busyloop  busyloop  1\n") {
+		t.Errorf("-by program: exit %d\n%s%s", code, out, errOut)
 	}
 
 	// -kernel-detail with restricted kallsyms: warns once; kernel frames by name here

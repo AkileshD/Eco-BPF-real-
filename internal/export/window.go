@@ -1,6 +1,7 @@
 package export
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"sort"
@@ -221,33 +222,54 @@ func invariant(selfs []float64, unattributedJ, activeJ float64) (diffJ float64, 
 	return diffJ, math.Abs(diffJ) <= math.Max(1e-9*activeJ, 1e-12) && !math.IsNaN(diffJ)
 }
 
-// Functions sums self and total joules per (pid, function) over the window and
-// returns them by self, then total, descending; n > 0 keeps the first n rows, and name
-// keeps only the functions with that name.
-// Percentages are of the window's shown energy. Comm, service and module are the newest seen.
-func Functions(ivs []Interval, span Span, f api.Filter, names []string, n int) api.FunctionsResponse {
-	sel := Select(ivs, span)
-	resp := api.FunctionsResponse{Window: windowOf(sel, span, f), Functions: []api.Function{}}
-	type key struct {
-		pid  uint32
-		name string
+// Pick says which rows Functions and Curves make.
+type Pick struct {
+	api.Filter
+	ByProgram bool     // one row for all processes of a program, not one for each
+	Names     []string // only the functions with these names; none = all
+}
+
+// rowKey says which row of Functions a function belongs to.
+type rowKey struct {
+	pid                 uint32
+	comm, service, name string
+}
+
+func (p Pick) key(who api.ProcessEnergy, function string) rowKey {
+	if p.ByProgram {
+		return rowKey{comm: who.Comm, service: who.Service.Name, name: function}
 	}
-	idx := map[key]int{}
+	return rowKey{pid: who.PID, name: function}
+}
+
+// Functions sums self and total joules per process and function, or per program and function,
+// over the window and returns them by self, then total, descending; n > 0 keeps the first n
+// rows.
+// Percentages are of the window's shown energy. Comm, service and module are the newest seen.
+func Functions(ivs []Interval, span Span, pick Pick, n int) api.FunctionsResponse {
+	sel := Select(ivs, span)
+	resp := api.FunctionsResponse{Window: windowOf(sel, span, pick.Filter), Functions: []api.Function{}}
+	idx := map[rowKey]int{}
+	var pids []map[uint32]bool     // with ByProgram: the processes of each of resp.Functions
 	var self, total []chance.Basis // of each of resp.Functions
 	for _, iv := range sel {
 		procs := iv.byPID()
 		for _, fn := range iv.Funcs {
 			p := procs[fn.PID]
-			if !keep(f, p) || len(names) > 0 && !slices.Contains(names, fn.Name) {
+			if !keep(pick.Filter, p) || len(pick.Names) > 0 && !slices.Contains(pick.Names, fn.Name) {
 				continue
 			}
-			k := key{fn.PID, fn.Name}
+			k := pick.key(p, fn.Name)
 			i, ok := idx[k]
 			if !ok {
 				i = len(resp.Functions)
 				idx[k] = i
 				resp.Functions = append(resp.Functions, api.Function{Function: fn.Name, PID: fn.PID})
 				self, total = append(self, chance.Basis{}), append(total, chance.Basis{})
+				pids = append(pids, map[uint32]bool{})
+			}
+			if pick.ByProgram {
+				pids[i][fn.PID] = true
 			}
 			self[i].Add(fn.SelfBasis)
 			total[i].Add(fn.TotalBasis)
@@ -263,6 +285,9 @@ func Functions(ivs []Interval, span Span, f api.Filter, names []string, n int) a
 		r := &resp.Functions[i]
 		r.SelfSamples, r.SelfMarginJ = self[i].Samples, resp.Window.Margin(r.SelfJ, self[i])
 		r.TotalSamples, r.TotalMarginJ = total[i].Samples, resp.Window.Margin(r.TotalJ, total[i])
+		if r.Processes = len(pids[i]); r.Processes > 1 {
+			r.PID = 0
+		}
 	}
 	sort.Slice(resp.Functions, func(i, j int) bool {
 		a, b := resp.Functions[i], resp.Functions[j]
@@ -272,10 +297,7 @@ func Functions(ivs []Interval, span Span, f api.Filter, names []string, n int) a
 		if a.TotalJ != b.TotalJ {
 			return a.TotalJ > b.TotalJ
 		}
-		if a.PID != b.PID {
-			return a.PID < b.PID
-		}
-		return a.Function < b.Function
+		return cmp.Or(cmp.Compare(a.PID, b.PID), cmp.Compare(a.Comm, b.Comm), cmp.Compare(a.Service.Name, b.Service.Name), cmp.Compare(a.Function, b.Function)) < 0
 	})
 	resp.Count = len(resp.Functions)
 	if n > 0 && len(resp.Functions) > n {
@@ -292,17 +314,13 @@ func Functions(ivs []Interval, span Span, f api.Filter, names []string, n int) a
 	return resp
 }
 
-// Curves adds the power over time to an answer of Functions for the same time and filter:
-// about points values for the machine and for every function in it.
-func Curves(resp *api.FunctionsResponse, ivs []Interval, span Span, f api.Filter, points int) {
-	type key struct {
-		pid  uint32
-		name string
-	}
-	rows := make(map[key]*api.Function, len(resp.Functions))
+// Curves adds the power over time to an answer of Functions for the same time and the same
+// rows: about points values for the machine and for every function in it.
+func Curves(resp *api.FunctionsResponse, ivs []Interval, span Span, pick Pick, points int) {
+	rows := make(map[rowKey]*api.Function, len(resp.Functions))
 	for i := range resp.Functions {
 		r := &resp.Functions[i]
-		rows[key{r.PID, r.Function}] = r
+		rows[pick.key(api.ProcessEnergy{PID: r.PID, Comm: r.Comm, Service: r.Service}, r.Function)] = r
 	}
 	sel := Select(ivs, span)
 	var c curve
@@ -310,13 +328,14 @@ func Curves(resp *api.FunctionsResponse, ivs []Interval, span Span, f api.Filter
 		i := c.part(int(iv.Seq), partSize(len(sel), points), iv.Time, iv.Time.Sub(iv.Start).Seconds())
 		c.add(&c.Package, i, iv.PackageJ)
 		c.add(&c.Idle, i, iv.IdleJ)
+		procs := iv.byPID()
 		for _, p := range iv.Processes {
-			if keep(f, p) {
+			if keep(pick.Filter, p) {
 				c.add(&c.Shown, i, p.EnergyJ)
 			}
 		}
 		for _, fn := range iv.Funcs {
-			if r := rows[key{fn.PID, fn.Name}]; r != nil {
+			if r := rows[pick.key(procs[fn.PID], fn.Name)]; r != nil && keep(pick.Filter, procs[fn.PID]) {
 				c.add(&r.SelfCurve, i, fn.SelfJ)
 				c.add(&r.TotalCurve, i, fn.TotalJ)
 			}

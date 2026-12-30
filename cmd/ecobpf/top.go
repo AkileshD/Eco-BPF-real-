@@ -40,6 +40,7 @@ var (
 type topOptions struct {
 	raw, json, kernelDetail bool
 	sort                    string // sortSelf or sortTotal
+	by                      string // byProcess or byProgram
 	interval                time.Duration
 	count, freq, n          int
 	pid                     uint32
@@ -47,21 +48,43 @@ type topOptions struct {
 	event                   sampler.Event
 }
 
-// The orders of the rows in `top` and `energy`.
+// The orders of the rows in `top` and `energy`, and whose functions a row adds up.
 const (
 	sortSelf  = "self"
 	sortTotal = "total"
+	byProcess = "process"
+	byProgram = "program"
 )
 
-func sortVar(fl *flag.FlagSet, to *string) {
-	fl.StringVar(to, "sort", sortSelf, "what comes first: self (the functions that do the work) or total (with all that they call)")
+func rowVars(fl *flag.FlagSet, sort, by *string) {
+	fl.StringVar(sort, "sort", sortSelf, "what comes first: self (the functions that do the work) or total (with all that they call)")
+	fl.StringVar(by, "by", byProcess, "process: one row for a function of each process; program: one row for all processes with the same name")
 }
 
-func checkSort(by string) error {
-	if by != sortSelf && by != sortTotal {
-		return fmt.Errorf("-sort %q: want %s or %s", by, sortSelf, sortTotal)
+func checkRows(sort, by string) error {
+	if sort != sortSelf && sort != sortTotal {
+		return fmt.Errorf("-sort %q: want %s or %s", sort, sortSelf, sortTotal)
+	}
+	if by != byProcess && by != byProgram {
+		return fmt.Errorf("-by %q: want %s or %s", by, byProcess, byProgram)
 	}
 	return nil
+}
+
+// whose is the end of a row, and whoseHead stands above it: a process, or a program and how
+// many processes it has.
+func whose(by string, pid uint32, comm string, processes int) string {
+	if by == byProgram {
+		return fmt.Sprintf("%s\t%d", comm, processes)
+	}
+	return fmt.Sprintf("%d/%s", pid, comm)
+}
+
+func whoseHead(by string) string {
+	if by == byProgram {
+		return "program\tprocesses"
+	}
+	return "pid/comm"
 }
 
 // runTop is `ecobpf top`: every interval it drains the sampler, symbolizes every frame
@@ -80,9 +103,9 @@ func runTop(args []string, stdout, stderr io.Writer) int {
 	fl.IntVar(&o.n, "n", 10, "rows to show per interval")
 	pid := fl.Int("pid", 0, "only this process (pid = TGID); 0 = all")
 	fl.StringVar(&o.comm, "comm", "", "only processes with this command name (as in /proc/<pid>/comm)")
-	sortVar(fl, &o.sort)
+	rowVars(fl, &o.sort, &o.by)
 	if !parseFlags(fl, args, stderr, func() error {
-		if err := checkSort(o.sort); err != nil {
+		if err := checkRows(o.sort, o.by); err != nil {
 			return err
 		}
 		if o.interval < minInterval || o.interval > maxInterval {
@@ -101,8 +124,8 @@ func runTop(args []string, stdout, stderr io.Writer) int {
 			return fmt.Errorf("-pid %d is not a valid pid", *pid)
 		}
 		o.pid = uint32(*pid)
-		if o.raw && (o.json || o.kernelDetail || o.pid != 0 || o.comm != "" || o.sort != sortSelf) {
-			return errors.New("-raw does not take -json, -kernel-detail, -pid, -comm or -sort")
+		if o.raw && (o.json || o.kernelDetail || o.pid != 0 || o.comm != "" || o.sort != sortSelf || o.by != byProcess) {
+			return errors.New("-raw does not take -json, -kernel-detail, -pid, -comm, -sort or -by")
 		}
 		var err error
 		o.event, err = sampler.ParseEvent(*eventName)
@@ -209,6 +232,7 @@ func (v *topView) interval(at time.Time, b sampler.Batch) error {
 	v.sym.Refresh() // processes come and go: re-read their maps once per interval
 	tb := top.Aggregate(b.Samples(), v.sym, v.comm, top.Options{
 		KernelDetail: v.o.kernelDetail, PID: v.o.pid, Comm: v.o.comm, N: v.o.n, ByTotal: v.o.sort == sortTotal,
+		ByProgram: v.o.by == byProgram,
 	})
 	iv := topInterval{
 		Time: at, IntervalMS: v.o.interval.Milliseconds(), Event: v.s.Event().String(), CPUs: len(v.s.CPUs()),
@@ -246,7 +270,7 @@ func printTable(w io.Writer, iv topInterval, o topOptions) {
 		return
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "rank\t self%\ttotal%\tfunction\tmodule\tpid/comm")
+	fmt.Fprintln(tw, "rank\t self%\ttotal%\tfunction\tmodule\t"+whoseHead(o.by))
 	for _, r := range iv.Rows {
 		mod := r.Module
 		if strings.HasPrefix(mod, "/") {
@@ -255,8 +279,8 @@ func printTable(w io.Writer, iv topInterval, o topOptions) {
 		if mod == "" {
 			mod = "-"
 		}
-		fmt.Fprintf(tw, "%4d\t%5.1f%%\t%5.1f%%\t%s\t%s\t%d/%s\n",
-			r.Rank, r.SelfPct, r.TotalPct, r.Function, mod, r.PID, r.Comm)
+		fmt.Fprintf(tw, "%4d\t%5.1f%%\t%5.1f%%\t%s\t%s\t%s\n",
+			r.Rank, r.SelfPct, r.TotalPct, r.Function, mod, whose(o.by, r.PID, r.Comm, r.Processes))
 	}
 	tw.Flush()
 }

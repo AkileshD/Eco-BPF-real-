@@ -63,7 +63,7 @@ cd "$TMPDIR/ecobpf-dev"
 
 `s` lists services and containers instead, `p` the pages of Go web servers (with `serve -requests`), and `f` functions again. A taller window shows more of them. `-comm caddy` shows only one program's, `-window 1m` averages over a longer time. When the agent stops, it says so and goes on when the agent is back. Without a UTF-8 locale it draws with plain letters, and `NO_COLOR=1` turns the color off.
 
-Without a running agent, `sudo ecobpf energy` prints a table every second, as plain lines. `-endpoints` shows the request handlers of Go web servers and the methods of gRPC servers instead of functions. `-sort total` puts the functions first that use the most together with all that they call. `-kernel-detail` names the kernel's functions too, which are one row `[kernel]` otherwise.
+Without a running agent, `sudo ecobpf energy` prints a table every second, as plain lines. `-endpoints` shows the request handlers of Go web servers and the methods of gRPC servers instead of functions. `-sort total` puts the functions first that use the most together with all that they call. `-by program` makes one row for all processes with the same name: a build runs hundreds of compilers, and nginx has a worker for each CPU. `-kernel-detail` names the kernel's functions too, which are one row `[kernel]` otherwise.
 
 ## Install as a service
 

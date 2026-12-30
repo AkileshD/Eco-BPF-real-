@@ -74,7 +74,9 @@ func (a *asker) ask(ctx context.Context) (n news) {
 		return n
 	}
 	var f api.FunctionsResponse
-	if f, n.err = a.source.Functions(ctx, a.query); n.err != nil {
+	byProgram := a.query // its rows have the name of a program, so a program has one of each
+	byProgram.ByProgram = true
+	if f, n.err = a.source.Functions(ctx, byProgram); n.err != nil {
 		return n
 	}
 	n.lists[functions] = functionsOf(f)

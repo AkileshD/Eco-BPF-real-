@@ -162,7 +162,8 @@ type Curve struct {
 	Shown   []float64   `json:"shown_w"` // the processes that pass the filter
 }
 
-// Function is one function of one process, summed over a window.
+// Function is one function of one process, or with by=program of one program, summed over a
+// window. A program is every process with one name in one service.
 type Function struct {
 	Rank     int     `json:"rank"`
 	SelfJ    float64 `json:"self_j"`
@@ -171,9 +172,11 @@ type Function struct {
 	TotalPct float64 `json:"total_pct"`
 	Function string  `json:"function"`
 	Module   string  `json:"module"`
-	PID      uint32  `json:"pid"`
+	PID      uint32  `json:"pid"` // 0 if there are several
 	Comm     string  `json:"comm"`
 	Service
+	// Processes is how many processes this adds up. Only with by=program.
+	Processes int `json:"processes,omitempty"`
 	// SelfWeight and TotalWeight are the summed sample weights behind SelfJ and
 	// TotalJ, in the unit of the interval's event: CPU cycles, or ns on cpu-clock.
 	SelfWeight  uint64 `json:"self_weight"`
@@ -189,9 +192,10 @@ type Function struct {
 	TotalCurve []float64 `json:"total_curve,omitempty"`
 }
 
-// FunctionsResponse is GET /functions?window=&pid=&comm=&service=&function=&points=&n=. Here
+// FunctionsResponse is GET /functions?window=&pid=&comm=&service=&by=&function=&points=&n=. Here
 // and in the next five, from= and to= (RFC 3339 times) ask for a time in the past instead of
-// window=. function= is a full name and can be there several times; with points=, everything comes with a curve.
+// window=. by=program adds up the processes of each program. function= is a full name and can be
+// there several times; with points=, everything comes with a curve.
 type FunctionsResponse struct {
 	Window    Window     `json:"window"`
 	Count     int        `json:"count"`     // functions before the n cut

@@ -236,6 +236,34 @@ func TestAggregateDetails(t *testing.T) {
 	}
 }
 
+// A program with many processes has the shares it would have as one process.
+func TestAggregateByProgram(t *testing.T) {
+	name := func(pid uint32) string { return []string{"cc1", "sh"}[pid%2] }
+	var many, one []attrib.Sample
+	for pid := uint32(2); pid < 12; pid++ {
+		for i, leaf := range []uint64{aHot, aWarm} {
+			s := attrib.Sample{TGID: pid, User: []uint64{leaf, rLoop, rMain}, Weight: uint64(10*pid) + uint64(i)}
+			many = append(many, s)
+			s.TGID = pid % 2
+			one = append(one, s)
+		}
+	}
+	got, want := Aggregate(many, sym, name, Options{ByProgram: true}), Aggregate(one, sym, name, Options{})
+	if len(got.Rows) != 8 || got.Functions != 8 {
+		t.Fatalf("rows: %+v", got.Rows)
+	}
+	for i, g := range got.Rows {
+		w := want.Rows[i]
+		w.PID, w.Processes = 0, 5
+		if g != w {
+			t.Errorf("row %d = %+v, want %+v", i, g, w)
+		}
+	}
+	if r := Aggregate(many[:1], sym, name, Options{ByProgram: true}).Rows[0]; r.PID != 2 || r.Processes != 1 {
+		t.Errorf("a program with one process keeps its pid: %+v", r)
+	}
+}
+
 func TestProcComm(t *testing.T) {
 	c := ProcComm(fstest.MapFS{"proc/7/comm": {Data: []byte("busyloop\n")}})
 	if got := c(7); got != "busyloop" {

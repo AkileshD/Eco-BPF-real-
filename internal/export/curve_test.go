@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
+	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
 	"github.com/AkileshD/Eco-BPF-real-/internal/fingerprint"
 	"github.com/AkileshD/Eco-BPF-real-/internal/service"
@@ -39,8 +40,8 @@ func TestCurves(t *testing.T) {
 		{10 * time.Second, 1, api.Filter{}, 2},
 	} {
 		span := Last(tc.window)
-		r := Functions(ivs, span, tc.filter, nil, 3)
-		Curves(&r, ivs, span, tc.filter, tc.points)
+		r := Functions(ivs, span, Pick{Filter: tc.filter}, 3)
+		Curves(&r, ivs, span, Pick{Filter: tc.filter}, tc.points)
 		c := r.Window.Curve
 		if len(c.Times) != tc.parts || len(c.Package) != tc.parts || len(c.Idle) != tc.parts || len(c.Shown) != tc.parts {
 			t.Errorf("%+v: %d parts, want %d", tc, len(c.Times), tc.parts)
@@ -74,23 +75,82 @@ func TestCurves(t *testing.T) {
 	}
 	// One second later, the curve has moved and kept its shape.
 	curve := func(n int) *api.Curve {
-		r := Functions(ivs[:n], Last(60*time.Second), api.Filter{}, nil, 1)
-		Curves(&r, ivs[:n], Last(60*time.Second), api.Filter{}, 6)
+		r := Functions(ivs[:n], Last(60*time.Second), Pick{}, 1)
+		Curves(&r, ivs[:n], Last(60*time.Second), Pick{}, 6)
 		return r.Window.Curve
 	}
 	if a, b := curve(95).Package, curve(96).Package; !slices.Equal(a[1:len(a)-1], b[1:len(b)-1]) {
 		t.Errorf("the curve changed its shape:\n%v\n%v", a, b)
 	}
 	var none api.FunctionsResponse
-	Curves(&none, nil, Last(time.Second), api.Filter{}, 5)
+	Curves(&none, nil, Last(time.Second), Pick{}, 5)
 	if c := none.Window.Curve; c.Times == nil || c.Package == nil || c.Shown == nil {
 		t.Errorf("an empty curve must be [] in JSON: %+v", c)
 	}
 }
 
+// by=program adds up the processes with one name in one service, also under the curves.
+func TestFunctionsByProgram(t *testing.T) {
+	var ivs []Interval
+	for seq := 1; seq <= 20; seq++ {
+		var samples []attrib.Sample
+		for i := range 12 {
+			pid := uint32(100 + i + seq/5) // they come and go
+			samples = append(samples, attrib.Sample{TGID: pid, CgroupID: []uint64{cgBusy, cgBusy, cgBusy, cgWeb}[pid%4],
+				User: []uint64{aHot + 0x10, aRound + 0x21}, Weight: uint64(100 + i*seq), Count: 2})
+		}
+		m, res := resultOf(seq, 20_000_000, 2, samples)
+		for i := range res.Processes {
+			res.Processes[i].Comm = "worker"
+		}
+		ivs = append(ivs, NewInterval(m, res))
+	}
+	span, all := Last(10*time.Second), Pick{ByProgram: true}
+	r, each := Functions(ivs, span, all, 0), Functions(ivs, span, Pick{}, 0)
+	Curves(&r, ivs, span, all, 1)
+	if r.Count != 4 || !near(r.Window.ShownJ, 180) {
+		t.Fatalf("%d rows and %g J: %+v", r.Count, r.Window.ShownJ, r.Functions)
+	}
+	var self float64
+	for _, f := range r.Functions {
+		self += f.SelfJ
+		var n int
+		var joules, squares float64
+		var samples uint64
+		for _, e := range each.Functions {
+			if e.Function == f.Function && e.Service == f.Service {
+				n++
+				joules += e.TotalJ
+				samples += e.TotalSamples
+				squares += e.TotalMarginJ * e.TotalMarginJ
+			}
+		}
+		if f.Comm != "worker" || f.PID != 0 || f.Processes != n || n < 3 || !near(f.TotalJ, joules) || f.TotalSamples != samples {
+			t.Errorf("%s in %s is %+v, want %d processes with %g J and %d samples", f.Function, f.Service.Name, f, n, joules, samples)
+		}
+		if f.TotalMarginJ <= 0 || f.TotalMarginJ >= math.Sqrt(squares) {
+			t.Errorf("%s in %s: ± %g, want less than %g, which counts a sample too many for each process", f.Function, f.Service.Name, f.TotalMarginJ, math.Sqrt(squares))
+		}
+		seconds := []float64{r.Window.Curve.Times[0].Sub(r.Window.From).Seconds(), r.Window.To.Sub(r.Window.Curve.Times[0]).Seconds()}
+		if under := f.TotalCurve[0]*seconds[0] + f.TotalCurve[1]*seconds[1]; !near(under, f.TotalJ) {
+			t.Errorf("%s in %s: %g J under the curve, want %g", f.Function, f.Service.Name, under, f.TotalJ)
+		}
+	}
+	if !near(self, r.Window.ActiveJ) {
+		t.Errorf("Σ self %g, want %g", self, r.Window.ActiveJ)
+	}
+	// The filter holds for the curves too, although a row does not say which processes it has.
+	mine := Pick{Filter: api.Filter{PID: 104}, ByProgram: true}
+	r = Functions(ivs, span, mine, 0)
+	Curves(&r, ivs, span, mine, 1)
+	if r.Count != 2 || r.Functions[0].PID != 104 || r.Functions[0].Processes != 1 || !slices.Equal(r.Functions[0].SelfCurve, r.Window.Curve.Shown) {
+		t.Errorf("one process: %+v, shown %v", r.Functions, r.Window.Curve.Shown)
+	}
+}
+
 func TestFunctionsByName(t *testing.T) {
-	r := Functions(scriptedRun(20), Last(10*time.Second), api.Filter{}, []string{"main.round"}, 0)
-	all := Functions(scriptedRun(20), Last(10*time.Second), api.Filter{}, nil, 0)
+	r := Functions(scriptedRun(20), Last(10*time.Second), Pick{Names: []string{"main.round"}}, 0)
+	all := Functions(scriptedRun(20), Last(10*time.Second), Pick{}, 0)
 	i := slices.IndexFunc(all.Functions, func(f api.Function) bool { return f.Function == "main.round" })
 	if r.Count != 1 || r.Functions[0].TotalJ != all.Functions[i].TotalJ || r.Window.ShownJ != all.Window.ShownJ {
 		t.Errorf("main.round alone: %+v", r)

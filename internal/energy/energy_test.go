@@ -54,11 +54,11 @@ func TestComputeAllProcesses(t *testing.T) {
 	// Ten equal samples of 0.8 J. n of them are ± 1.96·√(n·(1 − n/10) + 1) samples.
 	pm := func(n float64) float64 { return 0.8 * 1.96 * math.Sqrt(n*(1-n/10)+1) }
 	want := []Row{
-		{1, 4.8, 4.8, 60, 60, "main.hot", "/bin/busyloop", 42, "busyloop", 60, 60, 6, 6, pm(6), pm(6)},
-		{2, 1.6, 2.4, 20, 30, "main.warm", "/bin/busyloop", 42, "busyloop", 20, 30, 2, 3, pm(2), pm(3)},
-		{3, 0.8, 0.8, 10, 10, "other.fn", "/usr/lib/libother.so", 7, "other", 10, 10, 1, 1, pm(1), pm(1)}, // tie: lower pid first
-		{4, 0.8, 0.8, 10, 10, "[kernel]", "[kernel]", 42, "busyloop", 10, 10, 1, 1, pm(1), pm(1)},
-		{5, 0, 7.2, 0, 90, "main.round", "/bin/busyloop", 42, "busyloop", 0, 90, 0, 9, pm(0), pm(9)},
+		{1, 4.8, 4.8, 60, 60, "main.hot", "/bin/busyloop", 42, "busyloop", 0, 60, 60, 6, 6, pm(6), pm(6)},
+		{2, 1.6, 2.4, 20, 30, "main.warm", "/bin/busyloop", 42, "busyloop", 0, 20, 30, 2, 3, pm(2), pm(3)},
+		{3, 0.8, 0.8, 10, 10, "other.fn", "/usr/lib/libother.so", 7, "other", 0, 10, 10, 1, 1, pm(1), pm(1)}, // tie: lower pid first
+		{4, 0.8, 0.8, 10, 10, "[kernel]", "[kernel]", 42, "busyloop", 0, 10, 10, 1, 1, pm(1), pm(1)},
+		{5, 0, 7.2, 0, 90, "main.round", "/bin/busyloop", 42, "busyloop", 0, 0, 90, 0, 9, pm(0), pm(9)},
 	}
 	for i, w := range want {
 		g := res.Rows[i]
@@ -232,6 +232,54 @@ func TestComputeInvariantRandom(t *testing.T) {
 		if math.Abs(procs-res.ShownJ) > 1e-9*math.Max(1, res.ShownJ) || res.ShownJ > res.ActiveJ*(1+1e-9) {
 			t.Fatalf("case %d: shown %g, processes %g, active %g", i, res.ShownJ, procs, res.ActiveJ)
 		}
+	}
+}
+
+// A program with many processes has the numbers it would have as one process.
+func TestComputeByProgram(t *testing.T) {
+	rng := rand.New(rand.NewSource(4))
+	name := func(pid uint32) string { return []string{"cc1", "make", "sh"}[pid%3] }
+	addrs := []uint64{0x1010, 0x2010, 0x3021, 0x5000, 0x9999}
+	many := Input{Start: t0, End: t0.Add(time.Second), PackageUJ: 20_000_000, IdleWatts: 3}
+	one := many
+	has := map[string]map[uint32]bool{} // function of a program -> its processes
+	for range 400 {
+		pid, n := uint32(3+rng.Intn(60)), uint64(1+rng.Intn(4))
+		s := attrib.Sample{TGID: pid, Weight: n * uint64(1+rng.Intn(1000)), Count: n}
+		for range 1 + rng.Intn(3) {
+			s.User = append(s.User, addrs[rng.Intn(len(addrs))])
+		}
+		many.Samples = append(many.Samples, s)
+		s.TGID = pid % 3
+		one.Samples = append(one.Samples, s)
+	}
+	for _, r := range Compute(many, testSym(), name, Options{}).Rows {
+		k := r.Comm + " " + r.Function
+		if has[k] == nil {
+			has[k] = map[uint32]bool{}
+		}
+		has[k][r.PID] = true
+	}
+	for _, byTotal := range []bool{false, true} {
+		got := Compute(many, testSym(), name, Options{ByProgram: true, ByTotal: byTotal, N: 9})
+		want := Compute(one, testSym(), name, Options{ByTotal: byTotal, N: 9})
+		if got.Functions != want.Functions || len(got.Rows) != 9 || got.ShownJ != got.ActiveJ || !got.InvariantOK {
+			t.Fatalf("%d functions, %d rows, shown %g of %g J", got.Functions, len(got.Rows), got.ShownJ, got.ActiveJ)
+		}
+		for i, g := range got.Rows {
+			w := want.Rows[i]
+			if n := len(has[g.Comm+" "+g.Function]); g.Processes != n || n < 2 || g.PID != 0 {
+				t.Errorf("%s of %s: %d processes and pid %d, want %d and 0", g.Function, g.Comm, g.Processes, g.PID, n)
+			}
+			if g.Function != w.Function || g.Comm != w.Comm || g.Module != w.Module || g.Rank != w.Rank || g.SelfWeight != w.SelfWeight || g.TotalWeight != w.TotalWeight ||
+				g.SelfSamples != w.SelfSamples || g.TotalSamples != w.TotalSamples || !near(g.SelfJ, w.SelfJ) || !near(g.TotalJ, w.TotalJ) ||
+				!near(g.SelfPct, w.SelfPct) || !near(g.TotalPct, w.TotalPct) || !near(g.SelfMarginJ, w.SelfMarginJ) || !near(g.TotalMarginJ, w.TotalMarginJ) {
+				t.Errorf("row %d = %+v, want %+v", i, g, w)
+			}
+		}
+	}
+	if r := Compute(testInput(), testSym(), comms, Options{ByProgram: true, N: 1}).Rows[0]; r.PID != 42 || r.Processes != 1 {
+		t.Errorf("a program with one process keeps its pid: %+v", r)
 	}
 }
 

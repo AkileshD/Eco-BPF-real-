@@ -124,11 +124,17 @@ func (s *Server) functions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	by := r.URL.Query().Get("by")
+	if by != "" && by != "process" && by != "program" {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("by: want process or program (got %q)", by))
+		return
+	}
 	if q, ivs, ok := s.ask(w, r, true); ok {
-		names := slices.DeleteFunc(r.URL.Query()["function"], func(name string) bool { return name == "" })
-		resp := Functions(ivs, q.span, q.filter, names, q.n)
+		pick := Pick{Filter: q.filter, ByProgram: by == "program",
+			Names: slices.DeleteFunc(r.URL.Query()["function"], func(name string) bool { return name == "" })}
+		resp := Functions(ivs, q.span, pick, q.n)
 		if points > 0 {
-			Curves(&resp, ivs, q.span, q.filter, points)
+			Curves(&resp, ivs, q.span, pick, points)
 		}
 		resp.Window.Node = s.info.Node
 		writeJSON(w, resp)

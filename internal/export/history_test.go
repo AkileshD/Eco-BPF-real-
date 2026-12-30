@@ -141,7 +141,7 @@ func TestHistoryReplaysTheSame(t *testing.T) {
 			t.Fatalf("%v to %v: %d intervals, want %d", span.From, span.To, len(past), len(want))
 		}
 		f := []api.Filter{{}, {PID: 41}, {Service: "web"}}[rng.Intn(3)]
-		sameJSON(t, "functions", Functions(past, span, f, nil, 0), Functions(live, span, f, nil, 0))
+		sameJSON(t, "functions", Functions(past, span, Pick{Filter: f}, 0), Functions(live, span, Pick{Filter: f}, 0))
 		sameJSON(t, "processes", Processes(past, span, f, 0), Processes(live, span, f, 0))
 		sameJSON(t, "services", Services(past, span, f, 0), Services(live, span, f, 0))
 		sameJSON(t, "flame", Flame(past, span, f), Flame(live, span, f))
@@ -234,7 +234,7 @@ func TestHistoryFromBeforeSampleCount(t *testing.T) {
 		t.Fatal(err)
 	}
 	live := scriptedRun(6)
-	got, want := Functions(append(past, live[5]), span, api.Filter{}, nil, 0), Functions(live, span, api.Filter{}, nil, 0)
+	got, want := Functions(append(past, live[5]), span, Pick{}, 0), Functions(live, span, Pick{}, 0)
 	if len(past) != 5 || got.Window.Samples != 0 || want.Window.Samples == 0 {
 		t.Fatalf("%d intervals, %d samples, the live answer has %d", len(past), got.Window.Samples, want.Window.Samples)
 	}
@@ -284,7 +284,7 @@ func TestHistoryMinutes(t *testing.T) {
 		t.Fatalf("%d minutes, %d unreadable", len(minutes), unreadable)
 	}
 	m := minutes[0]
-	want := Functions(scriptedRun(60), Last(time.Hour), api.Filter{}, nil, 0)
+	want := Functions(scriptedRun(60), Last(time.Hour), Pick{}, 0)
 	if !m.From.Equal(at(0)) || !m.To.Equal(at(60)) || m.Seconds != 60 || !near(m.PackageJ, want.Window.PackageJ) || !near(m.ActiveJ, want.Window.ActiveJ) || !near(m.PeakWatts, 70) {
 		t.Errorf("summary %+v, want %+v", m, want.Window)
 	}
@@ -554,7 +554,7 @@ func TestFromTo(t *testing.T) {
 		span := Span{From: at(tc[0]), To: at(tc[1])}
 		var functions api.FunctionsResponse
 		get(t, srv, api.PathFunctions+query(tc[0], tc[1])+"&n=0", 200, &functions)
-		want := Functions(live, span, api.Filter{}, nil, 0)
+		want := Functions(live, span, Pick{}, 0)
 		want.Window.Node = info.Node
 		sameJSON(t, "functions", functions, want)
 		if functions.Window.Seconds != tc[1]-tc[0] || functions.Window.Intervals == 0 {

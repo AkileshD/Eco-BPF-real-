@@ -11,7 +11,7 @@
   pages.function = {
     nav: "now",
     load: async function (ask, v) {
-      const q = v.filter + "&n=0&function=" + enc(v.route.fn || "");
+      const q = v.filter + "&by=program&n=0&function=" + enc(v.route.fn || "");
       const all = await Promise.all([ask("/functions?" + v.window + q), ask("/flame?" + v.window + v.filter), ask("/flow?" + v.window), v.past ? null : ask("/functions?window=5m&points=300" + q)]);
       const win = all[0].window, seconds = F.secondsOf(win), rows = all[0].functions, flow = F.read(all[2]), c = all[3] && all[3].window.curve;
       return {
@@ -139,9 +139,9 @@
     if (d.pm > 0) {
       rows.push({ q: "How sure is that?", a: W.between(d.w, d.pm) + ", from " + W.count(d.samples, "sample") + (d.pm > 0.2 * d.w ? ". A longer time makes it surer" : ""), href: v.link("sure") });
     }
-    const pids = Array.from(new Set(d.rows.map(by("pid")))), files = Array.from(new Set(d.rows.map(by("module")).filter(Boolean)));
+    const many = F.sum(d.rows, by("processes")), files = Array.from(new Set(d.rows.map(by("module")).filter(Boolean)));
     rows.push({ q: "In numbers", a: L.fmtJ(d.w * d.seconds) + " in " + W.span(1000 * d.seconds) + ", " + L.fmtJ(d.self * d.seconds) + " of it burned in the function itself. " + L.fmtWeight(F.sum(d.rows, by("total_weight")), d.event) + ". " +
-      (files.length ? files.join(", ") + ", " : "") + (pids.length > 3 ? pids.length + " processes" : pids.length > 1 ? "processes " + pids.join(", ") : "process " + pids[0]) + "." });
+      (files.length ? files.join(", ") + ", " : "") + (many > 1 ? many + " processes" : "process " + d.rows[0].pid) + "." });
     rows.push({ q: "Where it is in the stacks", a: "Every place where it is called", href: v.link("stacks", { q: d.name, fn: null }) });
     return rows;
   }
@@ -154,9 +154,9 @@
     load: async function (ask, v) {
       const m = v.memory, win = v.past ? v.window : "window=" + (m.window || "10s");
       const again = !m.lines || Date.now() - m.linesAt > 5000 || m.linesFor !== v.filter;
-      const all = await Promise.all([ask("/functions?n=0&" + win + v.filter), ask("/processes?" + win), again && !v.past ? ask("/functions?window=5m&points=60&n=120" + v.filter) : null]);
+      const all = await Promise.all([ask("/functions?by=program&n=0&" + win + v.filter), ask("/processes?" + win), again && !v.past ? ask("/functions?by=program&window=5m&points=60&n=120" + v.filter) : null]);
       if (all[2]) Object.assign(m, { lines: linesOf(all[2]), linesAt: Date.now(), linesFor: v.filter });
-      return { rows: rowsOf(all[0].functions, F.secondsOf(all[0].window)), programs: all[1].processes, active: all[0].window.shown_j / F.secondsOf(all[0].window), lines: v.past ? new Map() : m.lines };
+      return { rows: rowsOf(all[0]), programs: all[1].processes, active: all[0].window.shown_j / F.secondsOf(all[0].window), lines: v.past ? new Map() : m.lines };
     },
     draw: function (d, v) {
       const m = v.memory, sort = m.sort || "self", q = m.q === undefined ? v.route.q || "" : m.q;
@@ -200,31 +200,17 @@
     return "M0 24L" + line.map(function (x, i) { return (i / n * w).toFixed(1) + " " + (24 - 22 * x / max).toFixed(1); }).join("L") + "L" + w + " 24z";
   };
 
-  // rowsOf adds up the processes of a program: one row per function and program, in watts.
-  function rowsOf(functions, seconds) {
-    const all = new Map();
-    for (const f of functions) {
-      const key = f.function + "|" + f.module + "|" + f.comm + "|" + f.service;
-      let r = all.get(key);
-      if (!r) all.set(key, r = { key: key, name: f.function, module: f.module, comm: f.comm, service: f.service, program: f.comm, self: 0, total: 0, selfPm: f.self_margin_j / seconds, totalPm: f.total_margin_j / seconds });
-      else {
-        r.selfPm = F.both(r.selfPm, f.self_margin_j / seconds);
-        r.totalPm = F.both(r.totalPm, f.total_margin_j / seconds);
-      }
-      r.self += f.self_j / seconds;
-      r.total += f.total_j / seconds;
-    }
-    return Array.from(all.values());
+  const keyOf = function (f) { return f.function + "|" + f.comm + "|" + f.service; };
+
+  // rowsOf is the table in watts: one row for a function of a program.
+  function rowsOf(answer) {
+    const s = F.secondsOf(answer.window);
+    return answer.functions.map(function (f) {
+      return { key: keyOf(f), name: f.function, module: f.module, comm: f.comm, service: f.service, program: f.comm, self: f.self_j / s, total: f.total_j / s, selfPm: f.self_margin_j / s, totalPm: f.total_margin_j / s };
+    });
   }
 
-  function linesOf(answer) {
-    const all = new Map();
-    for (const f of answer.functions) {
-      const key = f.function + "|" + f.module + "|" + f.comm + "|" + f.service, old = all.get(key);
-      all.set(key, old ? old.map(function (x, i) { return x + f.self_curve[i]; }) : f.self_curve);
-    }
-    return all;
-  }
+  function linesOf(answer) { return new Map(answer.functions.map(function (f) { return [keyOf(f), f.self_curve]; })); }
 
   // --- Stacks ---
 

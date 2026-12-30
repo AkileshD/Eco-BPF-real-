@@ -56,6 +56,7 @@ type energyOptions struct {
 	pid       uint32
 	comm      string
 	sort      string // sortSelf or sortTotal
+	by        string // byProcess or byProgram
 	endpoints bool
 	kernel    bool
 }
@@ -72,15 +73,15 @@ func runEnergy(args []string, stdout, stderr io.Writer) int {
 	fl.IntVar(&o.n, "n", 10, "rows to show per interval")
 	pid := fl.Int("pid", 0, "only show this process (pid = TGID); 0 = all")
 	fl.StringVar(&o.comm, "comm", "", "only show processes with this command name (as in /proc/<pid>/comm)")
-	sortVar(fl, &o.sort)
+	rowVars(fl, &o.sort, &o.by)
 	fl.BoolVar(&o.endpoints, "endpoints", false, "instead of functions: the request handlers of Go web servers, gRPC methods and Caddy's modules")
 	fl.BoolVar(&o.kernel, "kernel-detail", false, "name the kernel's functions (from /proc/kallsyms) and not only their sum, [kernel]")
 	if !parseFlags(fl, args, stderr, func() error {
-		if err := checkSort(o.sort); err != nil {
+		if err := checkRows(o.sort, o.by); err != nil {
 			return err
 		}
-		if o.endpoints && o.sort != sortSelf {
-			return errors.New("-endpoints does not take -sort: a request handler counts with all that it calls")
+		if o.endpoints && (o.sort != sortSelf || o.by != byProcess) {
+			return errors.New("-endpoints does not take -sort or -by: a request handler counts with all that it calls, for each process")
 		}
 		if o.endpoints && o.kernel {
 			return errors.New("-endpoints does not take -kernel-detail: it lists no functions")
@@ -123,7 +124,7 @@ func runEnergy(args []string, stdout, stderr io.Writer) int {
 			p.source, p.idleWatts, p.idleSource, p.s.Event(), o.freq, len(p.s.CPUs()), o.sf.interval)
 		fmt.Fprintln(stdout, "# per-function joules are estimates (cycle share of active package energy)")
 	}
-	show := energy.Options{PID: o.pid, Comm: o.comm, N: o.n, ByTotal: o.sort == sortTotal, KernelDetail: o.kernel}
+	show := energy.Options{PID: o.pid, Comm: o.comm, N: o.n, ByTotal: o.sort == sortTotal, KernelDetail: o.kernel, ByProgram: o.by == byProgram}
 	if !o.json {
 		show.N = 0 // all: printEnergy cuts the list, and unnamed has to see the rest
 	}
@@ -307,7 +308,7 @@ func printEnergy(w io.Writer, iv energyInterval, o energyOptions) {
 		return
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "rank\t  self J\t      ±\t total J\t      ±\t self%\tfunction\tmodule\tpid/comm")
+	fmt.Fprintln(tw, "rank\t  self J\t      ±\t total J\t      ±\t self%\tfunction\tmodule\t"+whoseHead(o.by))
 	for _, r := range iv.Rows[:min(o.n, len(iv.Rows))] {
 		mod := r.Module
 		if strings.HasPrefix(mod, "/") {
@@ -316,8 +317,8 @@ func printEnergy(w io.Writer, iv energyInterval, o energyOptions) {
 		if mod == "" {
 			mod = "-"
 		}
-		fmt.Fprintf(tw, "%4d\t%8.4f\t%7.4f\t%8.4f\t%7.4f\t%5.1f%%\t%s\t%s\t%d/%s\n",
-			r.Rank, r.SelfJ, r.SelfMarginJ, r.TotalJ, r.TotalMarginJ, r.SelfPct, r.Function, mod, r.PID, r.Comm)
+		fmt.Fprintf(tw, "%4d\t%8.4f\t%7.4f\t%8.4f\t%7.4f\t%5.1f%%\t%s\t%s\t%s\n",
+			r.Rank, r.SelfJ, r.SelfMarginJ, r.TotalJ, r.TotalMarginJ, r.SelfPct, r.Function, mod, whose(o.by, r.PID, r.Comm, r.Processes))
 	}
 	tw.Flush()
 }
