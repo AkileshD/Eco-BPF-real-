@@ -36,11 +36,16 @@ def power(*ws, start=0.0, step=1.0, source="package-0"):
     return out
 
 
-def raw(event, intervals, cpus=4):
+# The warnings about samples without a stack, which every busy machine has a few of.
+LOST = ("warn: 3 stacks were gone from the stack table when read; those samples count as [unknown] (shown once)\n"
+        "warn: 14 stack-table collisions (stack_errors); those samples lost a stack (shown once)\n")
+
+
+def raw(event, intervals, cpus=4, lost=0):
     """top -raw output: intervals = [(samples_per_cpu, idle_per_cpu, weight_per_sample, dropped)]"""
     out = "# event %s @ 99 Hz on %d CPUs, interval 1s\n" % (event, cpus)
     for s, i, w, d in intervals:
-        out += "\n12:00:00  samples %d  idle %d  dropped %d  stack-errors 0  missing-stacks 0  keys 50\n" % (s * cpus, i * cpus, d)
+        out += "\n12:00:00  samples %d  idle %d  dropped %d  stack-errors %d  missing-stacks 1  keys 50\n" % (s * cpus, i * cpus, d, lost)
         out += "%5s %9s %7s %8s %16s\n" % ("cpu", "samples", "idle", "dropped", "weight")
         for c in range(cpus):
             out += "%5d %9d %7d %8d %16d\n" % (c, s, i, d, s * w)
@@ -118,6 +123,12 @@ class CheckTest(unittest.TestCase):
         self.assertResult(vc.cmd_sampler(dropped, idle, clock, cyc, "1"), "FAIL", "dropped")
         slow = self.f.put("slow.txt", raw("cycles", [(99, 0, 3, 0)] * 2 + [(40, 0, 3, 0)] * 3))
         self.assertResult(vc.cmd_sampler(slow, idle, clock, cyc, "0"), "FAIL", "below ~99")
+        few = self.f.put("few.txt", LOST + raw("cycles", [(99, 0, 3, 0)] * 5, lost=3))
+        self.assertResult(vc.cmd_sampler(few, idle, clock, cyc, "0"), "PASS", "1.0% of the samples lost their stack (stack-errors 15, missing-stacks 5)")
+        many = self.f.put("many.txt", LOST + raw("cycles", [(99, 0, 3, 0)] * 5, lost=39))
+        self.assertResult(vc.cmd_sampler(many, idle, clock, cyc, "0"), "CHECK", "10.1% of the samples lost their stack")
+        other = self.f.put("other.txt", LOST + "warn: the counters of some CPUs had stopped\n" + raw("cycles", [(99, 0, 3, 0)] * 5))
+        self.assertResult(vc.cmd_sampler(other, idle, clock, cyc, "0"), "FAIL", "1 warn lines, e.g. warn: the counters")
 
     def test_top(self):
         def line(hot, warm):
@@ -145,6 +156,25 @@ class CheckTest(unittest.TestCase):
         noidle = self.f.put("n.json", "\n".join(energy_line(7.0, 3.0, idle_w=0) for _ in range(5)))
         self.assertResult(vc.cmd_energy(noidle, err), "FAIL", "no calibration")
 
+    def test_serve(self):
+        def run(log="", hot=7.0, unattributed=0.0):
+            rows = [{"function": "main.hot", "self_j": hot, "comm": "busyloop"}, {"function": "main.warm", "self_j": 10 - hot, "comm": "busyloop"}]
+            files = {
+                "health.json": {"status": "ok", "event": "cycles", "idle_source": "/home/v/.config/ecobpf/calibration.json"},
+                "functions-busyloop.json": {"window": {"intervals": 10}, "functions": rows},
+                "flame-busyloop.json": {"stacks": [{"frames": ["main.main", "main.hot"]}]},
+                "functions-all.json": {"window": {"intervals": 10, "invariant_ok": True, "active_j": 10.0, "package_j": 60.0,
+                                                  "unattributed_j": unattributed}, "functions": rows}}
+            for name, data in files.items():
+                self.f.put("v8-" + name, json.dumps(data))
+            self.f.put("v8-serve.txt", log)
+            return vc.cmd_serve(self.f.dir)
+        self.assertResult(run(), "PASS", "hot share 70.0%")
+        self.assertResult(run(LOST), "PASS", "10 intervals")
+        self.assertResult(run(LOST + "warn: energy read failed\n"), "FAIL", "1 warn lines in serve output, e.g. warn: energy")
+        self.assertResult(run(hot=5.0), "FAIL", "busyloop hot share 0.5")
+        self.assertResult(run(unattributed=1.0), "FAIL", "window sum 11.0000 J vs active 10.0 J")
+
     def test_frames(self):
         rows = [{"function": f, "self_j": 1.0, "total_j": 2.0, "module": "/home/v/ecobpf/bin/oncampus"} for f in (
             "github.com/AkileshD/Eco-BPF-real-/demo/app/report.buildRowByRow",
@@ -157,17 +187,19 @@ class CheckTest(unittest.TestCase):
         self.assertResult(vc.cmd_frames(unk), "FAIL", "symbolizer bug")
 
     def test_race(self):
-        def status(winner, j_a=2.0, j_b=0.5, energy=True, kind_b="efficient", saving=75):
+        def status(winner, j_a=2.0, j_b=0.5, energy=True, kind_b="efficient", saving=75, at_most=False):
             ph = [{"variant": {"name": "naive", "label": "Naive", "kind": "baseline"}, "requests": 900, "have_energy": energy,
                    "j_per_request": j_a, "ms_per_request": 3.6, "note": ""},
                   {"variant": {"name": "optimized", "label": "Optimized", "kind": kind_b}, "requests": 1500,
-                   "have_energy": energy, "j_per_request": j_b, "ms_per_request": 0.1, "note": ""}]
+                   "have_energy": energy, "j_per_request": j_b, "at_most": at_most, "ms_per_request": 0.1, "note": ""}]
             return self.f.put("s.json", json.dumps({"compare": {"running": False, "last": {
                 "slot": "search", "phases": ph, "winner": winner, "saving_pct": saving}}}))
         self.assertResult(vc.cmd_race(status("Optimized"), "search", "-", "optimized"), "PASS", "winner Optimized by 75%")
         self.assertResult(vc.cmd_race(status("Naive"), "search", "-", "optimized"), "FAIL", "winner Naive")
         self.assertResult(vc.cmd_race(status("Naive", saving=5), "search", "-", "optimized"), "CHECK", "too close to say")
         self.assertResult(vc.cmd_race(status("", energy=False), "search", "-", "optimized"), "FAIL", "has no energy")
+        self.assertResult(vc.cmd_race(status("Optimized", at_most=True), "search", "-", "optimized"), "PASS", "optimized 1500 req, under 0.5 J/req")
+        self.assertResult(vc.cmd_race(status("", at_most=True), "search", "-", "optimized"), "CHECK", "too few samples")
         self.assertResult(vc.cmd_race(status("Naive", kind_b="redundant"), "search", "redundant", "-"), "PASS", "winner Naive")
         self.assertResult(vc.cmd_race(status("Optimized"), "report", "-", "batched"), "FAIL", "no finished race for report")
 
@@ -195,9 +227,11 @@ class CheckTest(unittest.TestCase):
                {"endpoint": "web.(*Server).login", "energy_j": 2.0, "pct": 20}]
         good = self.f.put("e.json", json.dumps({"window": {"shown_j": 10.0}, "endpoints": eps, "other_j": 1.0, "note": "n"}))
         self.assertResult(vc.cmd_endpoints(good, r, u), "PASS", "other 10.0%")
-        junk = self.f.put("j.json", json.dumps({"window": {"shown_j": 11.0}, "endpoints": eps + [
-            {"endpoint": "web.(*Server).requireLogin.func1", "energy_j": 1.0}], "other_j": 1.0}))
-        self.assertResult(vc.cmd_endpoints(junk, r, u), "FAIL", "middleware")
+        def closure(joules):
+            return self.f.put("j.json", json.dumps({"window": {"shown_j": 10 + joules}, "endpoints": eps + [
+                {"endpoint": "web.(*Server).requireLogin.func1", "energy_j": joules, "pct": 100 * joules / (10 + joules)}], "other_j": 1.0}))
+        self.assertResult(vc.cmd_endpoints(closure(1.0), r, u), "FAIL", "middleware")
+        self.assertResult(vc.cmd_endpoints(closure(0.1), r, u), "PASS", "requireLogin.func1 1.0%")
         off = self.f.put("o.json", json.dumps({"window": {"shown_j": 20.0}, "endpoints": eps, "other_j": 1.0}))
         self.assertResult(vc.cmd_endpoints(off, r, u), "FAIL", "!= shown")
         nocyc = self.f.put("nc.txt", GOOD_DOCTOR.replace("OK       cycles", "WARN     cycles"))
@@ -337,6 +371,30 @@ class CheckTest(unittest.TestCase):
         self.assertResult(run(seconds=12), "FAIL", "only 12 intervals")
         self.assertResult(run(ok=False), "FAIL", "the sums differ")
 
+    def test_limits(self):
+        def run(watts=10.8, mhz=1400, heat=58, limit="45.00", enabled=1, throttled=3, highest=4400000, no_turbo=0, busy=99.6, seconds=75, early=11):
+            head = "Busy%\tBzy_MHz\tPkgTmp\tPkgWatt\n0.50\t900\t45\t3.70\n"
+            self.f.put("v38-turbostat.txt", head + "99.50\t2900\t60\t%.2f\n" % early * 6 + "%.2f\t%d\t%d\t%.2f\n" % (busy, mhz, heat, watts) * (seconds - 7))
+            for name, times in (("before", 3), ("load", throttled)):
+                self.f.put("v38-%s.txt" % name, "== clock speeds and power limits\n" + "".join(
+                    "cpu%d: 1400000 400000 %d 4400000 intel_pstate powersave balance_power\n" % (c, highest) for c in range(2)) +
+                    "no_turbo: %d\nmax_perf_pct: 100\n" % no_turbo +
+                    "power limit intel-rapl-mmio:0 (package-0) long_term: %s W over 27.98 s, rated 45.00 W, enabled %d\n" % (limit, enabled) +
+                    "power limit intel-rapl:0 (package-0) long_term: 45.00 W over 27.98 s, rated - W, enabled 1\n"
+                    "throttled (core): 0 times, 0 ms\nthrottled (package): %d times, 12 ms\ntemperature x86_pkg_temp: 58 °C\n" % times)
+            return vc.cmd_limits(self.f.dir)
+        self.assertResult(run(limit="11.00"), "CHECK", "likely cause: the power limit long_term of intel-rapl-mmio:0 is 11.0 W")
+        self.assertResult(run(), "CHECK", "stays far below the 4400 MHz that the CPU can do, and no limit that Linux shows says why")
+        self.assertResult(run(early=35), "CHECK", "10.8 W and 1400 MHz at 58 °C after a minute, 35.0 W and 2900 MHz in the first seconds; the CPU is rated for 45 W")
+        self.assertResult(run(early=60, watts=33, mhz=3300), "CHECK", "the watts fall under load, and no limit that Linux shows says why")
+        self.assertResult(run(limit="11.00", enabled=0), "CHECK", "no limit that Linux shows")
+        self.assertResult(run(throttled=20, heat=97), "CHECK", "it was too hot and slowed down 17 times (package)")
+        self.assertResult(run(highest=1400000, no_turbo=1), "CHECK", "the settings hold the clock down: no_turbo is 1, scaling_max_freq is 1400 MHz")
+        self.assertResult(run(watts=33, mhz=3300), "PASS", "nothing holds it down")
+        self.assertResult(run(watts=44.8, mhz=3300), "CHECK", "the power limit long_term of intel-rapl:0 is 45.0 W")
+        self.assertResult(run(busy=40), "FAIL", "the CPUs were only 40% busy")
+        self.assertResult(run(seconds=20), "FAIL", "turbostat has no numbers")
+
     def test_todo(self):
         def run(missing=(), kernel_part_is_older=True, **runs):
             for name, rows in runs.items():
@@ -371,7 +429,7 @@ class CheckTest(unittest.TestCase):
         done = {"V3": ("PASS", ""), "V5": ("CHECK", ""), "V6": ("FAIL", "")}
         self.assertTrue(vc.there("V3 V5 first", done) and not vc.there("V3 V6 first", done) and not vc.there("V3 V9 first", done))
 
-    def paper(self, runs=2, hot=70, event="cycles", watts=20.0, redundant=0.4, ok=True, other=2.0, stress=990, agent=1.0, without=()):
+    def paper(self, runs=2, hot=70, event="cycles", watts=20.0, redundant=0.4, ok=True, other=2.0, stress=990, agent=1.0, at_most=False, warmer=0, without=()):
         """A results folder for V16 as a good run leaves it, or with something odd in it."""
         with tempfile.TemporaryDirectory() as d:
             def put(name, text):
@@ -381,7 +439,7 @@ class CheckTest(unittest.TestCase):
                         f.write(text)
             put("v16-p0-platform.txt", "CPU(s):                 12\nModel name:             12th Gen Intel(R) Core(TM) i5-12450H\nThread(s) per core:     2\nCore(s) per socket:     8\nkernel 6.8.0-45-generic\ngovernor powersave\n")
             put("v16-p0-doctor.txt", GOOD_DOCTOR)
-            put("v16-p0-calibration.json", json.dumps({"idle_watts": 3.6}))
+            put("v16-p0-calibration.json", json.dumps({"version": 1, "watts": 3.6, "samples": 30, "source": "package-0"}))
             for i in range(1, runs + 1):
                 line = json.loads(energy_line(hot / 10 + i / 100, 10 - hot / 10 - i / 100))
                 put("v16-p1-%d.json" % i, json.dumps(dict(line, event=event)) + "\n")
@@ -393,10 +451,14 @@ class CheckTest(unittest.TestCase):
                 put("v16-p2-%s.json" % cpus, "\n".join([json.dumps(iv)] * 60))
                 put("v16-p2-%s-err.txt" % cpus, "")
                 put("v16-p2-%s-turbostat.txt" % cpus, "Busy%\tBzy_MHz\tPkgTmp\tPkgWatt\n" + "50.1\t3400\t71\t20.10\n" * 60)
-            def race(slot, a, b, kind, j_a, j_b):
-                phase = lambda name, k, j, ms: {"variant": {"name": name, "kind": k}, "have_energy": True, "j_per_request": j, "ms_per_request": ms}
-                return json.dumps({"compare": {"last": {"slot": slot, "phases": [phase(a, "baseline", j_a, 4.0), phase(b, kind, j_b, 5.0)]}}})
-            put("v16-p3-races.jsonl", "\n".join([race("login", "standard", "everycore", "redundant", 0.2, redundant), race("search", "naive", "optimized", "efficient", 0.3, 0.003)] * runs))
+            def race(swapped, slot, a, b, kind, j_a, j_b):
+                phase = lambda name, k, j, ms: {"variant": {"name": name, "kind": k}, "have_energy": True, "j_per_request": j, "ms_per_request": ms, "at_most": at_most and k == "efficient"}
+                phases = [phase(a, "baseline", j_a, 4.0), phase(b, kind, j_b, 5.0)]
+                for p in phases[:1] if swapped else phases[1:]:  # the one that runs second
+                    p["j_per_request"] *= 1 + warmer
+                return json.dumps({"compare": {"last": {"slot": slot, "phases": phases[::-1] if swapped else phases}}})
+            put("v16-p3-races.jsonl", "\n".join(race(i % 2, *pair) for i in range(runs) for pair in (
+                ("login", "standard", "everycore", "redundant", 0.2, redundant), ("search", "naive", "optimized", "efficient", 0.3, 0.003))))
             for hz in (0, 49, 99, 199, 499):
                 for i in range(1, runs + 1):
                     put("v16-p4/stress-%d-%d.txt" % (hz, i), "stress-ng: info:  [7] cpu    30000   30.00   359.00   0.10   %.2f   83.5\n" % (stress if hz else 1000))
@@ -426,6 +488,12 @@ class CheckTest(unittest.TestCase):
             ({"without": ("cpu-99-1",)}, "FAIL", "CPU time is not known at 99 Hz in round 1"), ({"without": ("calibration",)}, "FAIL", "no idle watts"),
         ):
             self.assertResult(self.paper(**change)[0], result, why)
+        verdict, table = self.paper(warmer=0.1)
+        self.assertResult(verdict, "PASS")
+        self.assertIn("Running second instead of first changed what a version needs by +10% (the middle one of 4 versions)", table)
+        verdict, table = self.paper(at_most=True)
+        self.assertResult(verdict, "PASS", "won 0 of 2 races")
+        self.assertIn("naive       / optimized   300.00 ± 0.00 / 0.00 ± 0.00 mJ   4.000 ± 0.000 / 5.000 ± 0.000 ms   100.0 ± 0.0 %   (2 races, 2 times too cheap to be seen)", table)
         verdict, table = self.paper(without=("p2", "p3", "p5", "v16-p4"))
         self.assertResult(verdict, "PASS", "P1 main.hot")
         self.assertIn("P4 has not run here", table)

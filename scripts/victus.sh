@@ -25,6 +25,7 @@
 #   sudo scripts/victus.sh V35         # the X-ray of a search: before and after its answer (~2 min)
 #   sudo scripts/victus.sh V36         # programs that end within a moment: do they have names (under a minute)
 #   sudo scripts/victus.sh V37         # the laptop sleeps for 10 s: does every CPU count again after it (~1 min; the screen goes dark)
+#   sudo scripts/victus.sh V38         # why the CPU draws the watts it draws at full load (~1.5 min; needs turbostat)
 #   sudo scripts/victus.sh V2 V4       # any subset, in the order given
 #
 # Every command's output goes to victus/results/<UTC time>-<commit>/, plus summary.md:
@@ -397,7 +398,7 @@ V16() {
 }
 
 v16_P0() { # the machine, and the idle watts for all parts below
-	{ lscpu; echo "kernel $(uname -r)"; echo "governor $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor)"; } >"$OUT/v16-p0-platform.txt" 2>&1
+	{ lscpu; echo "kernel $(uname -r)"; echo "governor $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor || echo unknown)"; } >"$OUT/v16-p0-platform.txt" 2>&1
 	bin/ecobpf doctor >"$OUT/v16-p0-doctor.txt" 2>&1
 	sleep 15
 	bin/ecobpf calibrate ${IDLE_MW[@]+"${IDLE_MW[@]}"} >"$OUT/v16-p0-calibration.json" 2>"$OUT/v16-p0-calibrate.txt"
@@ -432,7 +433,7 @@ v16_P2() { # do the sums hold, and does turbostat read the same watts: with half
 }
 
 v16_P3() { # the races: eight pairs, one after the other, and then all of them again
-	local i spec
+	local i spec first second
 	serve_up v16-p3-serve.txt
 	oncampus_up v16-p3-oncampus.txt
 	sleep 5
@@ -442,9 +443,11 @@ v16_P3() { # the races: eight pairs, one after the other, and then all of them a
 			"search naive allcores search" "attendance standard recount attendance" "report batched rebuildall report" \
 			"search naive optimized search" "report rowbyrow batched report"; do
 			set -- $spec
+			first=$2 second=$3 # the CPU is warmer for the second one, so every other round swaps them
+			[ $((i % 2)) = 0 ] && first=$3 second=$2
 			{
 				post traffic "{\"action\":\"start\",\"users\":8,\"rate\":40,\"mix\":{\"$4\":4,\"notices\":1}}"
-				race "$1" "$2" "$3"
+				race "$1" "$first" "$second"
 			} >>"$OUT/v16-p3-api.txt" 2>&1
 			curl -s "$U/staff-room/status.json" | tr -d '\n' >>"$OUT/v16-p3-races.jsonl"
 			echo >>"$OUT/v16-p3-races.jsonl"
@@ -477,6 +480,7 @@ v16_P4() { # what the agent costs others, and itself, at four sampling rates and
 	mkdir -p "$OUT/$dir"
 	oncampus_up "$dir/oncampus.txt"
 	sleep 3
+	bin/loadgen -duration 30s -rate 0 >"$OUT/$dir/warm-up.txt" 2>&1 # the first run is slower, and it is one without the agent
 	for round in $(seq "$1"); do
 		for place in 0 1 2 3 4; do
 			hz=${rates[$(((round - 1 + place) % 5))]}
@@ -967,6 +971,24 @@ V20() { # ghost joules, the candidates: On Campus with its normal versions, then
 	rm -f "$JAR"
 	record V20 "$($CHECK ghosts "$OUT")"
 }
+V38() { # what holds the watts down at full load (PLAN.md, S15 notes)? It collects the clues and names the likely cause
+	local busy watts
+	if ! turbostat --version >/dev/null 2>&1; then
+		record V38 "$(printf 'FAIL\tneeds turbostat: sudo apt install linux-tools-%s linux-tools-common' "$(uname -r)")"
+		return
+	fi
+	scripts/doctor.sh limits >"$OUT/v38-before.txt" 2>&1
+	timeout -k 5 20 turbostat --interval 1 --num_iterations 1 >"$OUT/v38-turbostat-all.txt" 2>&1 # it begins with the limits in the CPU's registers
+	start_bg v38-turbostat.txt turbostat --quiet --Summary --show PkgWatt,Busy%,Bzy_MHz,PkgTmp --interval 1 --num_iterations 75
+	watts=$LAST
+	load_cpus 80 v38-stress.txt # longer than the time that a power limit looks back, which is often 28 s
+	busy=$LAST
+	sleep 60
+	scripts/doctor.sh limits >"$OUT/v38-load.txt" 2>&1
+	wait "$watts"
+	stop "$busy"
+	record V38 "$($CHECK limits "$OUT")"
+}
 # ---- "what if": V21 predicts, V22 races ----
 
 # slot:from:to:action:requests per second. "from" is the version that uses more. At these
@@ -1042,7 +1064,7 @@ V22() { # the check: the same pairs at the same request rate, and what RAPL show
 }
 # ---- run ----
 for t in $TASKS; do
-	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12, V16 to V27, V29 to V32, V35 to V37; V28 is done by hand)"
+	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12, V16 to V27, V29 to V32, V35 to V38; V28 is done by hand)"
 done
 BEGAN=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 summary() {
@@ -1051,7 +1073,7 @@ summary() {
 	echo
 	echo "Conditions (scripts/doctor.sh context):"
 	echo '```'
-	sed -n '/^== context/,$p' "$OUT/conditions.txt" | grep -v -E '^(Flags|Vulnerability)'
+	sed -n '/^== context/,/^$/p' "$OUT/conditions.txt" | grep -v -E '^(Flags|Vulnerability|$)' # the limits after it are long
 	echo '```'
 	echo
 	echo "| Task | Result | Key numbers and reasons |"

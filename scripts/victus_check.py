@@ -63,8 +63,14 @@ def span(window):
     return (when(window["to"]) - when(window["from"])).total_seconds()
 
 
+# On every busy machine, a few samples lose their stack: two stacks get the same place in the
+# kernel's table, or a sample comes just when the table is cleared. V4 says how many there are.
+LOST_STACK = re.compile(r"stack-table collisions|gone from the stack table")
+MANY_LOST = 0.05  # of the samples
+
+
 def warns(*paths):
-    return [l for p in paths for l in read(p).splitlines() if l.startswith("warn:")]
+    return [l for p in paths for l in read(p).splitlines() if l.startswith("warn:") and not LOST_STACK.search(l)]
 
 
 class Verdict:
@@ -212,9 +218,10 @@ def cmd_sampler(load_txt, idle_txt, clock_txt, cycles_txt, cycles_rc):
         v.need(drop == 0, "dropped %d samples" % drop)
         se = sum(iv[0]["stack_errors"] for iv in ivs)
         ms = sum(iv[0]["missing"] for iv in ivs)
-        v.note("stack-errors %d, missing-stacks %d" % (se, ms))
-        if se or ms:
-            v.check("stack-errors/missing-stacks > 0: find out why (VICTUS V4)")
+        lost = (se + ms) / max(1, sum(iv[0]["samples"] for iv in ivs))
+        v.note("%.1f%% of the samples lost their stack (stack-errors %d, missing-stacks %d)" % (100 * lost, se, ms))
+        if lost > MANY_LOST:
+            v.check("many samples lost their stack: find out why (VICTUS V4)")
     idle = raw_intervals(idle_txt)
     if idle:
         s = sum(iv[0]["samples"] for iv in idle)
@@ -375,7 +382,7 @@ def cmd_race(status_json, slot, loser_kind_or_name, winner_name):
     for p in phases:
         n = p.get("variant", {})
         v.note("%s %d req, %s J/req, %.3f ms/req" % (n.get("name"), p.get("requests", 0),
-                                                     "%.4g" % p.get("j_per_request", 0) if p.get("have_energy") else "-",
+                                                     ("under " if p.get("at_most") else "") + "%.4g" % p.get("j_per_request", 0) if p.get("have_energy") else "-",
                                                      p.get("ms_per_request", 0)))
         v.need(p.get("have_energy") and p.get("j_per_request", 0) > 0, "%s has no energy (%s)" % (n.get("name"), p.get("note")))
     v.note("winner %s by %.0f%%" % (c.get("winner") or "-", c.get("saving_pct", 0)))
@@ -383,7 +390,9 @@ def cmd_race(status_json, slot, loser_kind_or_name, winner_name):
         want = [p["variant"].get("label") for p in phases if p.get("variant", {}).get("name") == winner_name]
     else:
         want = [p["variant"].get("label") for p in phases if p.get("variant", {}).get("kind") != loser_kind_or_name]
-    if c.get("winner") and c.get("winner") not in want and c.get("saving_pct", 0) < CLOSE:
+    if not c.get("winner") and any(p.get("at_most") for p in phases):
+        v.check("no winner: too few samples hit these versions, so race them with more requests per second")
+    elif c.get("winner") and c.get("winner") not in want and c.get("saving_pct", 0) < CLOSE:
         v.check("winner %s, want %s, but the two are too close to say" % (c.get("winner"), "/".join(want) or winner_name))
     else:
         v.need(c.get("winner") and c.get("winner") in want, "winner %s, want %s" % (c.get("winner") or "none", "/".join(want) or winner_name))
@@ -450,10 +459,12 @@ def cmd_endpoints(endpoints_json, root_doctor, user_doctor):
     tot = sum(e.get("energy_j", 0) for e in eps) + d.get("other_j", 0)
     v.need(near(tot, w.get("shown_j", -1)), "Σ endpoints + other %.4f J != shown %.4f J" % (tot, w.get("shown_j", 0)))
     names = [e.get("endpoint", "") for e in eps]
+    named = {e.get("endpoint", ""): e.get("pct", 0) for e in eps}
     for want in ("web.(*Server).search", "web.(*Server).login"):
         v.need(want in names, "%s missing" % want)
     v.need(any(n in names for n in ("web.(*Server).collegeReport", "web.(*Server).courseReport")), "no report handler")
-    junk = [n for n in names if re.search(r"\.(func|gowrap)\d+|-fm$", n)]
+    # One sample in the login check itself, before it calls a handler, is no fault.
+    junk = [n for n in names if re.search(r"\.(func|gowrap)\d+|-fm$", n) and named[n] > 2]
     v.need(not junk, "middleware or wrapper named as endpoint: %s" % junk)
     v.note("other %.1f%% of On Campus" % (100 * d.get("other_j", 0) / w.get("shown_j", 1) if w.get("shown_j") else 0))
     v.note("top: " + ", ".join("%s %.1f%%" % (e["endpoint"], e.get("pct", 0)) for e in eps[:5]))
@@ -495,7 +506,7 @@ def paper_platform(out, v):
     if not text:
         return ["P0 has not run here."]
     said = dict((k.strip(), x.strip()) for k, x in (l.split(":", 1) for l in text.splitlines() if ":" in l))
-    idle = (load(out + "/v16-p0-calibration.json") or {}).get("idle_watts")
+    idle = (load(out + "/v16-p0-calibration.json") or {}).get("watts")
     v.need(idle, "no idle watts (see v16-p0-calibrate.txt)")
     pmu = doctor_lines(out + "/v16-p0-doctor.txt").get("pmu", ("", "?"))[1]
     last = [l for l in text.splitlines() if l.startswith(("kernel ", "governor "))]
@@ -572,11 +583,17 @@ def paper_power(out, v):
 
 
 def paper_races(out, v):
-    races = {}
+    races, order = {}, {}  # order: the joules of each version when it ran first, and when second
     for status in jsonl(out + "/v16-p3-races.jsonl"):
         c = (status.get("compare") or {}).get("last") or {}
         if len(c.get("phases", [])) == 2:
-            races.setdefault((c["slot"], c["phases"][0]["variant"]["name"], c["phases"][1]["variant"]["name"]), []).append(c)
+            a, b = (p["variant"]["name"] for p in c["phases"])
+            for place, p in enumerate(c["phases"]):
+                order.setdefault((c["slot"], p["variant"]["name"]), ([], []))[place].append(p.get("j_per_request", 0))
+            if (c["slot"], b, a) in races:  # every other round runs them the other way round
+                c["phases"].reverse()
+                a, b = b, a
+            races.setdefault((c["slot"], a, b), []).append(c)
     if not races:
         return ["P3 has not run here."]
     table = ["P3, races of first / second version (Table IV, section VII-C): mJ and ms per request, and how much less the better one needs"]
@@ -586,20 +603,30 @@ def paper_races(out, v):
         v.need(len(ok) == len(runs), "P3: %d of %d races %s against %s have no energy" % (len(runs) - len(ok), len(runs), a, b))
         if not ok:
             continue
-        column = lambda key, i, scale=1: [scale * r["phases"][i][key] for r in ok]
+        # A version that no sample hit in a race counts as 0 there. Only its limit is known, but leaving
+        # the race out would make the mean too high.
+        joules = [[0 if p.get("at_most") else p["j_per_request"] for p in r["phases"]] for r in ok]
+        unseen = sum(p.get("at_most", False) for r in ok for p in r["phases"])
+        column = lambda i: [1000 * j[i] for j in joules]
+        ms = lambda i: [r["phases"][i]["ms_per_request"] for r in ok]
         redundant = [ok[0]["phases"][i]["variant"].get("kind") == "redundant" for i in (0, 1)]
         good, bad = (0, 1) if redundant[1] else (1, 0)  # of the other pairs, the second one is the better one
-        saving = [100 * (1 - r["phases"][good]["j_per_request"] / r["phases"][bad]["j_per_request"]) for r in ok]
-        change = [100 * (r["phases"][bad]["ms_per_request"] / r["phases"][good]["ms_per_request"] - 1) for r in ok if r["phases"][good]["ms_per_request"]]
-        table.append("  %-10s %-11s / %-11s %s / %s mJ   %s / %s ms   %s %%   (%d races)" % (
-            slot, a, b, mean_sd(column("j_per_request", 0, 1000)), mean_sd(column("j_per_request", 1, 1000)),
-            mean_sd(column("ms_per_request", 0), 3), mean_sd(column("ms_per_request", 1), 3), mean_sd(saving, 1), len(ok)))
+        saving = [100 * (1 - j[good] / j[bad]) for j in joules if j[bad]]
+        if not v.need(saving, "P3: %s against %s was never seen by a sample" % (a, b)):
+            continue
+        change = [100 * (y / x - 1) for x, y in zip(ms(good), ms(bad)) if x]
+        table.append("  %-10s %-11s / %-11s %s / %s mJ   %s / %s ms   %s %%   (%d races%s)" % (
+            slot, a, b, mean_sd(column(0)), mean_sd(column(1)), mean_sd(ms(0), 3), mean_sd(ms(1), 3), mean_sd(saving, 1),
+            len(ok), ", %d times too cheap to be seen" % unseen if unseen else ""))
         if any(redundant):
             lost += sum(s <= 0 for s in saving)
             savings.append(statistics.mean(saving))
             slower += [statistics.mean(change)] if change else []
         if statistics.mean(saving) <= (statistics.stdev(saving) if len(saving) > 1 else 0):
             v.check("P3: %s against %s has no clear winner" % (a, b))
+    moved = [100 * (statistics.mean(second) / statistics.mean(first) - 1) for first, second in order.values() if second and any(first)]
+    if moved:
+        table.append("  Running second instead of first changed what a version needs by %+.0f%% (the middle one of %d versions)." % (statistics.median(moved), len(moved)))
     if savings:
         table.append("  The normal versions need %.0f to %.0f%% less than the energy-redundant ones, which change the time per request by %+.0f to %+.0f%%." % (
             min(savings), max(savings), min(slower or [0]), max(slower or [0])))
@@ -1376,10 +1403,69 @@ def cmd_slept(out):
 GO_PATH = 'go (run it as: sudo env "PATH=$PATH" scripts/victus.sh todo)'
 BOXES = "Docker or Podman"
 
+# ---- V38: what holds the watts down ----
+
+def limits(path):
+    """What `scripts/doctor.sh limits` said: {"clocks": [(now, highest allowed, highest possible) in MHz],
+    "power": [(zone, name, watts)], "throttled": {core or package: times}, and the single settings by name}."""
+    said = {"clocks": [], "power": [], "throttled": {}}
+    for line in read(path).splitlines():
+        name, _, text = line.partition(": ")
+        words = text.split()
+        if re.match(r"cpu\d+$", name) and len(words) >= 4 and words[3].isdigit():
+            said["clocks"].append(tuple(int(w) // 1000 if w.isdigit() else 0 for w in (words[0], words[2], words[3])))
+        elif name.startswith("power limit"):
+            m = re.match(r"([\d.]+) W .*rated (\S+) W, enabled (\S+)", text)
+            if m and m.group(3) != "0" and float(m.group(1)) > 0:
+                said["power"].append((name.split()[2], name.split()[-1], float(m.group(1))))
+            if m and m.group(2) not in ("-", "0.00"):
+                said["rated"] = float(m.group(2))
+        elif name.startswith("throttled ") and words and words[0].isdigit():
+            said["throttled"][name[len("throttled ("):-1]] = int(words[0])
+        elif words:
+            said[name] = text
+    return said
+
+
+def cmd_limits(out):
+    """The likely reason for the watts at full load. Every finding is a CHECK: the owner decides what to change."""
+    v = Verdict()
+    rows, before, load = turbostat(out + "/v38-turbostat.txt"), limits(out + "/v38-before.txt"), limits(out + "/v38-load.txt")
+    if not v.need(len(rows) >= 60 and "PkgWatt" in rows[0], "turbostat has no numbers (see v38-turbostat.txt)"):
+        return v
+    column = lambda name, part: statistics.mean(r.get(name, 0) for r in part)
+    early, late = rows[2:7], rows[-20:]
+    watts, mhz, heat = (column(n, late) for n in ("PkgWatt", "Bzy_MHz", "PkgTmp"))
+    v.need(column("Busy%", late) > 90, "the CPUs were only %.0f%% busy" % column("Busy%", late))
+    fell = watts < 0.7 * column("PkgWatt", early)
+    v.note("%.1f W and %.0f MHz at %.0f °C after a minute, %.1f W and %.0f MHz in the first seconds" % (watts, mhz, heat, column("PkgWatt", early), column("Bzy_MHz", early)))
+    if load.get("rated"):
+        v.note("the CPU is rated for %.0f W" % load["rated"])
+    allowed = max([c[1] for c in load["clocks"]] or [0])
+    possible = max([c[2] for c in load["clocks"]] or [0])
+    found = ["the power limit %s of %s is %.1f W" % (name, zone, w) for zone, name, w in load["power"] if 0.9 * w <= watts <= 1.1 * w]
+    hotter = ["%d times (%s)" % (n - before["throttled"].get(k, 0), k) for k, n in load["throttled"].items() if n > before["throttled"].get(k, 0)]
+    if hotter:
+        found.append("it was too hot and slowed down %s" % ", ".join(hotter))
+    settings = ["%s is %s" % (k, load[k]) for k, free in (("no_turbo", "0"), ("max_perf_pct", "100"), ("boost", "1")) if load.get(k, free) != free]
+    if allowed < 0.95 * possible:
+        settings.append("scaling_max_freq is %d MHz" % allowed)
+    if settings:
+        found.append("the settings hold the clock down: %s" % ", ".join(settings))
+    if found:
+        v.check("likely cause: %s" % "; ".join(found))
+    elif fell or possible and mhz < 0.6 * possible:
+        v.check("%s, and no limit that Linux shows says why: look at the charger and at the firmware (v38-load.txt, v38-turbostat-all.txt)" % (
+            "the watts fall under load" if fell else "the clock stays far below the %d MHz that the CPU can do" % possible))
+    else:
+        v.note("nothing holds it down")
+    return v
+
+
 # The tasks that need no hands, in the order to run them: minutes, and what each one needs. V37
 # comes last, because the laptop sleeps in it.
 TASKS = [
-    ("V1", 0.2), ("V2", 1), ("V3", 1), ("V4", 0.5), ("V5", 0.5), ("V6", 0.5), ("V7", 1), ("V8", 1), ("V9", 2), ("V11", 0.5), ("V14", 1),
+    ("V1", 0.2), ("V2", 1), ("V3", 1), ("V38", 1.5, "turbostat"), ("V4", 0.5), ("V5", 0.5), ("V6", 0.5), ("V7", 1), ("V8", 1), ("V9", 2), ("V11", 0.5), ("V14", 1),
     ("V12", 6), ("V17", 1, "caddy"), ("V32", 2, "caddy"), ("V35", 2), ("V18", 1.5, "no installed agent"), ("V19", 2), ("V20", 1),
     ("V21", 6), ("V22", 12, "V21's predictions, committed"), ("V23", 1, "redis-server", "postgres"), ("V24", 3, GO_PATH, "bin/ecobpf-lab"),
     ("V25", 1, BOXES), ("V26", 0.5), ("V27", 1, "the image ecobpf:dev"), ("V30", 2), ("V31", 2.5), ("V36", 0.5), ("V29", 17, GO_PATH),
@@ -1480,7 +1566,7 @@ COMMANDS = {
     "predicted": cmd_predicted, "whatif-table": cmd_whatif_table, "whatif": cmd_whatif, "names": cmd_names,
     "lab": cmd_lab, "services": cmd_services, "metrics": cmd_metrics, "blame": cmd_blame, "dashboard": cmd_dashboard, "chance": cmd_chance,
     "requests": cmd_requests, "xray": cmd_xray, "ended": cmd_ended, "slept": cmd_slept, "todo": cmd_todo,
-    "paper": cmd_paper, "paper-table": cmd_paper_table,
+    "paper": cmd_paper, "paper-table": cmd_paper_table, "limits": cmd_limits,
 }
 
 

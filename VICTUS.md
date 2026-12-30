@@ -47,7 +47,7 @@ sudo env "PATH=$PATH" scripts/victus.sh todo
 3. **Then the same command again** (up to 90 minutes). It runs only what is left: what failed, what was missing, V22, which needs V21's predictions committed first, and **V16, every number for the paper**, which waits for the tasks it builds on. V16 needs no typing any more: all its raw data and the table `v16-numbers.txt` are in the folder of the run. A task that ended in CHECK is not repeated; look at its logs once.
 4. **By hand after that:** V28 (it records for 3 days, so start it early), V33, V34, the second half of V30, and steps 1 and 6 of V15. V10 and V13 are obsolete.
 
-S14 and S15 come before all this: `state/mac.md` → "Notes for the Victus". Once everything is recorded, delete this section in a small commit of its own (pull first, push at once).
+S14 and S15 come before all this: `state/mac.md` → "Notes for the Victus". `scripts/victus.sh V38` does the first half of S15 (why full load draws so few watts), and it is part of `todo`. Once everything is recorded, delete this section in a small commit of its own (pull first, push at once).
 
 ---
 
