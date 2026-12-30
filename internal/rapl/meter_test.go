@@ -108,8 +108,8 @@ func TestMeterClockSet(t *testing.T) {
 	}
 	var slept, set time.Duration
 	start := clk.Now()
-	m.asleep = func() time.Duration { return slept }
-	total := time.Duration(0) // how far the clock was set at each time
+	m.asleep, m.prevSlept, m.firstSlept = func() time.Duration { return slept }, 0, 0 // on Linux it has read the real one
+	total := time.Duration(0)                                                         // how far the clock was set at each time
 	at := map[time.Time]time.Duration{start: 0}
 	m.awake = func(from, to time.Time) time.Duration {
 		return to.Sub(from) - (at[to] - at[from])
