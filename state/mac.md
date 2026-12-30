@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: nothing
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S35, the request X-ray: when in a request its energy is used, before its answer or after it. The owner said yes to the change of the data contract on 2026-12-30.
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: none
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/bpf/`, `internal/sampler/`, `internal/gohttp/`, `internal/attrib/`, `internal/export/`, `internal/api/`, `cmd/ecobpf/`, `scripts/victus*`, `CLAUDE.md`, `README.md`, `docs/sampler-proposal.md`
 
 **Next session (Mac):** S35, the X-ray, is the only session on the road that is left for the Mac. It changes the data contract, so it needs the owner's yes first (asked on 2026-12-28; the answer to S27 was "only once tags work", and they do now in the cloud). The owner also decides when to open a first real pull request to try S38. Until then: bugs, and lines from `state/backlog.md`.
 
