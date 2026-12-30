@@ -1,9 +1,9 @@
-// Package tui is `ecobpf tui`: the watts of a machine and the functions behind them, live
-// in a terminal. Like everything outside the agent it only reads the API.
+// Package tui is `ecobpf tui`: the watts of a machine and the functions, services or pages
+// behind them, live in a terminal. Like everything outside the agent it only reads the API.
 //
 // It is written by hand, without a library: every second the whole picture is written again
-// as text. frame.go makes the picture, terminal.go is the terminal, and this file asks the
-// agent and listens to the keyboard.
+// as text. frame.go makes the picture, list.go its three lists, terminal.go is the terminal,
+// and this file asks the agent and listens to the keyboard.
 package tui
 
 import (
@@ -19,6 +19,8 @@ type Source interface {
 	Health(ctx context.Context) (api.HealthResponse, error)
 	Intervals(ctx context.Context, since uint64) (api.IntervalsResponse, error)
 	Functions(ctx context.Context, q api.Query) (api.FunctionsResponse, error)
+	Services(ctx context.Context, q api.Query) (api.ServicesResponse, error)
+	Requests(ctx context.Context, q api.Query) (api.RequestsResponse, error)
 }
 
 // Terminal is what the view needs from a terminal. Screen is a real one.
@@ -47,7 +49,7 @@ type news struct {
 	health    api.HealthResponse
 	again     bool           // the agent was started again: forget the past
 	intervals []api.Interval // what is new since the last time
-	list      api.FunctionsResponse
+	lists     [kinds]list
 }
 
 // asker asks the agent, and remembers how far it has got.
@@ -71,8 +73,23 @@ func (a *asker) ask(ctx context.Context) (n news) {
 	if r, n.err = a.source.Intervals(ctx, since); n.err != nil {
 		return n
 	}
-	if n.list, n.err = a.source.Functions(ctx, a.query); n.err != nil {
+	var f api.FunctionsResponse
+	if f, n.err = a.source.Functions(ctx, a.query); n.err != nil {
 		return n
+	}
+	n.lists[functions] = functionsOf(f)
+	// The other lists may be missing, for example with an older agent.
+	if s, err := a.source.Services(ctx, a.query); err != nil {
+		n.lists[services].note = err.Error()
+	} else {
+		n.lists[services] = servicesOf(s)
+	}
+	if !n.health.Requests {
+		n.lists[pages].note = "This agent can't tell pages apart. Start it with: ecobpf serve -requests"
+	} else if p, err := a.source.Requests(ctx, a.query); err != nil {
+		n.lists[pages].note = err.Error()
+	} else {
+		n.lists[pages] = pagesOf(p)
 	}
 	for i := range r.Intervals {
 		r.Intervals[i].Processes = nil // the biggest part, and not needed
@@ -89,7 +106,7 @@ func Run(ctx context.Context, source Source, o Options, open func() (Terminal, e
 	if o.Every == 0 {
 		o.Every = time.Second
 	}
-	a := asker{source: source, query: api.Query{Window: o.Window, Comm: o.Comm, N: maxFunctions}}
+	a := asker{source: source, query: api.Query{Window: o.Window, Comm: o.Comm, N: maxRows}}
 	first := a.ask(ctx)
 	if first.err != nil {
 		return first.err
@@ -138,6 +155,9 @@ func Run(ctx context.Context, source Source, o Options, open func() (Terminal, e
 			case key == " ":
 				live.paused = !live.paused
 				shown.paused = live.paused
+			default:
+				live.press(key)
+				shown.kind = live.kind
 			}
 		}
 		if !live.paused {

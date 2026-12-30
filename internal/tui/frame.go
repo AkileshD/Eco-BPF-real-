@@ -8,17 +8,16 @@ import (
 	"unicode/utf8"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
-	"github.com/AkileshD/Eco-BPF-real-/internal/owner"
 	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
 )
 
 const (
-	keep         = 300 // intervals to keep for the graph, as many as the agent has
-	maxFunctions = 60  // functions to ask for: more than fit into most windows
-	graphRows    = 4
-	axis         = 9 // columns left of the graph
-	minWidth     = 44
-	minHeight    = 8
+	keep      = 300 // intervals to keep for the graph, as many as the agent has
+	maxRows   = 60  // rows to ask for: more than fit into most windows
+	graphRows = 4
+	axis      = 9 // columns left of the graph
+	minWidth  = 44
+	minHeight = 8
 )
 
 // view is what the picture shows.
@@ -29,6 +28,16 @@ type view struct {
 	newAt  time.Time // when there was last something new
 	err    error     // why the last question got no answer
 	paused bool      // only for the last line: Run doesn't bring anything new then
+	kind   int       // which list: functions, services or pages
+}
+
+// press shows the list that a key stands for.
+func (v *view) press(key string) {
+	for kind, w := range words {
+		if key == w.key || key == strings.ToUpper(w.key) {
+			v.kind = kind
+		}
+	}
 }
 
 // take adds what the agent said.
@@ -129,6 +138,18 @@ func name(s string, n int) string {
 	return s
 }
 
+// wrap breaks a text into lines of at most n characters, between two words if it can.
+func wrap(text string, n int) (lines []string) {
+	last := ""
+	for _, word := range strings.Fields(text) {
+		if last != "" && utf8.RuneCountInString(last+" "+word) > n {
+			lines, last = append(lines, last), ""
+		}
+		last = strings.TrimSpace(last + " " + word)
+	}
+	return append(lines, last)
+}
+
 // frame is the whole picture, for a window of this size.
 func (v *view) frame(width, height int) string {
 	var lines []*line
@@ -158,15 +179,21 @@ func (v *view) frame(width, height int) string {
 	}
 
 	// The list gets what is left, without the last line.
-	list := v.last.list
-	seconds := list.Window.To.Sub(list.Window.From).Seconds()
-	title := add().put(bold, " ESTIMATED watts per function")
-	if len(v.past) > 0 && seconds > 0 {
+	list := v.last.lists[v.kind]
+	seconds := list.window.To.Sub(list.window.From).Seconds()
+	title := add().put(bold, " ESTIMATED watts per %s", words[v.kind].one)
+	switch {
+	case list.note != "":
+		add()
+		for _, text := range wrap(name(list.note, 400), width-2) {
+			add().put(normal, " %s", text)
+		}
+	case len(v.past) > 0 && seconds > 0:
 		title.put(normal, ", last %.0f s", seconds)
 		if v.o.Comm != "" {
 			title.put(normal, ", only %s", name(v.o.Comm, 15))
 		}
-		title.right(normal, "%.1f W", list.Window.ShownJ/seconds)
+		title.right(normal, "%.1f W", list.window.ShownJ/seconds)
 		v.list(add, height-len(lines)-1, seconds)
 	}
 
@@ -178,6 +205,11 @@ func (v *view) frame(width, height int) string {
 		foot.put(alarm, " paused").put(normal, "  space goes on   q quits")
 	} else {
 		foot.put(dim, " q quits   space pauses")
+	}
+	for kind, w := range words {
+		if kind != v.kind {
+			foot.fit(dim, "   %s %s", w.key, w.many)
+		}
 	}
 	foot.right(dim, "%s", v.newAt.Format("15:04:05"))
 	return draw(lines, height)
@@ -322,44 +354,55 @@ func bar(part float64, n int) string {
 	return s
 }
 
-// list writes the functions that use the most, and one line for all others.
-func (v *view) list(add func() *line, rows int, seconds float64) {
+// list writes what uses the most, and one line for all the rest.
+func (v *view) list(add func() *line, room int, seconds float64) {
 	const share = 14
-	bars, program, function := 22, 32, 48
-	fs := v.last.list.Functions
-	for i, f := range fs {
-		if f.SelfJ/seconds < 0.005 { // it would say 0.00
-			fs = fs[:i]
+	bars, before, names := 22, 32, 48
+	list, words := v.last.lists[v.kind], words[v.kind]
+	rows := list.rows
+	for i, r := range rows {
+		if r.energyJ/seconds < 0.005 { // it would say 0.00
+			rows = rows[:i]
 			break
 		}
 	}
 	head := add().put(dim, "     W").at(share).put(dim, " share")
 	wide := head.max >= 72
 	if wide {
-		head.at(program).put(dim, "program")
+		head.at(before).put(dim, "%s", words.before)
 	} else {
-		function = bars
+		names = bars
 	}
-	head.at(function).put(dim, "function")
-	room := max(0, rows-1)
-	if v.last.list.Count > min(len(fs), room) {
-		room = max(0, room-1) // for the others
+	head.at(names).put(dim, "%s", words.one)
+	room = max(0, room-1)
+	if list.rest != "" || list.count > min(len(rows), room) {
+		room = max(0, room-1) // for the rest
 	}
-	rest := v.last.list.Window.ShownJ
-	fs = fs[:min(len(fs), room)]
-	for _, f := range fs {
-		rest -= f.SelfJ
-		l := add().put(normal, "%6.2f", f.SelfJ/seconds)
-		if f.SelfMarginJ > 0 {
-			l.put(dim, " ± %.2f", f.SelfMarginJ/seconds)
+	rest := list.window.ShownJ
+	rows = rows[:min(len(rows), room)]
+	for _, r := range rows {
+		rest -= r.energyJ
+		l := add().put(normal, "%6.2f", r.energyJ/seconds)
+		if r.marginJ > 0 {
+			l.put(dim, " ± %.2f", r.marginJ/seconds)
 		}
-		l.at(share).put(normal, "%5.1f%%", f.SelfPct)
+		l.at(share).put(normal, "%5.1f%%", 100*r.energyJ/list.window.ShownJ)
 		if wide {
-			l.at(bars).put(energy, "%s", bar(f.SelfJ/fs[0].SelfJ, program-bars-2)).at(program).put(normal, "%s", name(f.Comm, function-program-1))
+			l.at(bars).put(energy, "%s", bar(r.energyJ/rows[0].energyJ, before-bars-2)).at(before).put(normal, "%s", name(r.before, names-before-1))
 		}
-		l.at(function).put(normal, "%s", name(owner.Short(f.Function), l.max-function-1))
+		l.at(names).put(normal, "%s", name(r.name, l.max-names-1))
 	}
-	if others := v.last.list.Count - len(fs); others > 0 {
-		add().put(dim, "%6.2f", max(0, rest)/seconds).at(function).put(dim, "%d more functions", others)
+	var others []string
+	switch n := list.count - len(rows); {
+	case n == 1:
+		others = append(others, "1 more "+words.one)
+	case n > 1:
+		others = append(others, fmt.Sprintf("%d more %s", n, words.many))
+	}
+	if list.rest != "" {
+		others = append(others, list.rest)
+	}
+	if len(others) > 0 {
+		add().put(dim, "%6.2f", max(0, rest)/seconds).at(names).put(dim, "%s", strings.Join(others, ", and "))
 	}
 }

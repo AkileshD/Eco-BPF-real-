@@ -110,12 +110,12 @@ var campusPrograms = []struct {
 	{871, "caddy", "/usr/bin/caddy", service.Service{Name: "caddy.service", Kind: service.Systemd, Cgroup: "/system.slice/caddy.service"}},
 	{903, "postgres", "/usr/lib/postgresql/17/bin/postgres", service.Service{Name: "postgresql.service", Kind: service.Systemd, Cgroup: "/system.slice/postgresql.service"}},
 	{1511, "redis-server", "/usr/local/bin/redis-server", service.Service{Name: "redis", Kind: service.Container, Cgroup: "/system.slice/docker-redis.scope"}},
-	{36, "kworker/2:1", "", service.Service{Cgroup: "/"}},
+	{36, "kworker/2:1", "", service.Service{Name: "/", Kind: service.Cgroup, Cgroup: "/"}},
 	{312, "systemd-journal", "/usr/lib/systemd/systemd-journald", service.Service{Name: "systemd-journald.service", Kind: service.Systemd, Cgroup: "/system.slice/systemd-journald.service"}},
 	{733, "node_exporter", "/usr/bin/node_exporter", service.Service{Name: "node_exporter.service", Kind: service.Systemd, Cgroup: "/system.slice/node_exporter.service"}},
 	{640, "ecobpf", "/usr/local/bin/ecobpf", service.Service{Name: "ecobpf.service", Kind: service.Systemd, Cgroup: "/system.slice/ecobpf.service"}},
 	{48211, "restic", "/usr/bin/restic", service.Service{Name: "restic-backup.service", Kind: service.Systemd, Cgroup: "/system.slice/restic-backup.service"}},
-	{51990, "kworkerd", "/tmp/.cache-x/kworkerd", service.Service{Cgroup: "/"}},
+	{51990, "kworkerd", "/tmp/.cache-x/kworkerd", service.Service{Name: "/", Kind: service.Cgroup, Cgroup: "/"}},
 }
 
 // campusFrames are the stacks, root first. "@" is On Campus's own code, "web|" and "caddy|"

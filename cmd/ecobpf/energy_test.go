@@ -11,6 +11,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/AkileshD/Eco-BPF-real-/internal/api"
 	"github.com/AkileshD/Eco-BPF-real-/internal/calibrate"
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
 	"github.com/AkileshD/Eco-BPF-real-/internal/rapl"
@@ -84,6 +85,8 @@ func TestEnergyFlags(t *testing.T) {
 		{"bad n", []string{"energy", "-n", "0"}, 2, "", "-n"},
 		{"bad pid", []string{"energy", "-pid", "-2"}, 2, "", "not a valid pid"},
 		{"bad event", []string{"energy", "-event", "llc"}, 2, "", "unknown event"},
+		{"bad sort", []string{"energy", "-sort", "name"}, 2, "", "want self or total"},
+		{"sorted handlers", []string{"energy", "-endpoints", "-sort", "total"}, 2, "", "does not take -sort"},
 		{"unknown flag", []string{"energy", "-kernel-detail"}, 2, "", "flag provided but not defined"},
 	} {
 		t.Run(tc.name, func(t *testing.T) { checkCLI(t, tc) })
@@ -126,6 +129,13 @@ func TestEnergyTable(t *testing.T) {
 	}
 	if !fake.closed {
 		t.Error("sampler not closed")
+	}
+
+	// With -sort total, a caller comes before what it calls.
+	energyEnv(t, &fakeSampler{batch: busyBatch()}, steps)
+	out, _, _ = runEnergyCLI("-idle-watts", "0", "-count", "1", "-comm", "busyloop", "-n", "2", "-sort", "total")
+	if !strings.Contains(out, "   1    0.0000   0.0980    1.0000   0.3250    0.0%  main.main") {
+		t.Errorf("-sort total:\n%s", out)
 	}
 
 	// Idle above package power: warned once, active clamped.
@@ -261,6 +271,37 @@ func TestEnergyIdleBaseline(t *testing.T) {
 }
 
 // On a system without eBPF, -mock-watts falls back to the built-in fake workload.
+// The request handlers of a made-up server, and the same numbers as JSON.
+func TestEnergyEndpoints(t *testing.T) {
+	args := []string{"-mock-watts", "15.6", "-idle-watts", "3.6", "-mock-workload", "campus", "-count", "1", "-endpoints"}
+	energyEnv(t, nil, nil)
+	out, errOut, code := runEnergyCLI(append(args, "-n", "2")...)
+	for _, want := range []string{"handlers 9\n", "  handler  ", "%  web.(*Server).search  ", "  1204/oncampus\n", "%  7 more (-n 9)", "%  in no request handler"} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Errorf("exit %d, no %q:\n%s%s", code, want, out, errOut)
+		}
+	}
+	out, _, _ = runEnergyCLI(append(args, "-comm", "caddy")...)
+	if !strings.Contains(out, "  comm caddy: ") || !strings.Contains(out, "handlers 3\n") || !strings.Contains(out, "  file_server ") || strings.Contains(out, "more (") || strings.Contains(out, "oncampus") {
+		t.Errorf("-comm caddy:\n%s", out)
+	}
+	if out, _, _ := runEnergyCLI(append(args, "-pid", "9")...); !strings.Contains(out, "handlers 0\nno samples\n") {
+		t.Errorf("-pid 9:\n%s", out)
+	}
+	out, _, _ = runEnergyCLI(append(args, "-json")...)
+	var r api.EndpointsResponse
+	if err := json.Unmarshal([]byte(out), &r); err != nil || r.Count != 9 || len(r.Endpoints) != 9 || r.Window.Intervals != 1 {
+		t.Fatalf("-json: %v\n%s", err, out)
+	}
+	sum := r.OtherJ
+	for _, e := range r.Endpoints {
+		sum += e.EnergyJ
+	}
+	if math.Abs(sum-r.Window.ActiveJ) > 1e-9*sum || r.Endpoints[0].Name == "" {
+		t.Errorf("the handlers add up to %v J, active energy is %v J: %+v", sum, r.Window.ActiveJ, r.Endpoints[0])
+	}
+}
+
 func TestEnergyMockWorkload(t *testing.T) {
 	energyEnv(t, nil, nil)
 	out, errOut, code := runEnergyCLI("-mock-watts", "15", "-idle-watts", "5", "-count", "1", "-comm", "busyloop")

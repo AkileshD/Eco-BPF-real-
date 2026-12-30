@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: `ecobpf tui` lists services and pages too (backlog, from S19; claimed 2026-12-30). In the cloud: does the new question for the model (`advisor.Question`) help?
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: backlog lines about names (inlined functions, handlers, frames that point to no code), and pages in the history and in Prometheus (claimed 2026-12-30). In the cloud: does the new question for the model (`advisor.Question`) help?
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/tui/`, `cmd/ecobpf/tui.go`, `internal/advisor/`
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/owner/`, `internal/endpoint/`, `internal/symbol/`, `internal/export/`, `cmd/ecobpf/`, `internal/advisor/`
 
 **Next session (Mac):** every session on the road for the Mac is built. The owner decides when to open a first real pull request to try S38, and whether the X-ray gets a page of the dashboard (mockup first). Until then: bugs, and lines from `state/backlog.md` that need no decision.
 
@@ -462,4 +462,10 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - **The functions on the goroutine that answers** have their own lines instead of one sum. For a search of On Campus it shows that drawing the page costs more than the search itself.
   - `/requests` is unchanged. `/api/v1/xray` has one new part, and `name` is no longer empty for the kind `request`.
   - **Checked in the cloud** with the real sampler (run 52746027916, V35 as the Victus will run it, Ubuntu 24.04 and 22.04, **mock watts**): PASS on both, the parts add up, and the work on the goroutine that answers is still exactly what `/requests` has.
+  - **With many pages at once** (run 52746769929, Ubuntu 24.04 and 22.04, all of On Campus's wasteful versions, 60 requests a second to five pages): 100% of each version's extra work is on the page that started it. By time alone, 52% to 88% of it would have been on other pages.
   - **Faster:** an answer for five minutes of samples took 1.6 s, because the names of the same stacks were read again and again. Now 0.04 s.
+- **After S35 (2026-12-30, Mac):** `ecobpf tui` lists services and pages, too: `s`, `p`, and `f` for functions again. A line from the backlog.
+  - It opens as before, and every list looks like the first one. While it is paused, the lists show the same moment.
+  - Pages need `serve -requests`. Without it, the list says so. The last line of the pages is what counts for no page.
+  - Tried in a real terminal with the made-up server, 80×24 and 60×16.
+- **After S35 (2026-12-30, Mac):** two small flags from the backlog. `ecobpf energy -endpoints` prints the energy per request handler, without an agent, as a table or with `-json`; it uses the same code as `/api/v1/endpoints`. `-sort total` in `energy` and `top` puts the callers first.

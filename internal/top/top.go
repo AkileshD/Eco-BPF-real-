@@ -29,6 +29,7 @@ type Options struct {
 	PID          uint32 // keep only this process (TGID); 0 = all
 	Comm         string // keep only processes with this comm; "" = all
 	N            int    // keep the first N rows; 0 = all
+	ByTotal      bool   // the biggest total first, not the biggest self
 }
 
 // Row is one function of one process.
@@ -50,7 +51,7 @@ type Table struct {
 	ShownWeight uint64 `json:"shown_weight"` // Σ weight of samples that passed the filters
 	Samples     int    `json:"samples"`      // sample keys that passed the filters
 	Functions   int    `json:"functions"`    // rows before the N cut
-	Rows        []Row  `json:"rows"`         // by self, then total, descending
+	Rows        []Row  `json:"rows"`         // by self, then total, descending; with ByTotal the other way round
 }
 
 type rowKey struct {
@@ -118,6 +119,9 @@ func Aggregate(samples []attrib.Sample, sym symbol.Symbolizer, comm CommFunc, op
 	}
 	sort.Slice(t.Rows, func(i, j int) bool {
 		a, b := t.Rows[i], t.Rows[j]
+		if opt.ByTotal && a.TotalWeight != b.TotalWeight {
+			return a.TotalWeight > b.TotalWeight
+		}
 		if a.SelfWeight != b.SelfWeight {
 			return a.SelfWeight > b.SelfWeight
 		}

@@ -17,6 +17,7 @@ type agent struct {
 	sync.Mutex
 	seq   uint64
 	err   error
+	old   error    // of /services
 	asked []uint64 // the since of every question
 }
 
@@ -43,6 +44,17 @@ func (a *agent) Functions(_ context.Context, q api.Query) (api.FunctionsResponse
 	a.Lock()
 	defer a.Unlock()
 	return api.FunctionsResponse{Window: api.Window{From: start, To: start.Add(q.Window)}}, a.err
+}
+
+func (a *agent) Services(_ context.Context, q api.Query) (api.ServicesResponse, error) {
+	a.Lock()
+	defer a.Unlock()
+	return api.ServicesResponse{Window: api.Window{From: start, To: start.Add(q.Window), ShownJ: float64(a.seq)}, Count: 1,
+		Services: []api.ServiceEnergy{{Service: api.Service{Name: "shop.service"}, EnergyJ: float64(a.seq)}}}, a.old
+}
+
+func (a *agent) Requests(context.Context, api.Query) (api.RequestsResponse, error) {
+	return api.RequestsResponse{}, errors.New("nobody asked for this") // Health says that it has none
 }
 
 // screen is a made-up terminal that keeps what was drawn last.
@@ -117,8 +129,20 @@ func TestRun(t *testing.T) {
 	}
 	s.size <- nil // draws it again
 	s.wait(t, " 501.0 W above idle at ")
+	s.keys <- "s" // another list, from the same moment
+	if frame := s.wait(t, " 50.10 "); !strings.Contains(frame, "shop.service") || !strings.Contains(frame, "paused") {
+		t.Errorf("services while it is paused:\n%s", frame)
+	}
 	s.keys <- " "
 	s.wait(t, " 502.0 W above idle now")
+	s.wait(t, " 50.20 ")
+	s.keys <- "p"
+	s.wait(t, "ecobpf serve -requests")
+	a.set(func() { a.old = errors.New("404: no such page") })
+	s.keys <- "S"
+	s.wait(t, "404: no such page")
+	s.keys <- "f"
+	s.wait(t, "watts per function")
 
 	a.set(func() { a.err = errors.New("gone") })
 	s.wait(t, "THE AGENT DOES NOT ANSWER")

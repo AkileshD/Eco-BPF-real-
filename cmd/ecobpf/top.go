@@ -38,11 +38,29 @@ var (
 // topOptions are the parsed flags of `ecobpf top`.
 type topOptions struct {
 	raw, json, kernelDetail bool
+	sort                    string // sortSelf or sortTotal
 	interval                time.Duration
 	count, freq, n          int
 	pid                     uint32
 	comm                    string
 	event                   sampler.Event
+}
+
+// The orders of the rows in `top` and `energy`.
+const (
+	sortSelf  = "self"
+	sortTotal = "total"
+)
+
+func sortVar(fl *flag.FlagSet, to *string) {
+	fl.StringVar(to, "sort", sortSelf, "what comes first: self (the functions that do the work) or total (with all that they call)")
+}
+
+func checkSort(by string) error {
+	if by != sortSelf && by != sortTotal {
+		return fmt.Errorf("-sort %q: want %s or %s", by, sortSelf, sortTotal)
+	}
+	return nil
 }
 
 // runTop is `ecobpf top`: every interval it drains the sampler, symbolizes every frame
@@ -61,7 +79,11 @@ func runTop(args []string, stdout, stderr io.Writer) int {
 	fl.IntVar(&o.n, "n", 10, "rows to show per interval")
 	pid := fl.Int("pid", 0, "only this process (pid = TGID); 0 = all")
 	fl.StringVar(&o.comm, "comm", "", "only processes with this command name (as in /proc/<pid>/comm)")
+	sortVar(fl, &o.sort)
 	if !parseFlags(fl, args, stderr, func() error {
+		if err := checkSort(o.sort); err != nil {
+			return err
+		}
 		if o.interval < minInterval || o.interval > maxInterval {
 			return fmt.Errorf("-interval %v is outside %v to %v", o.interval, minInterval, maxInterval)
 		}
@@ -78,8 +100,8 @@ func runTop(args []string, stdout, stderr io.Writer) int {
 			return fmt.Errorf("-pid %d is not a valid pid", *pid)
 		}
 		o.pid = uint32(*pid)
-		if o.raw && (o.json || o.kernelDetail || o.pid != 0 || o.comm != "") {
-			return errors.New("-raw does not take -json, -kernel-detail, -pid or -comm")
+		if o.raw && (o.json || o.kernelDetail || o.pid != 0 || o.comm != "" || o.sort != sortSelf) {
+			return errors.New("-raw does not take -json, -kernel-detail, -pid, -comm or -sort")
 		}
 		var err error
 		o.event, err = sampler.ParseEvent(*eventName)
@@ -174,7 +196,7 @@ type topInterval struct {
 func (v *topView) interval(at time.Time, b sampler.Batch) error {
 	v.sym.Refresh() // processes come and go: re-read their maps once per interval
 	tb := top.Aggregate(b.Samples(), v.sym, v.comm, top.Options{
-		KernelDetail: v.o.kernelDetail, PID: v.o.pid, Comm: v.o.comm, N: v.o.n,
+		KernelDetail: v.o.kernelDetail, PID: v.o.pid, Comm: v.o.comm, N: v.o.n, ByTotal: v.o.sort == sortTotal,
 	})
 	iv := topInterval{
 		Time: at, IntervalMS: v.o.interval.Milliseconds(), Event: v.event, CPUs: v.cpus,

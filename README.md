@@ -58,10 +58,12 @@ cd "$TMPDIR/ecobpf-dev"
   0.79 ± 0.06  11.6%  ███████▍  oncampus        blowfish.encryptBlock
   0.56 ± 0.05   8.2%  █████▎    caddy           [kernel]
   4.68                                          84 more functions
- q quits   space pauses                                                21:54:30
+ q quits   space pauses   s services   p pages                         21:54:30
 ```
 
-A taller window shows more functions. `-comm caddy` shows only one program's, `-window 1m` averages over a longer time. When the agent stops, it says so and goes on when the agent is back. Without a UTF-8 locale it draws with plain letters, and `NO_COLOR=1` turns the color off.
+`s` lists services and containers instead, `p` the pages of Go web servers (with `serve -requests`), and `f` functions again. A taller window shows more of them. `-comm caddy` shows only one program's, `-window 1m` averages over a longer time. When the agent stops, it says so and goes on when the agent is back. Without a UTF-8 locale it draws with plain letters, and `NO_COLOR=1` turns the color off.
+
+Without a running agent, `sudo ecobpf energy` prints a table every second, as plain lines. `-endpoints` shows the request handlers of Go web servers instead of functions. `-sort total` puts the functions first that use the most together with all that they call.
 
 ## Install as a service
 

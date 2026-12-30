@@ -32,6 +32,8 @@ type Options struct {
 	PID  uint32 // only this process (TGID); 0 = all
 	Comm string // only processes with this comm; "" = all
 	N    int    // keep the first N rows; 0 = all
+
+	ByTotal bool // the biggest total first, not the biggest self
 }
 
 // Row is one function of one process. Energies are in joules.
@@ -82,7 +84,7 @@ type Result struct {
 
 	ShownJ    float64   `json:"shown_j"`   // energy of the processes that passed the filters
 	Functions int       `json:"functions"` // rows before the N cut
-	Rows      []Row     `json:"rows"`      // by self, then total, descending
+	Rows      []Row     `json:"rows"`      // by self, then total, descending; with ByTotal the other way round
 	Processes []Process `json:"processes"` // filtered, by energy descending
 }
 
@@ -149,6 +151,9 @@ func Compute(in Input, sym symbol.Symbolizer, comm top.CommFunc, opt Options) Re
 			r.TotalPct = 100 * f.TotalUJ / shownUJ
 		}
 		res.Rows = append(res.Rows, r)
+	}
+	if opt.ByTotal {
+		sort.SliceStable(res.Rows, func(i, j int) bool { return res.Rows[i].TotalJ > res.Rows[j].TotalJ })
 	}
 	res.Functions = len(res.Rows)
 	if opt.N > 0 && len(res.Rows) > opt.N {
