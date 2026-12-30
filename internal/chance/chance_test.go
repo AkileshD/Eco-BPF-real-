@@ -168,4 +168,8 @@ func TestSpreadHolds(t *testing.T) {
 	if got := Spread([]float64{4, 8, 12, 4}, []float64{1, 2, 3, 1}); got > 1e-12 {
 		t.Errorf("the same power all the time has a spread of %g", got)
 	}
+	// The dashboard works it out itself; web/logic_test.js has the same numbers, in watts.
+	if got := Spread([]float64{2, 12, 6, 2}, []float64{1, 2, 2, 1}); math.Abs(got-6*3.30198) > 1e-4 {
+		t.Errorf("2, 6, 3 and 2 W have a spread of %g J, want 19.8119", got)
+	}
 }

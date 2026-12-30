@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"testing"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
@@ -99,6 +100,27 @@ func TestBuild(t *testing.T) {
 	}
 	if got := Build([]api.Stack{{Comm: "a", EnergyJ: 1}}, endpoint.Default, noMargin); len(got) != 1 || len(got[0].Steps) != 0 {
 		t.Errorf("a stack without frames: %+v", got)
+	}
+}
+
+// Every step has the power over time of the stacks that go through it.
+func TestBuildCurves(t *testing.T) {
+	of := func(curve []float64, frames ...string) api.Stack {
+		return api.Stack{Comm: "busyloop", EnergyJ: curve[0] + curve[1], Frames: frames, Curve: curve}
+	}
+	p := Build([]api.Stack{of([]float64{2, 4}, "main.main", "main.hot"), of([]float64{0, 3}, "main.main", "main.hot", "strings.ToLower"), of([]float64{1, 1}, "main.main", "main.warm")}, endpoint.Default, noMargin)[0]
+	top := p.Steps[0]
+	hot := top.Steps[0]
+	for _, c := range []struct {
+		name      string
+		got, want []float64
+	}{{"the program", p.Curve, []float64{3, 8}}, {"main.main", top.Curve, []float64{3, 8}}, {"main.hot", hot.Curve, []float64{2, 7}}, {"what it burned itself", hot.Burned[0].Curve, []float64{2, 4}}} {
+		if !slices.Equal(c.got, c.want) {
+			t.Errorf("%s: %v, want %v", c.name, c.got, c.want)
+		}
+	}
+	if p := Build(campus, endpoint.Default, noMargin)[0]; p.Curve != nil || p.Steps[0].Curve != nil {
+		t.Error("stacks without curves give none")
 	}
 }
 

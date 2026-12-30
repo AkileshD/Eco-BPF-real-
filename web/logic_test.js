@@ -278,6 +278,35 @@ test("two times and chance", () => {
   assert.match(W.full({ kind: "function", name: "main.hot", w: 5, pm: 0.4 }, 10), /about 5\.0 ± 0\.4 W, 50%/);
 });
 
+test("two times and a load that comes and goes", () => {
+  near(F.spread([2, 6, 3, 2], [1, 2, 2, 1]), 3.30198, 1e-5); // the same numbers as in internal/chance/chance_test.go
+  assert.deepEqual([F.spread([5, 5, 5, 5], [1, 2, 2, 1]), F.spread([1, 2], [1, 1]), F.spread(undefined, [])], [0, 0, 0]);
+  // Ten parts of a second each. The search works in every second one, everything else all the time.
+  const ends = Array.from({ length: 10 }, (_, i) => iso(T0 + 1000 * (i + 1))), flat = (w) => ends.map(() => w), some = (w) => ends.map((_, i) => 2 * w * (i % 2));
+  const curves = (a, search) => {
+    const total = a.window.package_j / 10;
+    a.window.curve = { times: ends, package_w: search(total - 6).map((x) => x + 6) };
+    a.programs[0].curve = flat(2);
+    const oc = a.programs[1], s = oc.steps[0];
+    s.curve = search(s.energy_j / 10);
+    s.steps[0].curve = s.steps[0].burned[0].curve = search(0.95 * s.energy_j / 10);
+    s.burned[0].curve = search(0.05 * s.energy_j / 10);
+    oc.steps.slice(1).forEach((x) => { x.curve = flat(x.energy_j / 10); });
+    oc.curve = s.curve.map((x) => x + 4);
+    (function chance(x) { x.margin_j = 1; (x.steps || []).concat(x.burned || []).forEach(chance); })({ steps: a.programs });
+    return F.read(a);
+  };
+  const times = { a: [T0 - 60000, T0 - 50000], b: [T0, T0 + 10000] }, words = (f) => { const d = F.compare(f[0], f[1]); return C.timesWords(Object.assign({ flows: f, top: d.rows[0] }, times)); };
+  const steady = [curves(answer(40), flat), curves(answer(60), flat)], gone = [curves(answer(40), some), curves(answer(60), some)], d = F.compare(gone[0], gone[1]);
+  assert.match(words(steady).sub, /^All of it is Search\. It went from 4\.0 to about 6\.0 watts/);
+  assert.equal(words(gone).title, "No clear change since 15:30:00");
+  assert.match(words(gone).sub, /^[\d.]+ watts before and [\d.]+ after, but the power goes up and down by more than that anyway/);
+  assert.ok(d.rows.every(F.byChance) && d.functions.every(F.byChance) && d.rows[0].step.name.endsWith("search"));
+  near(d.rows[0].pm, Math.hypot(4, 6) * 2.26 / 3, 1e-6); // half the time 0 W, half the time twice as much
+  // The server's steps and what is left are the server, also in each part.
+  assert.deepEqual(F.leaves(gone[0].programs[0].steps[0]).map((x) => x.curve.length), [10, 10]);
+});
+
 test("a day", () => {
   const m = (min, watts, cause) => ({ from: iso(T0 + 60000 * min), to: iso(T0 + 60000 * (min + 1)), watts: watts, cause: cause && { comm: cause, function: "f", caller: cause + ".g", watts: watts - 5, usual_watts: 0 } });
   const spikes = { usual: { watts: 5 }, minutes: [m(0, 9, "restic"), m(1, 11, "restic"), m(100, 12, "app"), m(105, 14, "app"), m(102, 6, "db"), m(300, 5.2, "db"), m(400, 9)] };

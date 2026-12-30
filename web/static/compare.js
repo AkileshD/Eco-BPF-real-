@@ -50,6 +50,7 @@
     const f = d.flows, watts = f[1].total - f[0].total, when = W.clock(d.b[0], d.b[1] - d.b[0] < 60000);
     if (!f[0].intervals || !f[1].intervals) return { title: "Nothing was read " + (f[0].intervals ? "after " : "before ") + "that is still there", sub: "The agent keeps the last minutes in its memory, and older ones only with a history." };
     if (Math.abs(watts) < 0.03 * Math.max(f[0].total, f[1].total)) return { title: "Both times need about the same", sub: W.watts(f[0].total) + " watts before and " + W.watts(f[1].total) + " after." };
+    if (Math.abs(watts) < F.both(f[0].swing, f[1].swing)) return { title: "No clear change since " + when, sub: W.watts(f[0].total) + " watts before and " + W.watts(f[1].total) + " after, but the power goes up and down by more than that anyway. Longer times say more." };
     const title = "Since " + when + " this processor draws " + W.watts(Math.abs(watts)) + " watts " + (watts > 0 ? "more" : "less");
     const t = d.top;
     if (F.byChance(t)) return { title: title, sub: "No single part changed by more than chance can explain. Longer times show smaller changes." };

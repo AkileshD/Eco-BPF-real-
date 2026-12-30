@@ -15,6 +15,24 @@
   // byChance says whether a change from before to after is smaller than its ±.
   const byChance = function (x) { return x.pm > 0 && Math.abs(x.after - x.before) < x.pm; };
 
+  // spread is the ± of watts by how much they differed from one part of the time to the next:
+  // work that comes and goes is less sure than work that is always there. seconds has the
+  // length of each part. It is the same as Spread in internal/chance, with Student's t for 95%.
+  const STUDENT = [0, 12.71, 4.30, 3.18, 2.78, 2.57, 2.45, 2.36, 2.31, 2.26, 2.23, 2.20];
+
+  function spread(curve, seconds) {
+    const n = curve ? curve.length : 0;
+    if (n < 3 || n !== seconds.length) return 0;
+    const time = sum(seconds), mean = sum(curve.map(function (w, i) { return w * seconds[i]; })) / time;
+    const squares = sum(curve.map(function (w, i) { return Math.pow((w - mean) * seconds[i], 2); }));
+    return STUDENT[Math.min(n - 1, STUDENT.length - 1)] * Math.sqrt(squares * n / (n - 1)) / time;
+  }
+
+  // plus adds two curves, or takes away the second one (sign -1). A curve can be missing.
+  function plus(a, b, sign) {
+    return a && b ? a.map(function (x, i) { return x + (sign || 1) * b[i]; }) : a || b;
+  }
+
   // secondsOf is the time that a window really covers.
   function secondsOf(win) {
     const s = (Date.parse(win.to) - Date.parse(win.from)) / 1000;
@@ -34,19 +52,22 @@
     const win = answer.window, sec = secondsOf(win);
     const step = function (s) {
       return {
-        name: s.name, label: s.label || s.name, kind: s.kind, by: s.started_by || "", w: s.energy_j / sec, pm: (s.margin_j || 0) / sec, more: s.more,
+        name: s.name, label: s.label || s.name, kind: s.kind, by: s.started_by || "", w: s.energy_j / sec, pm: (s.margin_j || 0) / sec, more: s.more, curve: s.curve,
         steps: s.steps.map(step).sort(steady),
-        burned: (s.burned || []).map(function (b) { return { name: b.function, w: b.energy_j / sec, pm: (b.margin_j || 0) / sec }; }),
+        burned: (s.burned || []).map(function (b) { return { name: b.function, w: b.energy_j / sec, pm: (b.margin_j || 0) / sec, curve: b.curve }; }),
       };
     };
     const programs = answer.programs.map(function (p) {
-      const out = step({ name: p.comm, kind: "program", energy_j: p.energy_j, margin_j: p.margin_j, steps: p.steps, more: p.more });
+      const out = step({ name: p.comm, kind: "program", energy_j: p.energy_j, margin_j: p.margin_j, steps: p.steps, more: p.more, curve: p.curve });
       out.comm = p.comm;
       out.service = p.service;
       out.pids = p.pids;
       return out;
     });
+    const curve = win.curve || { times: [] }, from = [win.from].concat(curve.times);
+    const seconds = curve.times.map(function (t, i) { return (Date.parse(t) - Date.parse(from[i])) / 1000; });
     return {
+      parts: seconds, swing: spread(curve.package_w, seconds), // with points= only: the length of each part, and the ± of total
       total: win.package_j / sec, idle: win.idle_j / sec, active: win.active_j / sec, unsplit: win.unattributed_j / sec,
       seconds: sec, intervals: win.intervals, from: Date.parse(win.from), to: Date.parse(win.to), programs: programs.sort(steady),
       never: win.samples > 0 ? 1.96 * Math.sqrt(win.variance_j2 / win.samples) / sec : 0, // the ± of what has no sample at all
@@ -79,6 +100,11 @@
     return out;
   }
 
+  // without is the curve of a step without these parts of it.
+  function without(step, list) {
+    return list.reduce(function (curve, x) { return plus(curve, x.curve, -1); }, step.curve);
+  }
+
   // leaves are the functions that burned the energy of a step, wherever below it. What is too
   // small to be listed is one entry with few set.
   function leaves(step) {
@@ -88,13 +114,13 @@
       more += s.more || 0;
       for (const b of s.burned) {
         const sum = by.get(b.name);
-        by.set(b.name, sum ? { name: b.name, w: sum.w + b.w, pm: both(sum.pm, b.pm) } : { name: b.name, w: b.w, pm: b.pm });
+        by.set(b.name, sum ? { name: b.name, w: sum.w + b.w, pm: both(sum.pm, b.pm), curve: plus(sum.curve, b.curve) } : { name: b.name, w: b.w, pm: b.pm, curve: b.curve });
       }
       s.steps.forEach(walk);
     })(step);
     const out = Array.from(by.values()).sort(steady);
     const rest = step.w - sum(out, function (x) { return x.w; });
-    if (rest > 1e-3 * step.w && rest > 1e-6) out.push({ name: "", few: Math.max(1, more), w: rest });
+    if (rest > 1e-3 * step.w && rest > 1e-6) out.push({ name: "", few: Math.max(1, more), w: rest, curve: without(step, out) });
     return out;
   }
 
@@ -176,7 +202,7 @@
   function withRest(step) {
     const rest = step.w - sum(step.steps, function (x) { return x.w; });
     const out = step.steps.slice();
-    if (rest > 1e-3 * step.w) out.push({ name: step.name, label: step.name, kind: "rest", of: step, w: rest, steps: [], burned: [], more: step.more });
+    if (rest > 1e-3 * step.w) out.push({ name: step.name, label: step.name, kind: "rest", of: step, w: rest, steps: [], burned: [], more: step.more, curve: without(step, out) });
     return out;
   }
 
@@ -319,9 +345,9 @@
     const out = [];
     for (const p of flow.programs) {
       if (p.steps.some(function (s) { return s.kind === "request"; })) {
-        for (const s of withRest(p)) out.push({ key: p.comm + "|" + p.service + "|" + s.name, program: p, step: s, w: s.w, pm: s.pm });
+        for (const s of withRest(p)) out.push({ key: p.comm + "|" + p.service + "|" + s.name, program: p, step: s, w: s.w });
       } else {
-        out.push({ key: p.comm + "|" + p.service, program: p, step: p, w: p.w, pm: p.pm });
+        out.push({ key: p.comm + "|" + p.service, program: p, step: p, w: p.w });
       }
     }
     return out;
@@ -329,14 +355,17 @@
 
   // compare says what changed between two /flow answers (already read): every part with its
   // watts before and after, the biggest change first, and the functions of that one. A change
-  // that can be chance comes after all others.
+  // that can be chance comes after all others. In each of the two times, chance is one reason
+  // for another value the next time, and a load that comes and goes is another: the larger ±
+  // of the two counts, as in `ecobpf compare`.
   function compare(before, after) {
+    const unsure = function (x, flow) { return Math.max(x.pm || 0, spread(x.curve, flow.parts)); };
     const by = new Map();
     const add = function (flow, side) {
       for (const p of parts(flow)) {
         const row = by.get(p.key) || { key: p.key, program: p.program, step: p.step, before: 0, after: 0, steps: {}, pms: { before: before.never, after: after.never } };
         row[side] = p.w;
-        row.pms[side] = p.pm;
+        row.pms[side] = unsure(p.step, flow);
         row.steps[side] = p.step;
         if (side === "after") {
           row.program = p.program;
@@ -360,13 +389,12 @@
         for (const f of leaves(rows[0].steps[side])) {
           const row = fns.get(f.name) || { name: f.name, few: f.few, before: 0, after: 0, pms: { before: before.never, after: after.never } };
           row[side] = f.w;
-          row.pms[side] = f.pm;
+          row.pms[side] = unsure(f, side === "before" ? before : after);
           fns.set(f.name, row);
         }
       }
     }
-    return { rows: rows, functions: judged(fns),
-      before: before.total, after: after.total };
+    return { rows: rows, functions: judged(fns), before: before.total, after: after.total };
   }
 
   // --- A day ---
@@ -449,7 +477,7 @@
       curve: { times: times, idle_w: intervals.map(function (iv) { return iv.idle_j / (iv.interval_ms / 1000); }) } };
   }
 
-  const F = { eventsOf, highest, levelsOf, programsOf, sum, both, byChance, secondsOf, steady, read, settle, pieces, leaves, group, to, subject, callsOf, calls, stackBoxes, smooth, into, change, started, parts, compare };
+  const F = { eventsOf, highest, levelsOf, programsOf, sum, both, byChance, spread, secondsOf, steady, read, settle, pieces, leaves, group, to, subject, callsOf, calls, stackBoxes, smooth, into, change, started, parts, compare };
   if (typeof module !== "undefined" && module.exports) module.exports = F;
   else root.EcoFlow = F;
 })(typeof window !== "undefined" ? window : globalThis);

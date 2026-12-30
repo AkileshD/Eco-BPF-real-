@@ -142,8 +142,13 @@ func (s *Server) functions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) flow(w http.ResponseWriter, r *http.Request) {
+	points, err := parsePoints(r.URL.Query())
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if q, ivs, ok := s.ask(w, r, false); ok {
-		resp := Flow(ivs, q.span, q.filter, endpoint.Default)
+		resp := Flow(ivs, q.span, q.filter, endpoint.Default, points)
 		resp.Window.Node = s.info.Node
 		writeJSON(w, resp)
 	}

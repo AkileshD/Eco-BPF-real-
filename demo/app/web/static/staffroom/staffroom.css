@@ -128,7 +128,7 @@ aside pre { flex: 1; overflow: auto; margin: 18px -32px 0; padding: 18px 32px; b
   table { width: calc(100% + 32px); margin: 0 -16px; }
   th:first-child { padding-left: 16px; }
   .wide { display: none; }
-  .plain td, .plain th { padding-right: 14px; } .plain th:first-child { width: auto; }
+  .plain td, .plain th { padding-right: 12px; } .plain th:first-child { width: auto; }
   .plain td:last-child, .plain th:last-child { padding-right: 16px; }
   .mix input[type="range"] { width: 100%; min-width: 60px; }
   .features, .features tbody { display: block; }

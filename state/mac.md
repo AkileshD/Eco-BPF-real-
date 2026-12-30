@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: `ecobpf compare` counts how much a load changes within each recording (S48's line in the backlog; claimed 2026-12-30). In the cloud: `scripts/victus.sh todo`, one command for every hardware task that has no result yet.
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: `scripts/victus.sh todo`, one command for every hardware task that has no result yet, and an hour of `serve` to see what grows (both in the cloud; claimed 2026-12-30).
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/compare/`, `internal/chance/`, `internal/export/`, `internal/api/`, `cmd/ecobpf/`, `scripts/`
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `scripts/`, `internal/export/`, `cmd/ecobpf/`
 
 **Next session (Mac):** every session on the road for the Mac is built. The owner decides when to open a first real pull request to try S38, and whether the X-ray gets a page of the dashboard (mockup first). Until then: bugs, and lines from `state/backlog.md` that need no decision.
 
@@ -528,3 +528,5 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - `/history` has the ten biggest programs of each minute now, and three functions of each. `spike.Find` picks the program first and then the function in it. Minutes saved before S36 have no programs and work as before.
   - `/spikes` for a week takes 0.2 s instead of 0.9 s, because each median is worked out only once.
 - **On Campus refuses changes that another site asks for (2026-12-30, Mac):** Go's own `http.CrossOriginProtection`, in front of all pages. A page on another port of the same computer counts as another site too, which the session cookie alone does not stop. Links from other sites still work.
+- **The dashboard's page "Compare" judges like `ecobpf compare` (2026-12-30, Mac):** it knew only the ± of chance. It asks for `/flow?points=10` now, so every step has its power in ten parts of the time, and the larger ± counts. If the whole processor's power changes less than it does anyway, the title says "No clear change since 15:30".
+  - The browser works out the ± itself, because it adds up functions from several steps. Go and JavaScript have a test with the same numbers.

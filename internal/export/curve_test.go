@@ -214,6 +214,18 @@ func TestDashboardEndpoints(t *testing.T) {
 		t.Errorf("/flow: %+v", flow)
 	}
 
+	get(t, srv, api.PathFlow+"?window=20s&points=4", 200, &flow)
+	for _, p := range flow.Programs {
+		joules, start := 0.0, flow.Window.From
+		for i, end := range flow.Window.Curve.Times {
+			joules += p.Curve[i] * end.Sub(start).Seconds()
+			start = end
+		}
+		if n := len(flow.Window.Curve.Times); n < 4 || len(p.Curve) != n || !near(joules, p.EnergyJ) || len(p.Steps[0].Curve) != n {
+			t.Errorf("/flow with points, %s has %g J and a curve of %g J: %v", p.Comm, p.EnergyJ, joules, p.Curve)
+		}
+	}
+
 	var functions api.FunctionsResponse
 	get(t, srv, api.PathFunctions+"?window=1m&points=60&function=main.hot&comm=busyloop", 200, &functions)
 	if len(functions.Functions) != 1 || len(functions.Functions[0].TotalCurve) != 60 || len(functions.Window.Curve.Shown) != 60 {
@@ -252,6 +264,7 @@ func TestDashboardEndpoints(t *testing.T) {
 		api.PathPrograms + "?points=2001": "points: want 1 to 2000",
 		api.PathSpikes + "?n=0":           "n: want a positive integer",
 		api.PathFlow + "?n=3":             "n: not supported here",
+		api.PathFlow + "?points=0":        "points: want 1 to 2000",
 	} {
 		var e api.Error
 		if get(t, srv, path, 400, &e); !strings.Contains(e.Error, want) {

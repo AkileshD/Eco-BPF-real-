@@ -230,8 +230,8 @@ type FlameResponse struct {
 	Stacks []Stack `json:"stacks"` // by energy descending
 }
 
-// FlowResponse is GET /flow?window=&pid=&comm=&service=: the way of the energy through every
-// program (S47). Σ programs energy_j = window.shown_j.
+// FlowResponse is GET /flow?window=&pid=&comm=&service=&points=: the way of the energy through
+// every program (S47). Σ programs energy_j = window.shown_j.
 type FlowResponse struct {
 	Window   Window        `json:"window"`
 	Programs []FlowProgram `json:"programs"` // by energy descending
@@ -245,8 +245,9 @@ type FlowProgram struct {
 	EnergyJ float64    `json:"energy_j"`
 	MarginJ float64    `json:"margin_j"`
 	Samples uint64     `json:"samples"`
-	Steps   []FlowStep `json:"steps"` // a server's requests and the work outside them; for other programs, functions
-	More    int        `json:"more"`  // see FlowStep
+	Steps   []FlowStep `json:"steps"`           // a server's requests and the work outside them; for other programs, functions
+	More    int        `json:"more"`            // see FlowStep
+	Curve   []float64  `json:"curve,omitempty"` // watts in each part of the window (window.curve), only with points=; steps and burned have it too
 }
 
 // FlowStep is one stop on the way: a request, one of the program's own functions, or work
@@ -262,14 +263,16 @@ type FlowStep struct {
 	Steps     []FlowStep `json:"steps"`  // by energy descending
 	Burned    []Burned   `json:"burned"` // by energy descending
 	More      int        `json:"more"`   // how many of both are left out, because each has less than 0.5% of all energy
+	Curve     []float64  `json:"curve,omitempty"`
 }
 
 // Burned is the energy that a function itself used on this way.
 type Burned struct {
-	Function string  `json:"function"`
-	EnergyJ  float64 `json:"energy_j"`
-	MarginJ  float64 `json:"margin_j"`
-	Samples  uint64  `json:"samples"`
+	Function string    `json:"function"`
+	EnergyJ  float64   `json:"energy_j"`
+	MarginJ  float64   `json:"margin_j"`
+	Samples  uint64    `json:"samples"`
+	Curve    []float64 `json:"curve,omitempty"`
 }
 
 // EndpointsResponse is GET /endpoints?window=&pid=&comm=&service=&n=: joules per request

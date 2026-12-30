@@ -50,7 +50,7 @@ func Build(stacks []api.Stack, requests endpoint.Finder, margin Margin) []api.Fl
 		slices.Sort(p.PIDs)
 		listed := root.list(Small*all, margin)
 		p.EnergyJ, p.MarginJ, p.Samples = listed.EnergyJ, listed.MarginJ, listed.Samples
-		p.Steps, p.More = listed.Steps, listed.More
+		p.Steps, p.More, p.Curve = listed.Steps, listed.More, listed.Curve
 		out = append(out, p)
 	}
 	slices.SortFunc(out, func(a, b api.FlowProgram) int {
@@ -66,11 +66,18 @@ type Margin func(joules float64, b chance.Basis) float64
 type energy struct {
 	joules float64
 	basis  chance.Basis
+	curve  []float64 // nil if the stacks have none
 }
 
 func (e *energy) add(s api.Stack) {
 	e.joules += s.EnergyJ
 	e.basis.Add(s.Basis)
+	if e.curve == nil && s.Curve != nil {
+		e.curve = make([]float64, len(s.Curve))
+	}
+	for i, watts := range s.Curve {
+		e.curve[i] += watts
+	}
 }
 
 // step is one stop on the way, while the stacks are added up.
@@ -190,7 +197,7 @@ func work(p owner.Program, frames []string) string {
 // list turns the step into its form for the API.
 func (s *step) list(least float64, margin Margin) api.FlowStep {
 	out := api.FlowStep{Name: s.name, Kind: s.kind, StartedBy: s.startedBy, EnergyJ: s.joules, MarginJ: margin(s.joules, s.basis), Samples: s.basis.Samples,
-		Steps: []api.FlowStep{}, Burned: []api.Burned{}}
+		Steps: []api.FlowStep{}, Burned: []api.Burned{}, Curve: s.curve}
 	for _, n := range s.steps {
 		if n.joules < least {
 			out.More++
@@ -204,7 +211,7 @@ func (s *step) list(least float64, margin Margin) api.FlowStep {
 			out.More++
 			continue
 		}
-		out.Burned = append(out.Burned, api.Burned{Function: f, EnergyJ: b.joules, MarginJ: margin(b.joules, b.basis), Samples: b.basis.Samples})
+		out.Burned = append(out.Burned, api.Burned{Function: f, EnergyJ: b.joules, MarginJ: margin(b.joules, b.basis), Samples: b.basis.Samples, Curve: b.curve})
 	}
 	slices.SortFunc(out.Steps, func(a, b api.FlowStep) int {
 		return cmp.Or(cmp.Compare(b.EnergyJ, a.EnergyJ), cmp.Compare(a.Name, b.Name))

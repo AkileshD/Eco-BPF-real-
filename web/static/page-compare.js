@@ -21,11 +21,14 @@
 
   // --- Two times ---
 
+  // PARTS is into how many parts each time is cut, to see how much the power changes within it.
+  const PARTS = 10;
+
   async function loadTimes(ask, v) {
     const r = v.route, c = (await ask("/functions?window=5m&points=300&n=1")).window.curve, times = c.times.map(Date.parse);
     const pair = C.ranges(r, v.past, times, c.package_w), at = function (x) { return "from=" + v.iso(x[0]) + "&to=" + v.iso(x[1]); };
     if (!pair) return { none: true };
-    const flows = (await Promise.all([ask("/flow?" + at(pair.a)), ask("/flow?" + at(pair.b))])).map(F.read), diff = F.compare(flows[0], flows[1]), top = diff.rows[0];
+    const flows = (await Promise.all([ask("/flow?points=" + PARTS + "&" + at(pair.a)), ask("/flow?points=" + PARTS + "&" + at(pair.b))])).map(F.read), diff = F.compare(flows[0], flows[1]), top = diff.rows[0];
     const d = { a: pair.a, b: pair.b, flows: flows, diff: diff, top: top, curves: [] };
     if (!top) return d;
     const own = top.step.kind === "request" || top.step.kind === "function", who = "&comm=" + enc(top.program.comm) + (top.program.service ? "&service=" + enc(top.program.service) : "");

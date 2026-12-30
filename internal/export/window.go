@@ -591,9 +591,13 @@ func FlameCurves(resp *api.FlameResponse, ivs []Interval, span Span, f api.Filte
 	resp.Window.Curve = c.finish()
 }
 
-// Flow follows the energy of a window through every program (package flow).
-func Flow(ivs []Interval, span Span, f api.Filter, find endpoint.Finder) api.FlowResponse {
+// Flow follows the energy of a window through every program (package flow). With points > 0,
+// everything in it also has its power over time.
+func Flow(ivs []Interval, span Span, f api.Filter, find endpoint.Finder, points int) api.FlowResponse {
 	flame := Flame(ivs, span, f)
+	if points > 0 {
+		FlameCurves(&flame, ivs, span, f, points)
+	}
 	return api.FlowResponse{Window: flame.Window, Programs: flow.Build(flame.Stacks, find, flame.Window.Margin)}
 }
 
