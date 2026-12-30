@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: sampling after the computer has slept (found 2026-12-30): the kernel takes the counters of all CPUs but the first away and does not bring them back, so the agent is blind on them until a restart.
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: one row for all processes of a program (`-by program`, backlog; claimed 2026-12-30). In the cloud: `scripts/victus.sh todo`, one command for every hardware task that has no result yet.
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/sampler/`, `internal/rapl/`, `internal/proclog/`, `cmd/ecobpf/`
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/energy/`, `internal/top/`, `internal/export/`, `internal/api/`, `internal/tui/`, `cmd/ecobpf/`, `scripts/`
 
 **Next session (Mac):** every session on the road for the Mac is built. The owner decides when to open a first real pull request to try S38, and whether the X-ray gets a page of the dashboard (mockup first). Until then: bugs, and lines from `state/backlog.md` that need no decision.
 
