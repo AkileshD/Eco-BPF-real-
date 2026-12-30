@@ -116,6 +116,34 @@ func TestOfNative(t *testing.T) {
 	}
 }
 
+// A framework's functions come first on the stacks of a server that uses it.
+func TestLearnBelowFramework(t *testing.T) {
+	const shop, gin, grpc = "github.com/acme/shop/", "github.com/gin-gonic/gin.", "google.golang.org/grpc."
+	for name, stacks := range map[string][]api.Stack{
+		"Gin": {
+			stack(5, "runtime.goexit", "net/http.(*conn).serve", gin+"(*Engine).ServeHTTP", gin+"(*Context).Next", shop+"cart.Show", "github.com/jackc/pgx/v5.(*Conn).Query"),
+			stack(9, "runtime.goexit", "net/http.(*conn).serve", gin+"(*Engine).ServeHTTP", gin+"(*node).getValue"),
+		},
+		"gRPC": {
+			stack(5, "runtime.goexit", grpc+"(*Server).handleStream", shop+"pb._Cart_Show_Handler", shop+"cart.Show"),
+			stack(9, "runtime.goexit", "google.golang.org/grpc/internal/transport.(*loopyWriter).run"),
+		},
+		"a command": {stack(1, "runtime.main", "main.main", "github.com/spf13/cobra.(*Command).Execute", shop+"cmd.init.func1", shop+"cart.Show")},
+	} {
+		p := Learn(stacks)
+		if !p.Own(shop + "cart.Show") {
+			t.Errorf("%s: the program's own code is in %q", name, p.home)
+		}
+		for _, s := range stacks {
+			for _, f := range s.Frames {
+				if Framework(f) && p.Own(f) {
+					t.Errorf("%s: %s is not the program's own", name, f)
+				}
+			}
+		}
+	}
+}
+
 // A module without a host in its name ("module shop") is told from the standard library.
 func TestLearnPlainModule(t *testing.T) {
 	p := Learn([]api.Stack{stack(1, "runtime.goexit", "net/http.(*conn).serve", "shop/cart.Total", "github.com/shopspring/decimal.Add")})
@@ -161,8 +189,12 @@ func TestShort(t *testing.T) {
 	for in, want := range map[string]string{
 		app + "web.(*Server).search":                        "web.(*Server).search",
 		"slices.SortFunc[go.shape.[]github.com/a/b.T]":      "slices.SortFunc[go.shape.[]github.com/a/b.T]",
-		"gopkg.in/natefinch/lumberjack%2ev2.(*Logger).mill": "lumberjack%2ev2.(*Logger).mill",
-		"main.hot": "main.hot", "dictFind": "dictFind", "[kernel]": "[kernel]",
+		"gopkg.in/natefinch/lumberjack%2ev2.(*Logger).mill": "lumberjack.(*Logger).mill",
+		"github.com/jackc/pgx/v5.(*Conn).Query":             "pgx.(*Conn).Query",
+		"github.com/caddyserver/caddy/v2.Run":               "caddy.Run",
+		"github.com/go-chi/chi/v5/middleware.RequestID":     "middleware.RequestID",
+		"shop/v1/v2api.Get":                                 "v2api.Get",
+		"main.hot":                                          "main.hot", "dictFind": "dictFind", "[kernel]": "[kernel]",
 		"[unknown] libc.so.6+0x12": "[unknown] libc.so.6+0x12",
 	} {
 		if got := Short(in); got != want {

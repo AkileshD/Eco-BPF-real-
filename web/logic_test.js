@@ -34,6 +34,7 @@ test("format", () => {
   assert.equal(L.shortName(PKG + "search.rankNaive"), "search.rankNaive");
   assert.equal(L.shortName("net/http.(*conn).serve"), "http.(*conn).serve");
   assert.equal(L.shortName("slices.SortFunc[go.shape.[]a/b.T]"), "slices.SortFunc[go.shape.[]a/b.T]");
+  assert.deepEqual(["github.com/jackc/pgx/v5.(*Conn).Query", "gopkg.in/yaml%2ev3.Marshal", "shop/v1/v2api.Get"].map(L.shortName), ["pgx.(*Conn).Query", "yaml.Marshal", "v2api.Get"]);
   assert.equal(L.shortName("[unknown] a+0x1"), "[unknown] a+0x1");
 });
 
@@ -145,8 +146,9 @@ test("names", () => {
   assert.equal(W.fn(PKG + "search.rankNaive"), "search.rankNaive");
   assert.equal(W.fn("[kernel]"), "the kernel");
   assert.equal(W.fn("[unknown] kworkerd+0x41a0"), "code without a name");
-  assert.equal(W.fn("slices.SortFunc[go.shape.[]a/b.T,go.shape.int]"), "slices.SortFunc[…]");
-  const handlers = { "web.(*Server).collegeReport": "College report", "web.(*Server).search": "Search", "web.(*Server).checkIn-fm": "Check in", "web.New.func3": "New", "x/fileserver.(*FileServer).ServeHTTP": "File server", "x/reverseproxy.(*Handler).ServeHTTP": "reverseproxy", "web.(*API).getHTTPStatus": "Get HTTP status", "github.com/prometheus/client_golang/prometheus/promhttp.HandlerFor.func1": "promhttp" };
+  assert.equal(W.fn("slices.SortFunc[go.shape.[]a/b.T,go.shape.int]"), "slices.SortFunc[...]");
+  const handlers = { "web.(*Server).collegeReport": "College report", "web.(*Server).search": "Search", "web.(*Server).checkIn-fm": "Check in", "web.New.func3": "New", "x/fileserver.(*FileServer).ServeHTTP": "File server", "x/reverseproxy.(*Handler).ServeHTTP": "reverseproxy", "web.(*API).getHTTPStatus": "Get HTTP status", "github.com/prometheus/client_golang/prometheus/promhttp.HandlerFor.func1": "promhttp", "example.com/shop/pb._Catalog_Search_Handler": "Catalog/Search", "google.golang.org/grpc.(*Server).handleStream": "gRPC itself",
+    "github.com/labstack/echo/v4.(*Echo).ServeHTTP": "echo", "github.com/gofiber/fiber/v2.(*App).next": "fiber", "connectrpc.com/connect.NewUnaryHandler[...].func2": "connect", "main.(*page).ServeHTTP": "Page" };
   for (const name in handlers) assert.equal(W.request(name), handlers[name]);
   const oc = campus(naive);
   assert.deepEqual([{ comm: "oncampus" }, { comm: "[kernel]" }, { comm: "ecobpf" }, { comm: "" }].map((p) => W.program(p, oc)), ["On Campus", "Kernel threads", "EcoBPF itself", "Ended too soon to name"]);

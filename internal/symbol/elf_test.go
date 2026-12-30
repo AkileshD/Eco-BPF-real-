@@ -52,6 +52,21 @@ func TestBinaryKnownFuncs(t *testing.T) {
 	}
 }
 
+// The third name is one of a real gRPC server.
+func TestWithoutTypes(t *testing.T) {
+	for in, want := range map[string]string{
+		"main.main": "main.main",
+		"slices.SortFunc[go.shape.[]github.com/a/b.T,go.shape.int]": "slices.SortFunc[...]",
+		`google.golang.org/grpc.(*GenericServerStream[go.shape.struct { example.com/shop.state "protogen:\"open.v1\""; N []int32 "json:\"n,omitempty\"" },go.shape.struct { x int }]).Recv`: "google.golang.org/grpc.(*GenericServerStream[...]).Recv",
+		"a.(*L[go.shape.int]).Do.(*M[go.shape.int]).each.func1": "a.(*L[...]).Do.(*M[...]).each.func1",
+		`a.F[go.shape.struct { X int "re:\"[a-\"" }].func1`:     "a.F[...].func1",
+	} {
+		if got := withoutTypes(in); got != want {
+			t.Errorf("%s\n got %s\nwant %s", in, got, want)
+		}
+	}
+}
+
 // likeExternalLinker returns a copy of a binary changed the way an external linker
 // writes it: .text starts before the Go code (C start-up code sits there), and in a PIE
 // the words that relocations fill in at start are zero in the file.

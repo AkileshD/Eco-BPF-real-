@@ -190,8 +190,9 @@ func Compute(samples []Sample, pkgUJ uint64, idleUJ float64, sym Symbolizer) Rep
 
 // frames returns a sample's stack as function names, root first and leaf last.
 // All kernel frames collapse into KernelFrame, which sits below the user frames, so it
-// is the leaf whenever the kernel stack is non-empty. A sample with no frames at all
-// is the one-frame path [UnknownFrame]. The path is never empty.
+// is the leaf whenever the kernel stack is non-empty. Only a KernelSymbolizer has them
+// below it by name. A sample with no frames at all is the one-frame path [UnknownFrame].
+// The path is never empty.
 func frames(s Sample, sym Symbolizer) []string {
 	path := make([]string, 0, len(s.User)+1)
 	for i := len(s.User) - 1; i >= 0; i-- {
@@ -204,6 +205,11 @@ func frames(s Sample, sym Symbolizer) []string {
 	switch {
 	case len(s.Kernel) > 0:
 		path = append(path, KernelFrame)
+		if sym, ok := sym.(KernelSymbolizer); ok {
+			for i := len(s.Kernel) - 1; i >= 0; i-- {
+				path = append(path, sym.ResolveKernel(LookupAddr(s.Kernel[i], i)))
+			}
+		}
 	case len(s.User) == 0:
 		path = append(path, UnknownFrame)
 	}

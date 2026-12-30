@@ -70,7 +70,7 @@ func runGhosts(args []string, stdout, stderr io.Writer) int {
 
 func printGhosts(w io.Writer, a ghostsAnswer, seconds float64, n int) {
 	if len(a.Programs) == 0 {
-		fmt.Fprintf(w, "No program here answered requests that EcoBPF can recognize (Go net/http servers and Caddy) in the last %.0f s.\n", seconds)
+		fmt.Fprintf(w, "No program here answered requests that EcoBPF can recognize (Go web servers, gRPC and Caddy) in the last %.0f s.\n", seconds)
 		return
 	}
 	found := false

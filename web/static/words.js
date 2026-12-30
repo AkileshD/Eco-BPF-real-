@@ -83,18 +83,21 @@
   function fn(name) {
     if (name === "[kernel]") return "the kernel";
     if (name.startsWith("[unknown]")) return "code without a name";
-    return L.shortName(name).replace(/\[go\.shape\..*\]/, "[…]");
+    return L.shortName(name).replace(/\[go\.shape\..*\]/, "[...]"); // in recordings of before 2027
   }
 
   // request makes "College report" from the name of a handler, "….(*Server).collegeReport". A
   // handler with the usual name ServeHTTP is called like its type, or else its package.
   function request(name) {
-    const p = L.shortName(name).replace(/(\.func\d+)+(\.\d+)*$/, "").replace(/-fm$/, "").split(".");
+    const rpc = /\._([^._/]+)_(\w+)_Handler$/.exec(name); // gRPC's own function for each method
+    if (rpc) return rpc[1] + "/" + rpc[2];
+    if (name === "google.golang.org/grpc.(*Server).handleStream") return "gRPC itself";
+    const p = L.shortName(name).replace(/\[.*\]/, "").replace(/(\.func\d+)+(\.\d+)*$/, "").replace(/-fm$/, "").split(".");
     let last = p[p.length - 1];
-    if (p.length > 1 && /^(HandlerFor|HandlerFunc|Handler|Handle)$/.test(last)) return p[0]; // a library's only handler
+    if (p.length > 1 && /^(HandlerFor|HandlerFunc|(New\w*)?Handler|Handle|next)$/.test(last)) return p[0]; // a library's only handler
     if (last === "ServeHTTP") {
       const type = (p[p.length - 2] || "").replace(/[(*)]/g, "");
-      if (!type || p.length < 3 || /^(Handler|Server|Mux|Router)$/.test(type)) return p[0];
+      if (!type || p.length < 3 || /^(Handler|Server|Mux|Router|Engine|Echo)$/.test(type)) return p[0];
       last = type;
     }
     const words = last.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2").replace(/_/g, " ").trim().split(/\s+/)

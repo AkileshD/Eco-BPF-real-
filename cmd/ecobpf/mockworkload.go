@@ -161,6 +161,7 @@ func mockWorkload() (sampler.Sampler, energySymbolizer, processes) {
 		{Addr: hash, Size: 0x200, Name: "crypto/sha256.block", Module: "/mock/webapp"},
 		{Addr: handler, Size: 0x100, Name: "main.handleLogin", Module: "/mock/webapp"},
 		{Addr: serve, Size: 0x100, Name: "net/http.HandlerFunc.ServeHTTP", Module: "/mock/webapp"},
+		{Addr: kern, Size: 0x200, Name: "tcp_sendmsg", Module: symbol.KernelModule},
 	})
 	return sampler.NewMock(batch, sampler.EventCycles, []int{0, 1}), sym,
 		mockProcesses(map[uint32]string{4242: "busyloop", 4300: "webapp"}, func(id uint64) service.Service { return services[id] })

@@ -45,6 +45,11 @@
       const i = name.indexOf(c);
       if (i >= 0 && i < cut) cut = i;
     }
+    const version = /(\/|%2e)v\d+\./.exec(name.slice(0, cut)); // pgx/v5.Connect is pgx.Connect
+    if (version) {
+      cut = version.index;
+      name = name.slice(0, cut) + name.slice(cut + version[0].length - 1);
+    }
     const slash = name.lastIndexOf("/", cut - 1);
     return slash >= 0 ? name.slice(slash + 1) : name;
   }

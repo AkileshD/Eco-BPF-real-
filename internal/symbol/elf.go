@@ -11,6 +11,7 @@ import (
 	"io"
 	"slices"
 	"sort"
+	"strings"
 )
 
 // ErrNoSymbols means a binary has neither an ELF symbol table nor a Go pclntab.
@@ -80,9 +81,37 @@ func LoadBinary(r io.ReaderAt, debugFile func(buildID string) (openFile, error))
 func goFunctions(tab *gosym.Table) []function {
 	out := make([]function, len(tab.Funcs))
 	for i, f := range tab.Funcs {
-		out[i] = function{f.Entry, f.End - f.Entry, f.Name}
+		out[i] = function{f.Entry, f.End - f.Entry, withoutTypes(f.Name)}
 	}
 	return out
+}
+
+// withoutTypes writes [...] for the types that a generic function was made for, as Go's own
+// stack traces do. Go lists them in full: a struct with all its fields and their tags, for
+// example. So the name would change with every new field.
+func withoutTypes(name string) string {
+	if !strings.Contains(name, "[") {
+		return name
+	}
+	var b strings.Builder
+	depth := 0
+	for _, r := range name {
+		switch {
+		case r == '[':
+			if depth == 0 {
+				b.WriteString("[...]")
+			}
+			depth++
+		case r == ']':
+			depth--
+		case depth == 0:
+			b.WriteRune(r)
+		}
+	}
+	if depth != 0 { // a bracket in a field's tag: the types end at the last one
+		return name[:strings.IndexByte(name, '[')] + "[...]" + name[strings.LastIndexByte(name, ']')+1:]
+	}
+	return b.String()
 }
 
 // separateSymbols reads the symbol table of a stripped file from its debug file. The

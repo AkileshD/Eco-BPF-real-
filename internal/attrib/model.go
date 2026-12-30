@@ -45,6 +45,14 @@ type Symbolizer interface {
 	Resolve(tgid uint32, addr uint64) string
 }
 
+// KernelSymbolizer is a Symbolizer that names the kernel's functions too. They come below
+// KernelFrame, which then stands for all that the kernel did. With any other Symbolizer,
+// the whole kernel is that one function.
+type KernelSymbolizer interface {
+	Symbolizer
+	ResolveKernel(addr uint64) string
+}
+
 // Raw is a Symbolizer that does no symbolization: it names a frame by its hex address.
 // Functions are keyed by (TGID, Name), so equal addresses in different processes stay apart.
 type Raw struct{}

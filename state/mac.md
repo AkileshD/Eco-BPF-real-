@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: gRPC servers (`endpoint.GRPC`: which method a stack works for), and short names for Go's generic functions (claimed 2026-12-30). In the cloud: does the new question for the model (`advisor.Question`) help?
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: names for programs that end within an interval, such as compilers and shell commands (backlog, S6 and S7; claimed 2026-12-30). In the cloud: does the new question for the model (`advisor.Question`) help?
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/endpoint/`, `internal/symbol/`, `internal/ghost/`, `internal/flow/`, `internal/owner/`, `web/`, `internal/advisor/`
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/proclog/` (new), `internal/symbol/`, `internal/top/`, `cmd/ecobpf/`, `internal/advisor/`
 
 **Next session (Mac):** every session on the road for the Mac is built. The owner decides when to open a first real pull request to try S38, and whether the X-ray gets a page of the dashboard (mockup first). Until then: bugs, and lines from `state/backlog.md` that need no decision.
 
@@ -482,3 +482,13 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - The X-ray is not saved: it needs every stack for every step of time.
 - **After S35 (2026-12-30, Mac):** a container that is renamed while it runs (`docker rename web web-old`) has its new name in EcoBPF within a minute (`internal/service`, backlog from S30). If its file is gone, it keeps the last one.
 - **After S35 (2026-12-30, Mac):** On Campus's comments and the dashboard's advice no longer say that the redundant versions work "after the answer". The X-ray showed that two thirds of Prefetch's guesses run while the page is still being written. What is true: the answer does not wait for them.
+- **After S35 (2026-12-30, Mac):** EcoBPF knows gRPC servers and the usual web frameworks, not only `net/http` and Caddy (backlog, from M4 and S22). `-endpoints`, `ghosts`, `whatif` and the dashboard all use it.
+  - **gRPC:** each method has its own row, named "Catalog/Search" (`endpoint.GRPC`). It is the function that protoc generates for the method, the first one below `grpc.(*Server).handleStream`. What gRPC does before that has one row for itself.
+  - **Gin, Echo, chi, gorilla/mux, httprouter, Fiber, Connect:** the handler is the first function below the router that isn't the framework's own. Before, all requests of Gin, Echo and httprouter were one row each, and Fiber's were in no row, because it doesn't use `net/http`.
+  - **A framework is never "the program's own code"** any more (`owner.Framework`). `ghosts` could show Gin's functions as the program's own.
+  - **Checked in the cloud** (mock watts): gRPC 1.60 and 1.86, plain, with interceptors and with a pool of workers (run 52751661407). One server with all the frameworks: before, one row for each, now every handler has its own (run 52752672788). Connect's packing of the answers is a row of its own, because the stack doesn't say for which method.
+  - Finding the handler takes 0.65 µs per stack.
+- **After S35 (2026-12-30, Mac):** shorter names. Go's generic functions end in `[...]`, as in Go's own traces: a name could hold whole structs and be hundreds of characters long. A version at the end of a path is left out where names are short (`pgx.Connect`, not `v5.Connect`). A method and the copy that Go makes of it for pointers are one step in the picture.
+- **After S35 (2026-12-30, Mac):** `ecobpf energy -kernel-detail` names the kernel's functions (backlog, from S4 and S9). `[kernel]` is then their sum, and without the flag nothing changes (locked decision 4).
+  - The names come from the same place as in `top -kernel-detail` (`/proc/kallsyms`). If the kernel hides its addresses, there is a warning and the old view.
+  - **Checked in the cloud** (run 52753637427, Ubuntu 24.04 and 22.04, mock watts): for each program, the kernel's functions add up to `[kernel]`, all of them have names, and the split still adds up. For `dd` it shows that most of a tiny read or write is the way in and out of the kernel, not the copying.

@@ -63,7 +63,7 @@ cd "$TMPDIR/ecobpf-dev"
 
 `s` lists services and containers instead, `p` the pages of Go web servers (with `serve -requests`), and `f` functions again. A taller window shows more of them. `-comm caddy` shows only one program's, `-window 1m` averages over a longer time. When the agent stops, it says so and goes on when the agent is back. Without a UTF-8 locale it draws with plain letters, and `NO_COLOR=1` turns the color off.
 
-Without a running agent, `sudo ecobpf energy` prints a table every second, as plain lines. `-endpoints` shows the request handlers of Go web servers instead of functions. `-sort total` puts the functions first that use the most together with all that they call.
+Without a running agent, `sudo ecobpf energy` prints a table every second, as plain lines. `-endpoints` shows the request handlers of Go web servers and the methods of gRPC servers instead of functions. `-sort total` puts the functions first that use the most together with all that they call. `-kernel-detail` names the kernel's functions too, which are one row `[kernel]` otherwise.
 
 ## Install as a service
 
@@ -349,7 +349,7 @@ Ghost joules? Its own background work:
    ...
 ```
 
-A candidate is a question, not a verdict: a stack can't show whether somebody needs the result. To find out, record the program with and without it and compare. It works for Go `net/http` servers and Caddy.
+A candidate is a question, not a verdict: a stack can't show whether somebody needs the result. To find out, record the program with and without it and compare. It works for servers written in Go: `net/http`, the web frameworks Gin, Echo, chi, gorilla/mux, httprouter, Fiber and Connect, gRPC, and Caddy.
 
 ## What if?
 
@@ -494,7 +494,7 @@ Under `sudo`, `~` is usually root's home.
 | `internal/attrib/` | Pure attribution engine |
 | `internal/chance/` | The ± of a number: how far chance can move it, from its samples |
 | `internal/energy/` | One interval: RAPL delta + samples → joules per function (shared by `energy` and `serve`) |
-| `internal/endpoint/` | Joules per endpoint: the request handler frame in each sampled stack (Go net/http; Caddy by module) |
+| `internal/endpoint/` | Joules per endpoint: the request handler frame in each sampled stack (Go net/http and web frameworks; gRPC by method; Caddy by module) |
 | `internal/owner/` | Which of the program's own functions a stack belongs to, by its function names |
 | `internal/compare/` | What changed between two recorded runs: the pure comparison, the list, the SVG |
 | `internal/service/` | The container, pod or systemd service a process belongs to |

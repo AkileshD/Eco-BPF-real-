@@ -3,13 +3,15 @@
 // (S12). It works on folded stacks (frame names, root first), the form attrib and
 // the API keep, so it never needs the sampler.
 //
-// A Finder is the extension point: GoHTTP knows Go's net/http servers, Caddy knows
-// Caddy's modules. Another framework (gRPC, a C server) is another Finder, added to
-// Default.
+// A Finder is the extension point: GoHTTP knows Go's net/http servers, GRPC those of gRPC,
+// and Caddy knows Caddy's modules. Another framework (a C server) is another Finder, added
+// to Default.
 package endpoint
 
 import (
+	"cmp"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/owner"
@@ -36,18 +38,20 @@ func (fs Finders) Handler(frames []string) (string, bool) {
 }
 
 // Default is what the agent uses. Caddy comes before GoHTTP because Caddy is itself a
-// Go net/http server: GoHTTP would answer for it too, with one row for all requests.
-var Default Finder = Finders{Caddy{}, GoHTTP{}}
+// Go net/http server: GoHTTP would answer for it too, with one row for all requests. gRPC
+// can run behind one as well.
+var Default Finder = Finders{Caddy{}, GRPC{}, GoHTTP{}}
 
-// GoHTTP finds handlers of Go net/http servers.
+// GoHTTP finds handlers of Go net/http servers, and of the well-known web frameworks.
 //
-// The dispatch point is the deepest net/http frame named "...ServeHTTP" (the mux or
-// HandlerFunc that called the handler). Below it, the handler is the first frame that
-// is neither in the standard library nor a closure: middleware wrappers such as
-// requireLogin.func1 are skipped, and method-value wrappers ("search-fm") are folded
-// into their method. If only closures follow, the first closure is the handler (an
-// inline func handler). If only the standard library follows (http.FileServer), the
-// dispatch frame itself is. Pseudo-frames ("[kernel]", "[unknown] ...") end the search.
+// The dispatch point is the deepest frame that calls handlers: net/http's "...ServeHTTP"
+// (the mux or HandlerFunc), or a framework's own way (gin.(*Context).Next). Below it, the
+// handler is the first frame that is neither in the standard library or a framework nor a
+// closure: middleware wrappers such as requireLogin.func1 are skipped, and method-value
+// wrappers ("search-fm") are folded into their method. If only closures follow, the first
+// closure is the handler (an inline func handler). If only the standard library follows
+// (http.FileServer), the dispatch frame itself is. A framework at work for itself is one
+// row. Pseudo-frames ("[kernel]", "[unknown] ...") end the search.
 type GoHTTP struct{}
 
 // closure matches Go's names for closures and go-statement wrappers:
@@ -59,11 +63,24 @@ var closure = regexp.MustCompile(`\.(func|gowrap)\d+(\.\d+)*$`)
 // net/http is in net/http/internal/http2.
 var standardHandler = regexp.MustCompile(`^(expvar\.|net/http/[^i])`)
 
+// callsHandlers knows the functions of net/http and of the web frameworks that call handlers.
+func callsHandlers(function string) bool {
+	switch function[strings.LastIndexByte(function, '.')+1:] {
+	case "ServeHTTP":
+		return strings.HasPrefix(function, "net/http.") || owner.Framework(function)
+	case "handleHTTPRequest", "Next", "next", "routeHTTP", "serveConn": // Gin, Fiber, chi, fasthttp
+		return owner.Framework(function)
+	case "func1":
+		return strings.HasSuffix(function, ".(*Echo).add.func1")
+	}
+	return false
+}
+
 // Handler implements Finder.
 func (GoHTTP) Handler(frames []string) (string, bool) {
 	anchor := -1
 	for i, f := range frames {
-		if strings.HasPrefix(f, "net/http.") && strings.HasSuffix(f, ".ServeHTTP") {
+		if callsHandlers(f) {
 			anchor = i
 		}
 	}
@@ -85,19 +102,35 @@ func (GoHTTP) Handler(frames []string) (string, bool) {
 			}
 			continue
 		}
+		if owner.Framework(f) {
+			continue
+		}
 		return f, true
 	}
-	if firstClosure != "" {
+	switch at := frames[anchor]; {
+	case firstClosure != "":
 		return firstClosure, true
+	case strings.HasPrefix(at, fasthttp): // it reads the next request, or sends an answer
+		return "", false
+	case owner.Framework(at):
+		pkg, _, _ := strings.Cut(at, "(")
+		return frames[slices.IndexFunc(frames, func(f string) bool { return strings.HasPrefix(f, pkg) && callsHandlers(f) })], true
+	default:
+		return at, true
 	}
-	return frames[anchor], true
 }
 
-// Serving reports whether a function is net/http's loop over new connections or over the
+const fasthttp = "github.com/valyala/fasthttp."
+
+// Serving reports whether a function is a server's loop over new connections or over the
 // requests of one. What runs in there outside a handler, such as picking a certificate,
 // is still part of answering somebody.
 func Serving(function string) bool {
-	return function == "net/http.(*Server).Serve" || function == "net/http.(*conn).serve"
+	switch function {
+	case "net/http.(*Server).Serve", "net/http.(*conn).serve", fasthttp + "(*Server).Serve", fasthttp + "(*Server).serveConn", fasthttp + "(*workerPool).workerFunc":
+		return true
+	}
+	return grpcServing.MatchString(function)
 }
 
 // Method is the key two names of one method share. Go makes a wrapper p.(*T).M for every
@@ -109,14 +142,11 @@ func Method(handler string) string {
 var pointerReceiver = strings.NewReplacer("(*", "", ")", "")
 
 // Label is the short endpoint name shown in tables: the handler function without its
-// package path ("web.(*Server).search" for ".../demo/app/web.(*Server).search"), or
-// Caddy's own name for one of its modules ("file_server").
+// import path ("web.(*Server).search" for ".../demo/app/web.(*Server).search"), Caddy's
+// own name for one of its modules ("file_server"), or a gRPC method ("Catalog/Search").
 func Label(handler string) string {
-	if name := caddyName(handler); name != "" {
+	if name := cmp.Or(caddyName(handler), grpcName(handler)); name != "" {
 		return name
 	}
-	if i := strings.LastIndexByte(handler, '/'); i >= 0 {
-		return handler[i+1:]
-	}
-	return handler
+	return owner.Short(handler)
 }

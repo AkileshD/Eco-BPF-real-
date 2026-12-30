@@ -33,8 +33,8 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/internal/top"
 )
 
-// energySymbolizer is what `energy` needs from symbol.Resolver (kernel frames are
-// collapsed, so it never needs kallsyms).
+// energySymbolizer is what `energy` needs from symbol.Resolver. Only -kernel-detail needs
+// the kernel's symbols (kallsyms).
 type energySymbolizer interface {
 	symbol.Symbolizer
 	Refresh()
@@ -57,6 +57,7 @@ type energyOptions struct {
 	comm      string
 	sort      string // sortSelf or sortTotal
 	endpoints bool
+	kernel    bool
 }
 
 // runEnergy is `ecobpf energy`: every interval it reads RAPL and drains the sampler,
@@ -72,13 +73,17 @@ func runEnergy(args []string, stdout, stderr io.Writer) int {
 	pid := fl.Int("pid", 0, "only show this process (pid = TGID); 0 = all")
 	fl.StringVar(&o.comm, "comm", "", "only show processes with this command name (as in /proc/<pid>/comm)")
 	sortVar(fl, &o.sort)
-	fl.BoolVar(&o.endpoints, "endpoints", false, "the request handlers of Go web servers and Caddy's modules instead of functions")
+	fl.BoolVar(&o.endpoints, "endpoints", false, "instead of functions: the request handlers of Go web servers, gRPC methods and Caddy's modules")
+	fl.BoolVar(&o.kernel, "kernel-detail", false, "name the kernel's functions (from /proc/kallsyms) and not only their sum, [kernel]")
 	if !parseFlags(fl, args, stderr, func() error {
 		if err := checkSort(o.sort); err != nil {
 			return err
 		}
 		if o.endpoints && o.sort != sortSelf {
 			return errors.New("-endpoints does not take -sort: a request handler counts with all that it calls")
+		}
+		if o.endpoints && o.kernel {
+			return errors.New("-endpoints does not take -kernel-detail: it lists no functions")
 		}
 		if err := o.pipelineFlags.validate(); err != nil {
 			return err
@@ -102,6 +107,14 @@ func runEnergy(args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, "energy", err)
 	}
 	defer p.Close()
+	if k, ok := p.sym.(interface {
+		Kernel() (*symbol.Kallsyms, error)
+	}); ok && o.kernel {
+		if _, err := k.Kernel(); err != nil {
+			p.warn.warnOnce("kallsyms", fmt.Sprintf("no -kernel-detail: %v", err))
+			o.kernel = false
+		}
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -110,7 +123,7 @@ func runEnergy(args []string, stdout, stderr io.Writer) int {
 			p.source, p.idleWatts, p.idleSource, p.s.Event(), o.freq, len(p.s.CPUs()), o.sf.interval)
 		fmt.Fprintln(stdout, "# per-function joules are estimates (cycle share of active package energy)")
 	}
-	show := energy.Options{PID: o.pid, Comm: o.comm, N: o.n, ByTotal: o.sort == sortTotal}
+	show := energy.Options{PID: o.pid, Comm: o.comm, N: o.n, ByTotal: o.sort == sortTotal, KernelDetail: o.kernel}
 	if !o.json {
 		show.N = 0 // all: printEnergy cuts the list, and unnamed has to see the rest
 	}

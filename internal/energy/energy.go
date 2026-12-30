@@ -9,6 +9,7 @@ package energy
 import (
 	"math"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
@@ -34,6 +35,8 @@ type Options struct {
 	N    int    // keep the first N rows; 0 = all
 
 	ByTotal bool // the biggest total first, not the biggest self
+
+	KernelDetail bool // the kernel's functions by name; [kernel] is then their sum
 }
 
 // Row is one function of one process. Energies are in joules.
@@ -89,13 +92,18 @@ type Result struct {
 }
 
 // Compute attributes one interval with attrib.Attribute (cycle share) and builds the
-// rows. sym names user frames; kernel frames collapse into attrib.KernelFrame. comm
-// may be nil (names stay empty, and a Comm filter then matches nothing).
+// rows. sym names user frames; kernel frames collapse into attrib.KernelFrame, unless
+// opt.KernelDetail asks for their names. comm may be nil (names stay empty, and a Comm
+// filter then matches nothing).
 func Compute(in Input, sym symbol.Symbolizer, comm top.CommFunc, opt Options) Result {
 	rec := &moduleRecorder{sym: sym, mods: map[fnKey]string{}}
+	var names attrib.Symbolizer = rec
+	if opt.KernelDetail {
+		names = kernelRecorder{rec}
+	}
 	rep := attrib.Attribute(attrib.Interval{
 		Start: in.Start, End: in.End, EnergyUJ: in.PackageUJ, Samples: in.Samples,
-	}, in.IdleWatts, rec)
+	}, in.IdleWatts, names)
 
 	diff, ok := CheckInvariant(rep)
 	res := Result{
@@ -139,7 +147,7 @@ func Compute(in Input, sym symbol.Symbolizer, comm top.CommFunc, opt Options) Re
 		}
 		r := Row{
 			SelfJ: f.SelfUJ / 1e6, TotalJ: f.TotalUJ / 1e6,
-			Function: f.Name, Module: rec.module(f.TGID, f.Name),
+			Function: strings.TrimPrefix(f.Name, inKernel), Module: rec.module(f.TGID, f.Name),
 			PID: f.TGID, Comm: commOf(f.TGID),
 			SelfWeight: f.SelfWeight, TotalWeight: f.TotalWeight,
 			SelfSamples: f.SelfBasis.Samples, TotalSamples: f.TotalBasis.Samples,
@@ -214,11 +222,25 @@ func (m *moduleRecorder) Resolve(tgid uint32, addr uint64) string {
 }
 
 func (m *moduleRecorder) module(tgid uint32, name string) string {
-	switch name {
-	case attrib.KernelFrame:
+	switch {
+	case name == attrib.KernelFrame:
 		return top.KernelModule
-	case attrib.UnknownFrame:
+	case name == attrib.UnknownFrame:
 		return ""
+	case strings.HasPrefix(name, inKernel):
+		tgid = 0 // the same for every process
 	}
 	return m.mods[fnKey{tgid, name}]
+}
+
+// kernelRecorder names the kernel's functions too.
+type kernelRecorder struct{ *moduleRecorder }
+
+// inKernel marks their names, because a program can have a memcpy as well.
+const inKernel = attrib.KernelFrame + " "
+
+func (m kernelRecorder) ResolveKernel(addr uint64) string {
+	fn, mod, _ := m.sym.Resolve(0, addr)
+	m.mods[fnKey{0, inKernel + fn}] = mod
+	return inKernel + fn
 }

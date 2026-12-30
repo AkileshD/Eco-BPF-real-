@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
 	"github.com/AkileshD/Eco-BPF-real-/internal/rapl"
 	"github.com/AkileshD/Eco-BPF-real-/internal/sampler"
+	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
 )
 
 // scriptSource is an EnergySource whose n-th reading (n = 0 for NewMeter's) comes
@@ -87,7 +89,8 @@ func TestEnergyFlags(t *testing.T) {
 		{"bad event", []string{"energy", "-event", "llc"}, 2, "", "unknown event"},
 		{"bad sort", []string{"energy", "-sort", "name"}, 2, "", "want self or total"},
 		{"sorted handlers", []string{"energy", "-endpoints", "-sort", "total"}, 2, "", "does not take -sort"},
-		{"unknown flag", []string{"energy", "-kernel-detail"}, 2, "", "flag provided but not defined"},
+		{"handlers of the kernel", []string{"energy", "-endpoints", "-kernel-detail"}, 2, "", "does not take -kernel-detail"},
+		{"unknown flag", []string{"energy", "-raw"}, 2, "", "flag provided but not defined"},
 	} {
 		t.Run(tc.name, func(t *testing.T) { checkCLI(t, tc) })
 	}
@@ -299,6 +302,23 @@ func TestEnergyEndpoints(t *testing.T) {
 	}
 	if math.Abs(sum-r.Window.ActiveJ) > 1e-9*sum || r.Endpoints[0].Name == "" {
 		t.Errorf("the handlers add up to %v J, active energy is %v J: %+v", sum, r.Window.ActiveJ, r.Endpoints[0])
+	}
+}
+
+func TestEnergyKernelDetail(t *testing.T) {
+	sym := energyEnv(t, &fakeSampler{batch: busyBatch()}, func(i int) (uint64, error) { return uint64(i) * 1_000_000, nil })
+	args := []string{"-idle-watts", "0", "-count", "1"}
+	kernelRow := regexp.MustCompile(`(?m)^.*clear_page +vmlinux +42/busyloop$`)
+	if out, errOut, code := runEnergyCLI(args...); code != 0 || kernelRow.MatchString(out) || !strings.Contains(out, "[kernel]") {
+		t.Errorf("without the flag: exit %d\n%s%s", code, out, errOut)
+	}
+	args = append(args, "-kernel-detail")
+	if out, errOut, code := runEnergyCLI(args...); code != 0 || !kernelRow.MatchString(out) {
+		t.Errorf("exit %d\n%s%s", code, out, errOut)
+	}
+	sym.kernelErr = symbol.ErrKallsymsRestricted
+	if out, errOut, code := runEnergyCLI(args...); code != 0 || kernelRow.MatchString(out) || !strings.Contains(errOut, "no -kernel-detail: kallsyms addresses are hidden") {
+		t.Errorf("hidden addresses: exit %d\n%s%s", code, out, errOut)
 	}
 }
 

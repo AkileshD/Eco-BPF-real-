@@ -90,11 +90,17 @@ func (s *step) next(key, name, kind string, of api.Stack) *step {
 		n = &step{name: name, kind: kind, steps: map[string]*step{}, burned: map[string]*energy{}}
 		s.steps[key] = n
 	}
-	if len(name) < len(n.name) { // the method itself, not Go's wrapper around it
-		n.name = name
-	}
+	n.call(name)
 	n.add(of)
 	return n
+}
+
+// call gives a step the shorter of its two names: the method itself, not Go's wrapper
+// around it.
+func (s *step) call(name string) {
+	if len(name) < len(s.name) {
+		s.name = name
+	}
 }
 
 // follow adds up the stacks of one program.
@@ -118,12 +124,17 @@ func follow(stacks []api.Stack, requests endpoint.Finder) *step {
 			at = root.next(Outside, Outside, Outside, s)
 			frames, startedBy = background(program, frames)
 		}
-		start, seen := at, map[string]bool{}
+		start, seen := at, map[string]*step{}
 		for _, f := range frames {
 			name := owner.WrittenIn(f)
-			if program.Own(name) && !seen[name] { // a function that calls itself is one step
-				seen[name] = true
-				at = at.next(name, name, Function, s)
+			key := endpoint.Method(name)
+			switch {
+			case !program.Own(name):
+			case seen[key] == nil:
+				at = at.next(key, name, Function, s)
+				seen[key] = at
+			default: // a function that calls itself, or a method below its wrapper, is one step
+				seen[key].call(name)
 			}
 		}
 		switch {
@@ -131,7 +142,7 @@ func follow(stacks []api.Stack, requests endpoint.Finder) *step {
 			kind := work(program, s.Frames)
 			at = at.next(kind, kind, Other, s)
 		case startedBy != "":
-			start.steps[owner.WrittenIn(frames[0])].startedBy = startedBy
+			start.steps[endpoint.Method(owner.WrittenIn(frames[0]))].startedBy = startedBy
 		}
 		leaf := s.Frames[len(s.Frames)-1]
 		if at.burned[leaf] == nil {

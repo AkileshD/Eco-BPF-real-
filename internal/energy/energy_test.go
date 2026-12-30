@@ -2,6 +2,7 @@ package energy
 
 import (
 	"encoding/json"
+	"maps"
 	"math"
 	"math/rand"
 	"testing"
@@ -70,6 +71,36 @@ func TestComputeAllProcesses(t *testing.T) {
 	}
 	if len(res.Processes) != 2 || res.Processes[0].PID != 42 || !near(res.Processes[0].EnergyJ, 7.2) || res.Processes[1].Comm != "other" {
 		t.Errorf("processes = %+v", res.Processes)
+	}
+}
+
+// The kernel's functions have their own rows, also if the program has one with the same name.
+func TestComputeKernelDetail(t *testing.T) {
+	const kernel = 0xffffffff81000000
+	sym := symbol.NewStatic([]symbol.StaticSym{
+		{Addr: 0x1000, Size: 0x100, Name: "write", Module: "/lib/libc.so.6"},
+		{Addr: 0x2000, Size: 0x100, Name: "memcpy", Module: "/lib/libc.so.6"},
+		{Addr: kernel, Size: 0x100, Name: "ksys_write", Module: "[kernel]"},
+		{Addr: kernel + 0x100, Size: 0x100, Name: "memcpy", Module: "[kernel]"},
+		{Addr: kernel + 0x200, Size: 0x100, Name: "nf_hook", Module: "[nf_tables]"},
+	})
+	in := testInput()
+	in.Samples = []attrib.Sample{
+		{TGID: 42, User: []uint64{0x1010}, Kernel: []uint64{kernel + 0x110, kernel + 0x20}, Weight: 50, Count: 5},
+		{TGID: 42, User: []uint64{0x1010}, Kernel: []uint64{kernel + 0x210, kernel + 0x100}, Weight: 20, Count: 2}, // the call ended ksys_write
+		{TGID: 42, User: []uint64{0x2010}, Weight: 30, Count: 3},
+	}
+	got := map[string][2]float64{}
+	res := Compute(in, sym, comms, Options{KernelDetail: true})
+	for _, r := range res.Rows {
+		got[r.Function+" "+r.Module] = [2]float64{math.Round(100 * r.SelfJ), math.Round(100 * r.TotalJ)}
+	}
+	want := map[string][2]float64{ // in 0.01 J
+		"write /lib/libc.so.6": {0, 560}, "memcpy /lib/libc.so.6": {240, 240}, "[kernel] [kernel]": {0, 560},
+		"ksys_write [kernel]": {0, 560}, "memcpy [kernel]": {400, 400}, "nf_hook [nf_tables]": {160, 160},
+	}
+	if !maps.Equal(got, want) || !res.InvariantOK {
+		t.Errorf("got %v\nwant %v (invariant %v)", got, want, res.InvariantOK)
 	}
 }
 

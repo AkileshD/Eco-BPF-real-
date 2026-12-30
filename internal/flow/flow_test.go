@@ -102,6 +102,24 @@ func TestBuild(t *testing.T) {
 	}
 }
 
+// A gRPC server calls its methods through an interface, so Go puts a wrapper in between:
+// catalog.Watch is called by (*catalog).Watch. Both are the same step.
+func TestBuildMethodWithWrapper(t *testing.T) {
+	const g = "google.golang.org/grpc.(*Server)."
+	watch := []string{"runtime.goexit", g + "serveStreams.func2.1", g + "handleStream", g + "processRPC", "shop/pb._Catalog_Watch_Handler", "main.(*catalog).Watch", "main.catalog.Watch", "main.work"}
+	got := Build([]api.Stack{
+		stack("shopd", 1, watch[:6]...), // the wrapper itself
+		stack("shopd", 6, watch...),
+		stack("shopd", 2, "runtime.goexit", g+"handleRawConn.func1", g+"serveStreams", "syscall.read"),
+	}, endpoint.Default, noMargin)
+	want := []string{"pb._Catalog_Watch_Handler 7 (main.catalog.Watch 7 (main.work 6 [main.work 6]) [main.(*catalog).Watch 1])", "outside 2 (HTTP handling 2 [syscall.read 2])"}
+	for i, s := range got[0].Steps {
+		if i >= len(want) || draw(s) != want[i] {
+			t.Errorf("step %d: %s", i, draw(s))
+		}
+	}
+}
+
 // Work outside requests is the same here and in `ecobpf ghosts`.
 func TestBuildAgreesWithGhosts(t *testing.T) {
 	outside := map[string]float64{}

@@ -1,6 +1,9 @@
 package endpoint
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 const web = "github.com/AkileshD/Eco-BPF-real-/demo/app/web"
 
@@ -70,6 +73,66 @@ func TestGoHTTP(t *testing.T) {
 	}
 }
 
+// Stacks of real servers (Gin 1.13, Echo 4.16, chi 5.5, gorilla/mux 1.8, httprouter 1.3,
+// Fiber 2.52), from the first frame below the server on.
+func TestFrameworks(t *testing.T) {
+	const (
+		std   = "net/http.HandlerFunc.ServeHTTP"
+		gin   = "github.com/gin-gonic/gin."
+		echo  = "github.com/labstack/echo/v4."
+		chi   = "github.com/go-chi/chi/v5."
+		fiber = "github.com/gofiber/fiber/v2."
+	)
+	ginChain := []string{gin + "(*Engine).ServeHTTP", gin + "(*Engine).handleHTTPRequest", gin + "(*Context).Next", gin + "LoggerWithConfig.func1", gin + "(*Context).Next", "main.ginAuth", gin + "(*Context).Next"}
+	echoChain := []string{echo + "(*Echo).ServeHTTP", "github.com/labstack/echo/v4/middleware.LoggerWithConfig.func3.1", "main.main.Recover.RecoverWithConfig.func5.1", "main.echoAuth.func1", echo + "(*Echo).add.func1"}
+	chiChain := []string{chi + "(*Mux).ServeHTTP", std, "github.com/go-chi/chi/v5/middleware.RequestID.func1", std, chi + "(*Mux).routeHTTP-fm", chi + "(*Mux).routeHTTP"}
+	fiberChain := []string{fiber + "(*App).handler-fm", fiber + "(*App).handler", fiber + "(*App).next"}
+	for _, tc := range []struct {
+		name   string
+		chain  []string
+		more   []string
+		want   string
+		noHTTP bool
+	}{
+		{"Gin", ginChain, []string{"main.ginSearch", gin + "(*Context).Render", "github.com/gin-gonic/gin/render.(*JSON).Render"}, "main.ginSearch", false},
+		{"Gin, its middleware", ginChain[:6], []string{"net/textproto.MIMEHeader.Get"}, "main.ginAuth", false},
+		{"Gin's logger", ginChain[:4], []string{"fmt.Fprint"}, gin + "LoggerWithConfig.func1", false},
+		{"Gin itself", ginChain[:2], []string{gin + "(*node).getValue"}, gin + "(*Engine).ServeHTTP", false},
+		{"Gin between two handlers", ginChain, []string{"runtime.convT"}, gin + "(*Engine).ServeHTTP", false},
+		{"Gin's files", ginChain, []string{gin + "(*RouterGroup).createStaticHandler.func1", "net/http.(*fileHandler).ServeHTTP"}, "net/http.(*fileHandler).ServeHTTP", false},
+		{"Echo", echoChain, []string{"main.api.echoSearch-fm", "main.api.echoSearch", echo + "(*context).JSON"}, "main.api.echoSearch", false},
+		{"Echo itself", echoChain[:1], []string{echo + "(*Router).Find"}, echo + "(*Echo).ServeHTTP", false},
+		{"chi", chiChain, []string{std, "main.(*api).chiList-fm", "main.(*api).chiList"}, "main.(*api).chiList", false},
+		{"chi, a handler with its own type", chiChain, []string{"main.(*page).ServeHTTP"}, "main.(*page).ServeHTTP", false},
+		{"chi itself", chiChain, []string{chi + "(*node).FindRoute"}, chi + "(*Mux).ServeHTTP", false},
+		{"gorilla/mux", []string{"github.com/gorilla/mux.(*Router).ServeHTTP"}, []string{std, "main.muxSearch"}, "main.muxSearch", false},
+		{"httprouter", []string{"github.com/julienschmidt/httprouter.(*Router).ServeHTTP"}, []string{"main.hrSearch"}, "main.hrSearch", false},
+		{"Fiber", fiberChain, []string{"main.fiberList", fiber + "(*Ctx).JSON", "encoding/json.Marshal"}, "main.fiberList", true},
+		{"Fiber itself", fiberChain, []string{fiber + "(*Route).match"}, fiber + "(*App).next", true},
+		{"fasthttp reads a request", nil, []string{fasthttp + "(*RequestHeader).tryRead", "bufio.(*Reader).Peek"}, "", true},
+	} {
+		frames := append(append([]string(nil), serve...), "net/http.(*ServeMux).ServeHTTP")
+		if tc.noHTTP {
+			frames = []string{"runtime.goexit", fasthttp + "(*workerPool).workerFunc", fasthttp + "(*Server).serveConn-fm", fasthttp + "(*Server).serveConn"}
+		}
+		frames = append(append(frames, tc.chain...), tc.more...)
+		if got, ok := Default.Handler(frames); got != tc.want || ok != (tc.want != "") {
+			t.Errorf("%s: %q, %v; want %q", tc.name, got, ok, tc.want)
+		}
+		if !slices.ContainsFunc(frames, Serving) {
+			t.Errorf("%s: not part of serving", tc.name)
+		}
+	}
+}
+
+func BenchmarkHandler(b *testing.B) {
+	frames := stack("net/http.(*ServeMux).ServeHTTP", "net/http.HandlerFunc.ServeHTTP", web+".(*Server).requireLogin.func1", web+".(*Server).search-fm",
+		web+".(*Server).search", "github.com/AkileshD/Eco-BPF-real-/demo/app/search.rankNaive", "github.com/AkileshD/Eco-BPF-real-/demo/app/search.Tokenize", "strings.FieldsFunc", "runtime.growslice", "runtime.memmove")
+	for b.Loop() {
+		Default.Handler(frames)
+	}
+}
+
 func TestMethod(t *testing.T) {
 	if a, b := Method("a/b.(*T).M"), Method("a/b.T.M"); a != b || a != "a/b.T.M" {
 		t.Errorf("a method and its wrapper differ: %q, %q", a, b)
@@ -81,10 +144,11 @@ func TestMethod(t *testing.T) {
 
 func TestLabel(t *testing.T) {
 	for in, want := range map[string]string{
-		web + ".(*Server).search":           "web.(*Server).search",
-		"main.handleLogin":                  "main.handleLogin",
-		"net/http.(*fileHandler).ServeHTTP": "http.(*fileHandler).ServeHTTP",
-		"":                                  "",
+		web + ".(*Server).search":                       "web.(*Server).search",
+		"main.handleLogin":                              "main.handleLogin",
+		"net/http.(*fileHandler).ServeHTTP":             "http.(*fileHandler).ServeHTTP",
+		"github.com/labstack/echo/v4.(*Echo).ServeHTTP": "echo.(*Echo).ServeHTTP",
+		"": "",
 	} {
 		if got := Label(in); got != want {
 			t.Errorf("Label(%q) = %q, want %q", in, got, want)

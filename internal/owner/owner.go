@@ -21,7 +21,8 @@ type Program struct {
 // Learn works that out from the program's stacks. A Go program's own packages share the
 // path of its repository. That is the first path on most stacks, because modules it only
 // uses (a database driver) are called from its own code, further down. The Go standard
-// library does not count. Outside Go, names carry no path, so every function is its own.
+// library and frameworks do not count. Outside Go, names carry no path, so every function
+// is its own.
 func Learn(stacks []api.Stack) Program {
 	var p Program
 	energy := map[string]float64{}
@@ -30,7 +31,7 @@ func Learn(stacks []api.Stack) Program {
 			if strings.HasPrefix(f, "runtime.") {
 				p.golang = true
 			}
-			if repo := repository(goPackage(f)); repo != "" {
+			if repo := repository(goPackage(f)); repo != "" && !frameworks[repo] {
 				energy[repo] += s.EnergyJ
 				break
 			}
@@ -64,6 +65,19 @@ func Standard(function string) bool {
 	first, _, _ := strings.Cut(goPackage(function), "/")
 	return first == "" || standard[first]
 }
+
+// frameworks are the modules that call a program's code. Other modules are called by it. So
+// the frameworks come first on the stacks of a program that uses one, and still are not its
+// own code.
+var frameworks = map[string]bool{
+	"google.golang.org/grpc": true, "connectrpc.com/connect": true, // remote calls
+	"github.com/gin-gonic/gin": true, "github.com/labstack/echo": true, "github.com/go-chi/chi": true, // web
+	"github.com/gorilla/mux": true, "github.com/julienschmidt/httprouter": true, "github.com/gofiber/fiber": true, "github.com/valyala/fasthttp": true,
+	"github.com/spf13/cobra": true, "github.com/urfave/cli": true, // the command line
+}
+
+// Framework reports whether a function is in one of them.
+func Framework(function string) bool { return frameworks[repository(goPackage(function))] }
 
 // Own reports whether a function is the program's own code, not a library's.
 func (p Program) Own(function string) bool {
@@ -193,9 +207,15 @@ func notInlined(function string) string {
 	return function[:strings.Index(function, "."+receiver+")")] + function[last:]
 }
 
-// Short is a function's name without its import path: "web.(*Server).search".
+// Short is a function's name without its import path: "web.(*Server).search". A version at
+// the end of the path is not the package's name: "github.com/jackc/pgx/v5.Connect" is
+// "pgx.Connect", as it is written in code.
 func Short(function string) string {
-	return function[strings.LastIndexByte(function[:pathEnd(function)], '/')+1:]
+	path := function[:pathEnd(function)]
+	if v := pathVersion.FindStringIndex(path); v != nil {
+		path, function = path[:v[0]], path[:v[0]]+function[v[1]-1:]
+	}
+	return function[strings.LastIndexByte(path, '/')+1:]
 }
 
 // pathEnd is where a type starts in a Go name. Type names can hold paths of their own:
@@ -241,6 +261,7 @@ var (
 	collector    = regexp.MustCompile(`^runtime\.(gc|bgsweep|bgscavenge|forcegc|runfin|runFin|runCleanups)`)
 	httpServer   = regexp.MustCompile(`^(net/http\.|net/http/internal/|golang\.org/x/net/http2\.)`) // HTTP/2 has moved around
 	codeHost     = regexp.MustCompile(`^(github|gitlab|bitbucket)\.`)
+	pathVersion  = regexp.MustCompile(`(/|%2e)v\d+\.`)                  // Go writes a dot in a path as %2e: gopkg.in/yaml%2ev3
 	libraryCrate = regexp.MustCompile(`^<?(std|core|alloc)::|^__rust_`) // Rust's standard library
 )
 
