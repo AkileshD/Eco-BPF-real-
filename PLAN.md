@@ -70,7 +70,7 @@ Added on 2026-12-23: the owner wants these built before February 13 too. Each is
 | S32 | U | Mac (done) | Idea 2 | Container image and a Kubernetes DaemonSet. Publishing the image needs the owner's OK | On a one-node cluster in the cloud, one command starts the agent, and pods show up by name | V27 |
 | S33 | K | **Victus** | Idea 2 | Redis, Postgres and a container on real joules | Committed logs give the share of energy on named functions for each; interval sums equal RAPL's active energy | S29's–S32's |
 | S34 | K | Mac (done), then **Victus** | Ideas 2, 23 | Request tags (the owner's yes: 2026-12-26). The Mac builds them and tries them in the cloud, the Victus checks joules and overhead: each sample knows which request it served, so Caddy's energy splits by site and route | Two sites behind the same reverse proxy get their own rows, which add up to Caddy's total; the extra overhead at 99 Hz is in the log | V32 |
-| S35 | U | Mac | Idea 23 | Request X-ray (after S34, and only with the owner's yes then): energy before and after the response for a type of request, as an average over many requests lined up by their start | On Campus's Prefetch search shows energy after the response and Optimized does not; the view says how many requests and samples it averages | new |
+| S35 | U | Mac (done) | Idea 23 | Request X-ray (the owner's yes: 2026-12-30): energy before and after the response for a type of request, as an average over many requests lined up by their start | On Campus's Prefetch search shows energy after the response and Optimized does not; the view says how many requests and samples it averages | V35 |
 | S36 | U | Mac (done, the 3 days are V28) | Idea 13 | Fingerprints: learn the normal pattern from S28's history and flag odd changes | A stand-in for a hidden miner (`busyloop` under another name) is flagged, a normal change of traffic is not, and false alarms are counted over at least 3 days of recordings | V28 |
 | S37 | K | **Victus** (script: Mac, done) | Idea 16 | Git blame: a script builds each commit in a range, runs the same load 5 times and compares the functions with S20's diff | In a range of 10 commits it names the one with a planted wasteful change, from committed logs | V29 |
 | S38 | K | Mac (done) | Idea 4 | Pull request check: a GitHub workflow in the cloud (the owner's pick, 2026-12-26). It compares processor time, not joules, and says so. The Victus is not a runner | A planted wasteful change fails and the function is named; a docs change passes; a pull request from a fork never runs | — |
@@ -93,11 +93,11 @@ Added on 2026-12-23: the owner wants these built before February 13 too. Each is
 
 **If time runs short** (proposal): cut from S44 upwards before touching S14–S25. There, cut S21 first, then S24 together with S25, because a prediction nobody checked is not worth showing.
 
-**The owner's answers of 2026-12-26:** S27: sample count and request tags yes, the X-ray only once tags work, the other three not now. S19 simple and by hand, S21 dropped. S31's Grafana page yes. S38 in the cloud. S40 with a model that is already on the Mac. S45: the owner borrows a machine. **Later:** a public download (S17), an image (S32) and a licence, once the Victus has confirmed the numbers. **Stopped:** the font file of S47.
+**The owner's answers of 2026-12-26:** S27: sample count and request tags yes, the X-ray only once tags work (yes on 2026-12-30), the other three not now. S19 simple and by hand, S21 dropped. S31's Grafana page yes. S38 in the cloud. S40 with a model that is already on the Mac. S45: the owner borrows a machine. **Later:** a public download (S17), an image (S32) and a licence, once the Victus has confirmed the numbers. **Stopped:** the font file of S47.
 
 **No downloads without a clear yes** (the owner, 2026-12-26). Say first what it is, where it comes from, how big it is and how to remove it. Nothing may hog memory or fill the disk.
 
-**Mac order now:** nothing is left that needs no answer from the owner.
+**Mac order now:** every session of the Mac is built (S35 was the last one). Next are bugs and backlog lines that need no answer from the owner.
 
 **Not on the road:** ideas 1, 8, 10, 14, 22 and 24–27 stay in the list below. The Advisor session in the table above is dashboard work, so it waits for the same go as S46.
 
