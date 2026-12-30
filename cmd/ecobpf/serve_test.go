@@ -344,3 +344,28 @@ func TestIsLoopback(t *testing.T) {
 		}
 	}
 }
+
+// A web page that has pointed its own name at 127.0.0.1 gets nothing from the agent.
+func TestServeLocalNames(t *testing.T) {
+	r := startServe(t, "-mock-watts", "15", "-idle-watts", "5")
+	port := r.base[strings.LastIndex(r.base, ":"):]
+	for host, want := range map[string]int{
+		"127.0.0.1" + port: 200, "localhost" + port: 200, "LocalHost": 200, "[::1]" + port: 200, "[::1]": 200, "192.168.1.7" + port: 200, "eco.localhost" + port: 200,
+		"evil.example" + port: 403, "evil.example": 403, "127.0.0.1.evil.example" + port: 403, "localhost.evil.example": 403, "notlocalhost": 403,
+	} {
+		for _, path := range []string{"/", "/metrics", "/api/v1/health"} {
+			req, _ := http.NewRequest("GET", r.base+path, nil)
+			req.Host = host
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Body.Close(); res.StatusCode != want {
+				t.Errorf("Host %s, %s: %d, want %d", host, path, res.StatusCode, want)
+			}
+		}
+	}
+	if code := r.finish(t); code != 0 {
+		t.Errorf("exit %d\n%s", code, r.stderr)
+	}
+}

@@ -8,8 +8,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -129,7 +131,8 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, "serve", err)
 	}
-	if !isLoopback(ln.Addr()) {
+	local := isLoopback(ln.Addr())
+	if !local {
 		fmt.Fprintf(stderr, "warn: the API listens on %s, not only on loopback: anyone who can reach it sees process names and stacks\n", ln.Addr())
 	}
 	metrics := export.NewMetrics(o.node, o.metricsTop)
@@ -161,7 +164,11 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		defer mu.Unlock()
 		return status
 	})
-	hs := &http.Server{Handler: routes(handler, metrics), ReadHeaderTimeout: 5 * time.Second}
+	pages := routes(handler, metrics)
+	if local {
+		pages = localNames(pages)
+	}
+	hs := &http.Server{Handler: pages, ReadHeaderTimeout: 5 * time.Second}
 	served := make(chan error, 1)
 	go func() { served <- hs.Serve(ln) }()
 
@@ -242,6 +249,24 @@ func routes(apiHandler, metrics http.Handler) http.Handler {
 	mux.Handle("GET /metrics", metrics)
 	mux.Handle("/", web.Handler())
 	return mux
+}
+
+// localNames refuses requests for a host that is not this computer. Any web page can point its
+// own name at 127.0.0.1, and the browser would then let it read everything the agent knows. An
+// address can't be pointed anywhere, so all addresses are fine.
+func localNames(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host, _, err := net.SplitHostPort(r.Host)
+		if err != nil {
+			host = r.Host // without a port
+		}
+		host = strings.ToLower(strings.Trim(host, "[]"))
+		if _, err := netip.ParseAddr(host); err != nil && host != "" && host != "localhost" && !strings.HasSuffix(host, ".localhost") {
+			http.Error(w, "this agent listens on this computer only, and answers to localhost and to addresses, not to other names (a proxy in front of it has to send Host: localhost)", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // isLoopback reports whether a listen address only accepts local connections.

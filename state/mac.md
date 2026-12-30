@@ -537,3 +537,6 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - On a tablet, a long name such as `runtime.mapaccess2_faststr` ran under its watts. It loses its beginning now, not its end.
   - `go test` did not run the dashboard's three JavaScript tests again if only the test file had changed, because Go can't see what node reads. It does now.
   - **Tried in the cloud** (Ubuntu 24.04, mock watts): NTP off, the clock 330 minutes ahead, set back after 75 s. The last minute had its 60 intervals at once, and the saved minutes their right names. A real sleep is V37's part, on the Victus.
+- **The agent answers only to local names (2026-12-30, Mac):** `serve` on 127.0.0.1 answered to every name. A web page can point its own name at 127.0.0.1 (DNS rebinding), and the browser would then have let it read process names, stacks and paths of the whole computer. It answers only to `localhost` and to addresses now. All others get 403 and a sentence that says why.
+  - An agent that listens on another address (`-addr 0.0.0.0:7070`) answers to every name as before, because it is open to the network anyway, and it warns about that at the start. `-metrics-addr` has not changed either.
+  - A proxy in front of the agent has to send `Host: localhost` (README).
