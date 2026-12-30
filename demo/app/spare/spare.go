@@ -1,5 +1,5 @@
-// Package spare runs the energy-redundant versions' extra work on spare cores, after
-// the request is answered: a fixed pool of background workers, one per core.
+// Package spare runs the energy-redundant versions' extra work on spare cores, and no
+// request waits for it: a fixed pool of background workers, one per core.
 //
 // Go never blocks: when every worker is busy and the queue is full, the work is
 // dropped. So the user's answer is never slowed by the waste, and the waste is capped

@@ -119,6 +119,32 @@ func TestCgroups(t *testing.T) {
 	}
 }
 
+func TestRenamedContainer(t *testing.T) {
+	config := "var/lib/docker/containers/" + id1 + "/config.v2.json"
+	m := machine(map[string]uint64{"/system.slice/docker-" + id1 + ".scope": 4}, map[string]string{config: `{"Name":"/web"}`})
+	now := time.Now()
+	c := New(m)
+	c.now = func() time.Time { return now }
+	name := func(after time.Duration) string {
+		now = now.Add(after)
+		return c.Service(4).Name
+	}
+	if got := name(0); got != "web" {
+		t.Fatalf("at first: %q", got)
+	}
+	m[config] = &fstest.MapFile{Data: []byte(`{"Name":"/web-old"}`)} // docker rename web web-old
+	if got := name(time.Second); got != "web" {
+		t.Errorf("a second later: %q. It read the file again already", got)
+	}
+	if got := name(retryAfter); got != "web-old" {
+		t.Errorf("a minute later: %q, want web-old", got)
+	}
+	delete(m, config) // docker rm
+	if got := name(retryAfter); got != "web-old" {
+		t.Errorf("removed: %q, want its last name", got)
+	}
+}
+
 func TestOlderSystemsAndNone(t *testing.T) {
 	m := fstest.MapFS{"sys/fs/cgroup/unified/system.slice/ssh.service": {Mode: fs.ModeDir, Sys: &syscall.Stat_t{Ino: 7}}}
 	if got := New(m).Service(7); got != (Service{"ssh.service", Systemd, "/system.slice/ssh.service"}) {

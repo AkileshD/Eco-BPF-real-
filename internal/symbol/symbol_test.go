@@ -216,7 +216,7 @@ func TestResolverUnknown(t *testing.T) {
 		fn, mod string
 	}{
 		{"no such process", 7, 0x401000, "[unknown] 0x401000", ""},
-		{"unmapped", 42, 0x1000, "[unknown] 0x1000", ""},
+		{"no code there", 42, 0x1000, "[unknown] 0x1000", NoCode},
 		{"not an ELF", 42, 0x7f0000000a2b, "[unknown] libfoo.so+0x1a2b", "/usr/lib/libfoo.so"},
 		{"anonymous (JIT)", 42, 0x7f1000000010, "[unknown] [anon]+0x10", "[anon]"},
 		{"offset outside PT_LOAD", 42, 0x7f2000000010, "[unknown] server+0x900010", testPath},
@@ -231,6 +231,19 @@ func TestResolverUnknown(t *testing.T) {
 	}
 	if s := r.Stats(); s.LoadErrors != 2 { // libfoo.so (not ELF) and gone.so (missing)
 		t.Errorf("LoadErrors = %d, want 2", s.LoadErrors)
+	}
+}
+
+// Only what can be code can have called something.
+func TestCaller(t *testing.T) {
+	r := New(fstest.MapFS{"proc/42/maps": {Data: []byte("00400000-0047e000 r-xp 00000000 fd:01 1234 /opt/app/server\n7ffc00000000-7ffc00021000 rw-p 00000000 00:00 0 [stack]\n")}}, Config{})
+	for addr, want := range map[uint64]bool{0x401000: true, 0x7ffc00000010: false, 0x2a: false, 0xffffffffffffffff: false} {
+		if _, module, _ := r.Resolve(42, addr); Caller(addr, module) != want {
+			t.Errorf("%#x in %q: want %v", addr, module, want)
+		}
+	}
+	if _, module, _ := r.Resolve(7, 0x2a); !Caller(0x2a, module) {
+		t.Error("a process that is gone: nobody knows what was code")
 	}
 }
 

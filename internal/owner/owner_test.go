@@ -127,10 +127,29 @@ func TestLearnPlainModule(t *testing.T) {
 	}
 }
 
+func TestStandard(t *testing.T) {
+	for in, want := range map[string]bool{
+		"time.Since": true, "net/url.(*URL).EscapedPath": true, "vendor/golang.org/x/net/http/httpguts.x": true, "memeqbody": true, "runtime.mallocgc": true,
+		"slices.SortFunc[go.shape.[]github.com/a/b.T]": true, "main.main": false, "shop/cart.Total": false, app + "web.x": false, "golang.org/x/net/webdav.(*Handler).ServeHTTP": false,
+	} {
+		if got := Standard(in); got != want {
+			t.Errorf("%s: %v", in, got)
+		}
+	}
+}
+
 func TestWrittenIn(t *testing.T) {
 	for in, want := range map[string]string{
 		"search.Tokenize.func1": "search.Tokenize", "a.F.func2.3": "a.F", "a.F.func2.gowrap1": "a.F", "a.(*T).M-fm": "a.(*T).M",
 		"a.F.deferwrap1": "a.F", "a.F-range1": "a.F", "web.init.func2": "web.init.func2", "main.func1x": "main.func1x", "[kernel]": "[kernel]",
+		// Go has built one function into another.
+		"a/web.(*Server).Handler.(*Server).requireLogin.func3":          "a/web.(*Server).requireLogin",
+		"a/web.(*Server).Handler.(*Server).gated.(*Server).check.func1": "a/web.(*Server).check",
+		"a.(*T).M.func1":                         "a.(*T).M",
+		"a.(*T).M.(*U).N.func1":                  "a.(*T).M.(*U).N", // U can be in another package
+		"a.F.(*T).M.func1":                       "a.F.(*T).M",
+		"a.(*L[go.shape.int]).Do.func1":          "a.(*L[go.shape.int]).Do",
+		"a.(*L[go.shape.int]).Do.(*L[...]).x.f1": "a.(*L[go.shape.int]).Do.(*L[...]).x.f1",
 	} {
 		if got := WrittenIn(in); got != want {
 			t.Errorf("%s: %s, want %s", in, got, want)

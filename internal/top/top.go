@@ -158,7 +158,9 @@ func stackFrames(s attrib.Sample, sym symbol.Symbolizer, kernelDetail bool) (fra
 		return frame{fn, mod}
 	}
 	for i, a := range s.User {
-		on[resolve(a, i)] = struct{}{}
+		if f := resolve(a, i); i == 0 || symbol.Caller(a, f.mod) {
+			on[f] = struct{}{}
+		}
 	}
 	var leaf frame
 	switch {

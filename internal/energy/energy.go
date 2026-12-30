@@ -203,6 +203,9 @@ type moduleRecorder struct {
 
 func (m *moduleRecorder) Resolve(tgid uint32, addr uint64) string {
 	fn, mod, _ := m.sym.Resolve(tgid, addr)
+	if !symbol.Caller(addr, mod) {
+		return ""
+	}
 	k := fnKey{tgid, fn}
 	if _, seen := m.mods[k]; !seen {
 		m.mods[k] = mod

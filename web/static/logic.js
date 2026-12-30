@@ -253,7 +253,7 @@
     const a = slot.active, better = betterOf(slot);
     if (a.kind === "efficient") return { verdict: "Nothing to do", why: a.about, better: null };
     const why = a.kind === "redundant" ?
-      (a.about + " The answer is right, but the processor keeps working on something that nobody uses" + (a.helpers && a.helpers.length ? ", in the background after the answer was sent (" + a.helpers.map(shortName).join(", ") + ")." : ".")) :
+      (a.about + " The answer is right, but the processor keeps working on something that nobody uses" + (a.helpers && a.helpers.length ? ", in the background (" + a.helpers.map(shortName).join(", ") + ")." : ".")) :
       a.about + (better ? " It does more work for each request than it has to." : "");
     return { verdict: better ? "Switch to " + better.label : "Nothing better is built in", why: why, better: better };
   }

@@ -29,7 +29,12 @@ func TestGoHTTP(t *testing.T) {
 			"net/http.HandlerFunc.ServeHTTP", "main.handleLogin", "crypto/sha256.block",
 		}, "main.handleLogin", true},
 		{"handler is the leaf", stack("net/http.HandlerFunc.ServeHTTP", "main.handleLogin"), "main.handleLogin", true},
-		{"inline func handler", stack("net/http.HandlerFunc.ServeHTTP", "main.main.func1", "strings.Repeat"), "strings.Repeat", true},
+		{"inline func handler", stack("net/http.HandlerFunc.ServeHTTP", "main.main.func1", "strings.Repeat"), "main.main.func1", true},
+		{"a handler that called a small function is missing", stack("net/http.HandlerFunc.ServeHTTP", "time.Since"), "net/http.HandlerFunc.ServeHTTP", true},
+		{"assembly of the runtime", stack("net/http.HandlerFunc.ServeHTTP", "memeqbody"), "net/http.HandlerFunc.ServeHTTP", true},
+		{"the mux at work", stack("net/http.(*ServeMux).ServeHTTP", "net/http.(*ServeMux).findHandler", "net/url.(*URL).EscapedPath"), "net/http.(*ServeMux).ServeHTTP", true},
+		{"a handler of the standard library", stack("net/http.(*ServeMux).ServeHTTP", "net/http.HandlerFunc.ServeHTTP", "net/http/pprof.Index", "text/template.x"), "net/http/pprof.Index", true},
+		{"its proxy", stack("net/http/httputil.(*ReverseProxy).ServeHTTP", "io.Copy"), "net/http/httputil.(*ReverseProxy).ServeHTTP", true},
 		{"only closures below", stack("net/http.HandlerFunc.ServeHTTP", "main.main.func1", "main.main.func1.1"), "main.main.func1", true},
 		{"file server: only net/http below", stack(
 			"net/http.HandlerFunc.ServeHTTP", "net/http.StripPrefix.func1", "net/http.(*fileHandler).ServeHTTP",

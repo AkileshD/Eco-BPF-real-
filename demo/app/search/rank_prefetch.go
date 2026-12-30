@@ -10,8 +10,9 @@ const PrefetchGuesses = 8
 // result they just saw, so it also ranks the titles of the top PrefetchGuesses
 // results and throws those answers away: nothing keeps them.
 //
-// The guesses run on spare cores after the answer (package spare), so a search is as
-// quick as Optimized's; the machine does up to nine searches for every one asked.
+// The guesses run on spare cores, and the answer does not wait for them (package spare).
+// So a search is as quick as Optimized's; the machine does up to nine searches for every
+// one asked. Most guesses are already done when the page is out (the X-ray, S35).
 //
 // go:noinline keeps it a frame of its own in every build, so EcoBPF can name it.
 //

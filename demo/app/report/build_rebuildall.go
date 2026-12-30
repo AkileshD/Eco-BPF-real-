@@ -11,9 +11,9 @@ import (
 // the report asked for, plus every other course's report, "so they are fresh if
 // someone opens one next". Nothing keeps them: they are thrown away.
 //
-// The extra reports run on spare cores after the answer (package spare), so the page
-// comes back as fast as with Batched; the machine builds up to 21 reports for every
-// one asked.
+// The extra reports run on spare cores, and the answer does not wait for them (package
+// spare). So the page comes back as fast as with Batched; the machine builds up to 21
+// reports for every one asked.
 //
 // go:noinline keeps it a frame of its own in every build, so EcoBPF can name it.
 //

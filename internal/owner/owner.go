@@ -58,6 +58,13 @@ func LearnAll(stacks []api.Stack) map[string]Program {
 	return out
 }
 
+// Standard reports whether a Go function is in the standard library. Some of the runtime's
+// functions in assembly have no package in their names.
+func Standard(function string) bool {
+	first, _, _ := strings.Cut(goPackage(function), "/")
+	return first == "" || standard[first]
+}
+
 // Own reports whether a function is the program's own code, not a library's.
 func (p Program) Own(function string) bool {
 	if strings.HasPrefix(function, "[") { // [kernel], [unknown]
@@ -170,8 +177,20 @@ func WrittenIn(function string) string {
 		if cut == nil || strings.HasSuffix(function[:cut[0]], ".init") {
 			return function
 		}
-		function = function[:cut[0]]
+		function = notInlined(function[:cut[0]])
 	}
+}
+
+// notInlined leaves out the function that Go has built another one into: the nameless parts of
+// that other one are called "web.(*Server).Handler.(*Server).requireLogin.func3". If the two
+// belong to different types, the name does not say in which package the second one is.
+func notInlined(function string) string {
+	last := strings.LastIndex(function, ".(")
+	if last < 0 {
+		return function
+	}
+	receiver, _, _ := strings.Cut(function[last+1:], ")")
+	return function[:strings.Index(function, "."+receiver+")")] + function[last:]
 }
 
 // Short is a function's name without its import path: "web.(*Server).search".

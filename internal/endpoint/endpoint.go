@@ -11,6 +11,8 @@ package endpoint
 import (
 	"regexp"
 	"strings"
+
+	"github.com/AkileshD/Eco-BPF-real-/internal/owner"
 )
 
 // Finder picks the handler of one stack. frames run root first, leaf last (as in
@@ -41,17 +43,21 @@ var Default Finder = Finders{Caddy{}, GoHTTP{}}
 //
 // The dispatch point is the deepest net/http frame named "...ServeHTTP" (the mux or
 // HandlerFunc that called the handler). Below it, the handler is the first frame that
-// is neither in net/http nor a closure: middleware wrappers such as
+// is neither in the standard library nor a closure: middleware wrappers such as
 // requireLogin.func1 are skipped, and method-value wrappers ("search-fm") are folded
 // into their method. If only closures follow, the first closure is the handler (an
-// inline func handler). If only net/http follows (http.FileServer), the dispatch
-// frame itself is. Pseudo-frames ("[kernel]", "[unknown] ...") end the search.
-// Since Go 1.27 the HTTP/2 part of net/http is in net/http/internal/http2.
+// inline func handler). If only the standard library follows (http.FileServer), the
+// dispatch frame itself is. Pseudo-frames ("[kernel]", "[unknown] ...") end the search.
 type GoHTTP struct{}
 
 // closure matches Go's names for closures and go-statement wrappers:
 // pkg.fn.func1, pkg.(*T).m.func2.1, pkg.fn.gowrap1.
 var closure = regexp.MustCompile(`\.(func|gowrap)\d+(\.\d+)*$`)
+
+// standardHandler matches the packages of the standard library with handlers of their own, such
+// as net/http/pprof and the proxy in net/http/httputil. Since Go 1.27 the HTTP/2 part of
+// net/http is in net/http/internal/http2.
+var standardHandler = regexp.MustCompile(`^(expvar\.|net/http/[^i])`)
 
 // Handler implements Finder.
 func (GoHTTP) Handler(frames []string) (string, bool) {
@@ -70,7 +76,7 @@ func (GoHTTP) Handler(frames []string) (string, bool) {
 			break
 		}
 		f = strings.TrimSuffix(f, "-fm")
-		if strings.HasPrefix(f, "net/http.") || strings.HasPrefix(f, "net/http/internal/") {
+		if owner.Standard(f) && !standardHandler.MatchString(f) {
 			continue
 		}
 		if closure.MatchString(f) {

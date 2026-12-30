@@ -110,7 +110,7 @@ test("versions", () => {
   assert.equal(L.betterOf(campus(optimized).slots[0]), null);
   const plus = { name: "index-plus", label: "Index plus", kind: "redundant", about: "Batched, plus a second pass." }, batched = { name: "batched", label: "Batched", kind: "efficient" };
   assert.equal(L.betterOf({ active: plus, variants: [optimized, batched, plus] }), batched, "the version that it is built on");
-  assert.match(L.advise(oc.slots[0]).why, /in the background after the answer was sent \(search\.Tokenize\)/);
+  assert.match(L.advise(oc.slots[0]).why, /nobody uses, in the background \(search\.Tokenize\)\./);
   assert.equal(L.advise(oc.slots[0]).verdict, "Switch to Optimized");
   assert.equal(L.advise(campus(optimized).slots[0]).verdict, "Nothing to do");
   assert.ok(!L.ocDue(1000, L.ocRetryAt(0, false)) && L.ocDue(L.OC_RETRY_MS, L.ocRetryAt(0, false)) && L.ocDue(0, L.ocRetryAt(0, true)));

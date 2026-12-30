@@ -145,6 +145,33 @@ func TestComputeEdgeCases(t *testing.T) {
 	}
 }
 
+// noFramePointers is a program whose stacks hold other values where its callers should be.
+type noFramePointers struct{ *symbol.Static }
+
+func (s noFramePointers) Resolve(pid uint32, addr uint64) (string, string, bool) {
+	fn, module, ok := s.Static.Resolve(pid, addr)
+	if !ok {
+		module = symbol.NoCode
+	}
+	return fn, module, ok
+}
+
+func TestComputeWithoutFramePointers(t *testing.T) {
+	in := testInput()
+	in.Samples = []attrib.Sample{
+		{TGID: 42, User: []uint64{0x1010, 0x7ffc1234, 0xffffffffffffffff}, Weight: 3},
+		{TGID: 42, User: []uint64{0x1010, 0x2a}, Weight: 1},
+		{TGID: 42, User: []uint64{0x2a}, Weight: 1},
+	}
+	res := Compute(in, noFramePointers{testSym()}, comms, Options{})
+	if len(res.Rows) != 2 || res.Rows[0].Function != "main.hot" || !near(res.Rows[0].SelfJ, 6.4) || res.Rows[1].Function != attrib.UnknownFrame || !res.InvariantOK {
+		t.Errorf("rows %+v, want main.hot with 6.4 J and [unknown]", res.Rows)
+	}
+	if len(res.Report.Stacks) != 2 || len(res.Report.Stacks[0].Frames) != 1 {
+		t.Errorf("stacks %+v, want one of main.hot alone", res.Report.Stacks)
+	}
+}
+
 // The invariant holds on random intervals, with and without filters.
 func TestComputeInvariantRandom(t *testing.T) {
 	rng := rand.New(rand.NewSource(9))

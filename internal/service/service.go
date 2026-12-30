@@ -58,6 +58,9 @@ type entry struct {
 	unnamed bool // its name is only a number: the file with the real one may still come
 }
 
+// final reports whether the name stays as it is. A container can be renamed while it runs.
+func (e entry) final() bool { return !e.unnamed && e.Kind != Container }
+
 // New returns the services of the machine whose files are in root.
 func New(root fs.FS) *Cgroups {
 	return &Cgroups{root: root, known: map[uint64]entry{}, now: time.Now}
@@ -65,15 +68,15 @@ func New(root fs.FS) *Cgroups {
 
 const (
 	scanEvery  = time.Second // the shortest time between two looks at all cgroups
-	retryAfter = time.Minute // when to look for a missing name again
+	retryAfter = time.Minute // when to look again for a name that is missing or can change
 )
 
 // Service is a Namer. It looks at the machine only when it meets a new number, or one
-// whose name was missing.
+// whose name is not final.
 func (c *Cgroups) Service(id uint64) Service {
 	e, ok := c.known[id]
 	since := c.now().Sub(c.scanned)
-	if ok && (!e.unnamed || since < retryAfter) {
+	if ok && (e.final() || since < retryAfter) {
 		return e.Service
 	}
 	if since < scanEvery {
@@ -110,8 +113,13 @@ func (c *Cgroups) scan() {
 		if !ok {
 			return nil
 		}
-		if e, ok := c.known[st.Ino]; !ok || e.unnamed {
-			c.known[st.Ino] = names.of("/" + strings.TrimPrefix(strings.TrimPrefix(path, base), "/"))
+		old, known := c.known[st.Ino]
+		if known && old.final() {
+			return nil
+		}
+		e := names.of("/" + strings.TrimPrefix(strings.TrimPrefix(path, base), "/"))
+		if !known || !e.unnamed { // the file of a container can go before its last sample comes
+			c.known[st.Ino] = e
 		}
 		return nil
 	})

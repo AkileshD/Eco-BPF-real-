@@ -12,9 +12,9 @@ import (
 // then every entry gzipped at all nine compression levels, "to find the smallest
 // download". The page is never sent compressed, so all of it is thrown away.
 //
-// The gzip passes run on spare cores after the answer (package spare), so the page
-// comes back as fast as with Latest; the machine runs 9 gzip passes per entry on every
-// page view.
+// The gzip passes run on spare cores, and the answer does not wait for them (package
+// spare). So the page comes back as fast as with Latest; the machine runs 9 gzip passes
+// per entry on every page view.
 //
 // go:noinline keeps it a frame of its own in every build, so EcoBPF can name it.
 //

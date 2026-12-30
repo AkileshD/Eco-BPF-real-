@@ -195,7 +195,11 @@ func Compute(samples []Sample, pkgUJ uint64, idleUJ float64, sym Symbolizer) Rep
 func frames(s Sample, sym Symbolizer) []string {
 	path := make([]string, 0, len(s.User)+1)
 	for i := len(s.User) - 1; i >= 0; i-- {
-		path = append(path, sym.Resolve(s.TGID, LookupAddr(s.User[i], i)))
+		name := sym.Resolve(s.TGID, LookupAddr(s.User[i], i))
+		if name == "" && i > 0 {
+			continue
+		}
+		path = append(path, cmp.Or(name, UnknownFrame))
 	}
 	switch {
 	case len(s.Kernel) > 0:

@@ -8,6 +8,7 @@ import (
 	"testing/fstest"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
+	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
 )
 
 // fakeSym names exact addresses only, so a test fails if a caller frame is not looked
@@ -170,6 +171,13 @@ func TestAggregateDetails(t *testing.T) {
 	r := rowsByName(tb)["10/main.loop"]
 	if r.TotalWeight != 4 || !near(r.TotalPct, 100) || r.Comm != "app" || r.Module != "/bin/app" {
 		t.Errorf("recursive loop row = %+v", r)
+	}
+
+	// A caller must be code: what is left out here is a value of the stack and no kernel function.
+	noCode := fakeSym{aHot: sym[aHot], 0x7ffc1233: {"[unknown] 0x7ffc1233", symbol.NoCode}, kLeaf - 1: {"clear_page", "vmlinux"}}
+	tb = Aggregate([]attrib.Sample{{TGID: 10, User: []uint64{aHot, 0x7ffc1234, kLeaf}, Weight: 4}}, noCode, comm, Options{})
+	if len(tb.Rows) != 1 || tb.Rows[0].Function != "main.hot" {
+		t.Errorf("a stack without frame pointers: %+v", tb.Rows)
 	}
 
 	// Empty stacks go to [unknown]; kernel-only stacks to [kernel]; N cuts rows but

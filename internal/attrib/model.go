@@ -38,8 +38,9 @@ type Interval struct {
 	Samples    []Sample
 }
 
-// Symbolizer turns a user-space address of a process into a function name.
-// S6 provides the ELF/Go implementation; Raw is the fallback until then.
+// Symbolizer turns a user-space address of a process into a function name. The name "" means
+// that there is no code at the address: as a caller, it is left out of the stack.
+// Package symbol has the ELF/Go implementation; Raw is the fallback without one.
 type Symbolizer interface {
 	Resolve(tgid uint32, addr uint64) string
 }

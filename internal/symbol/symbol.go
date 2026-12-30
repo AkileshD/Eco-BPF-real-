@@ -29,6 +29,15 @@ func IsKernel(addr uint64) bool { return addr>>63 == 1 }
 // without a system call. It has no file, and it is named as a whole.
 const vdso = "[vdso]"
 
+// NoCode is the module of an address where the process has no code at all. Programs without
+// frame pointers have other values where their callers should be, so such an address is no
+// frame (see Caller).
+const NoCode = "[no code]"
+
+// Caller reports whether a frame above the leaf of a user stack can be real, by its address
+// and the module that Resolve found for it.
+func Caller(addr uint64, module string) bool { return !IsKernel(addr) && module != NoCode }
+
 // DefaultMaxBinaries bounds the binary cache when Config.MaxBinaries is 0.
 const DefaultMaxBinaries = 256
 
@@ -120,7 +129,11 @@ func (r *Resolver) Resolve(pid uint32, addr uint64) (string, string, bool) {
 
 	ps, m, found := r.mapping(pid, addr)
 	if !found {
-		return fmt.Sprintf("[unknown] 0x%x", addr), "", false
+		module := NoCode
+		if ps.err != nil || len(ps.maps) == 0 { // the process is gone, so nobody knows
+			module = ""
+		}
+		return fmt.Sprintf("[unknown] 0x%x", addr), module, false
 	}
 	module := moduleOf(m)
 	if module == vdso {

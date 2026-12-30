@@ -11,8 +11,8 @@ import (
 // up to date". Nobody reads those summaries; they are thrown away (each student's own
 // page counts again when they open it).
 //
-// The recount runs on spare cores after the answer (package spare), so the student
-// sees a check-in as quick as Standard's while the machine keeps recounting.
+// The recount runs on spare cores, and the answer does not wait for it (package spare). So
+// the student sees a check-in as quick as Standard's while the machine keeps recounting.
 //
 // go:noinline keeps it a frame of its own in every build, so EcoBPF can name it.
 //
