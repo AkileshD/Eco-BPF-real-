@@ -95,8 +95,9 @@ var campusBeside = []struct {
 	ms      float64
 	frames  *regexp.Regexp
 }{
-	{0, 0, attrib.StepAnswered, 30, regexp.MustCompile(`latestPrecompress`)}, // it packs the notice board for the next visitor
-	{0, 1, 0, 90, regexp.MustCompile(`gcBgMarkWorker`)},                      // a search leaves the most garbage
+	{0, 0, attrib.StepAnswered, 30, regexp.MustCompile(`compressAll`)}, // it packs the notice board for the next visitor
+	{0, 1, 0, 30, regexp.MustCompile(`compressAll`)},                   // now and then, a search begins meanwhile
+	{0, 1, 0, 90, regexp.MustCompile(`gcBgMarkWorker`)},                // a search leaves the most garbage
 	{1, 6, 0, 91, regexp.MustCompile(`gcBgMarkWorker`)},
 }
 
@@ -162,7 +163,7 @@ func campusFrames(d *campusDay) []struct {
 		{0, 0.17, d.reports, sheet + "|@report.dayRows" + query},
 		{0, 0.06, d.reports, "web|@web.(*Server).collegeReport|@web.courseChart"},
 		{0, 0.74, nil, "web|@web.(*Server).login|@auth.LoginWith|@auth.checkPassword|golang.org/x/crypto/bcrypt.CompareHashAndPassword|golang.org/x/crypto/blowfish.encryptBlock"},
-		{0, 0.15, nil, "web|@web.(*Server).noticeBoard|@notices.latestStandard" + query},
+		{0, 0.15, nil, "web|@web.(*Server).noticeBoard|@notices.latestPrecompress" + query},
 		{0, 0.09, nil, "web|@web.(*Server).noticeBoard|@web.(*Server).render|html/template.(*Template).ExecuteTemplate"},
 		{0, 0.10, nil, "web|@web.(*Server).checkIn|@attendance.checkInStandard" + query},
 		{0, 0.22, nil, "runtime.goexit|runtime.gcBgMarkWorker|runtime.gcDrain"},

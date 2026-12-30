@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: lab mode (backlog, from S39 and S40): reject a patch that ends the app at its start at once, a roll call and a second student between the looks, a flag for the versions, a better question for the model (claimed 2026-12-30). And the X-ray (backlog, from S35): background work goes to the page that started it, and the functions on the goroutine that answers have names.
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: `ecobpf tui` lists services and pages too (backlog, from S19; claimed 2026-12-30). In the cloud: does the new question for the model (`advisor.Question`) help?
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/lab/`, `internal/advisor/`, `cmd/ecobpf-lab/`, `demo/app/main.go`, `demo/app/web/registry.go`, `internal/export/xray.go`, `internal/owner/`, `cmd/ecobpf/xray.go`
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/tui/`, `cmd/ecobpf/tui.go`, `internal/advisor/`
 
 **Next session (Mac):** every session on the road for the Mac is built. The owner decides when to open a first real pull request to try S38, and whether the X-ray gets a page of the dashboard (mockup first). Until then: bugs, and lines from `state/backlog.md` that need no decision.
 
@@ -456,3 +456,10 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - **`ecobpf-lab -versions search=cached`** runs both copies with that version, so a patch to it can be tried too. `oncampus -versions` does the same for the app alone. A wrong name is an error that lists the right ones.
   - **`-suggest`** takes an answer that changes only a helper of the function. The question no longer says that a function "can keep" something: that is what made the model keep a report in memory for good.
   - **Checked in the cloud** (run 52745529965, Ubuntu 24.04 and 22.04): 12 patches in the sandbox, four of them new in `internal/lab/testdata/`. The two that only use a cached version pass with "the same answers".
+- **After S35 (2026-12-30, Mac):** the X-ray says whose background work it is, and names the functions of a page. Two lines from the backlog.
+  - **Background work goes to the page that started it,** if the names in its stacks show who that was and only one page runs that function. Before, it went to the page whose request was the last one, which is often another page.
+  - **A third part, "before or after":** such work can run while other requests do. Then it isn't known whether its own page's answer was out, so it has its own sum (`meanwhile` in `/api/v1/xray`) and no steps of time. The last line then gives a range: "Between 20% and 50% of all this is its own work after the answer".
+  - **The functions on the goroutine that answers** have their own lines instead of one sum. For a search of On Campus it shows that drawing the page costs more than the search itself.
+  - `/requests` is unchanged. `/api/v1/xray` has one new part, and `name` is no longer empty for the kind `request`.
+  - **Checked in the cloud** with the real sampler (run 52746027916, V35 as the Victus will run it, Ubuntu 24.04 and 22.04, **mock watts**): PASS on both, the parts add up, and the work on the goroutine that answers is still exactly what `/requests` has.
+  - **Faster:** an answer for five minutes of samples took 1.6 s, because the names of the same stacks were read again and again. Now 0.04 s.

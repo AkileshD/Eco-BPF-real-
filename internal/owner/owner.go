@@ -100,6 +100,21 @@ func (p Program) Of(frames []string) (function, caller string, own bool) {
 // goroutine, but Go does name code by where it is written: "auth.checkEveryCore.func1",
 // running while auth.checkEveryCore is not, was handed over by auth.checkEveryCore.
 func (p Program) Background(frames []string) (function, startedBy string, own bool) {
+	function, startedBy = p.handed(frames)
+	if function == "" { // the nameless function does the work itself
+		function, startedBy = startedBy, ""
+	}
+	return function, startedBy, function != ""
+}
+
+// Starter returns the program's own function that handed a goroutine its work, "" if the names
+// don't show it. It can be the one that does the work, in a part without a name.
+func (p Program) Starter(frames []string) string {
+	_, startedBy := p.handed(frames)
+	return startedBy
+}
+
+func (p Program) handed(frames []string) (function, startedBy string) {
 	seen := map[string]bool{}
 	for _, f := range frames {
 		if !p.Own(f) {
@@ -115,10 +130,7 @@ func (p Program) Background(frames []string) (function, startedBy string, own bo
 		}
 		seen[in] = true
 	}
-	if function == "" { // the nameless function does the work itself
-		function, startedBy = startedBy, ""
-	}
-	return function, startedBy, function != ""
+	return function, startedBy
 }
 
 // Kinds of work that is not the program's own.

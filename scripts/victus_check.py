@@ -550,7 +550,8 @@ def cmd_xray(out):
         x = next(iter((load("%s/v35-%s.json" % (out, version)) or {}).get("pages", [])), None)
         if not v.need(x and x["before"]["samples"] and x["after"]["samples"], "%s: no search has an X-ray (did On Campus get its two probes? see v35-serve.txt)" % version):
             return v
-        own = 0
+        own, rest = 0, x["meanwhile"] # rest: what a search started, and what ran while other requests did
+        v.need(near(sum(w["energy_j"] for w in rest["work"]), rest["energy_j"]), "%s: the work before or after the answer does not add up" % version)
         for when in ("before", "after"):
             p = x[when]
             steps, work = sum(s["request_j"] + s["beside_j"] for s in p["steps"]), sum(w["energy_j"] for w in p["work"])
@@ -563,14 +564,16 @@ def cmd_xray(out):
             version, own, x["requests"], page["energy_j"], page["requests"]))
 
         # Go's own work after an answer, such as the garbage collector's, is there with both.
-        whole = x["before"]["energy_j"] + x["after"]["energy_j"]
+        whole = x["before"]["energy_j"] + x["after"]["energy_j"] + rest["energy_j"]
         late = {w["name"].split("/")[-1]: w for w in x["after"]["work"] if w["kind"] == "function"}
         percent = 100 * sum(w["energy_j"] for w in late.values()) / whole
         each = lambda j: 1000 * j / x["requests"]
         v.note("%s: %d searches, %d samples, each %.2f mJ before its answer and %.2f mJ after it; %.1f%% of all is late work of On Campus's own" % (
             version, x["requests"], x["before"]["samples"] + x["after"]["samples"], each(x["before"]["energy_j"]), each(x["after"]["energy_j"]), percent))
+        if rest["energy_j"] >= whole / 100:
+            v.note("%.2f mJ of it can be before the answer or after it" % each(rest["energy_j"]))
         if version == "prefetch":
-            guesses = 100 * sum(w["energy_j"] for when in ("before", "after") for w in x[when]["work"] if w["name"].endswith("search.prefetchGuess")) / whole
+            guesses = 100 * sum(w["energy_j"] for when in ("before", "after", "meanwhile") for w in x[when]["work"] if w["name"].endswith("search.prefetchGuess")) / whole
             v.note("its guesses are %.0f%%" % guesses)
             v.need(guesses >= 20, "Prefetch: only %.1f%% of a search's energy is search.prefetchGuess, want at least 20%%" % guesses)
             v.need(late.get("search.prefetchGuess", {}).get("started_by", "").endswith("search.rankPrefetch"), "Prefetch: search.prefetchGuess is not in what ran after the answer")

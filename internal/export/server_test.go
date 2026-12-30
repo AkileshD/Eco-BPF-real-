@@ -439,6 +439,8 @@ func TestJSONKeysPinned(t *testing.T) {
 		api.PathXray: append(append([]string{
 			"count", "pages", "pages[].cgroup", "pages[].comm", "pages[].host", "pages[].method", "pages[].path", "pages[].pid",
 			"pages[].requests", "pages[].service", "pages[].service_kind", "pages[].before", "pages[].after",
+			"pages[].meanwhile", "pages[].meanwhile.energy_j", "pages[].meanwhile.margin_j", "pages[].meanwhile.samples",
+			"pages[].meanwhile.steps", "pages[].meanwhile.work",
 		}, append(phaseKeys("pages[].before."), phaseKeys("pages[].after.")...)...), windowKeys...),
 		api.PathFlow: flowKeys(3),
 		api.PathFunctions + "?points=10": append([]string{

@@ -134,45 +134,51 @@ ecobpf xray /search            # or: ecobpf xray -window 1m "GET shop.example/se
 ```
 
 ```
-GET 127.0.0.1:8080/search on oncampus (pid 2862, hosted-compute-agent.service)
-The average of 2000 requests in 20 s, ESTIMATED from 1263 samples:
+GET 127.0.0.1:8080/search on oncampus (pid 2872, hosted-compute-agent.service)
+The average of 2000 requests in 20 s, ESTIMATED from 1192 samples:
 
-  BEFORE THE ANSWER  129.25 ± 6.31 mJ
-      0 to 0.1 ms  11.05  █████░░░░
-    0.1 to 0.2 ms  39.58  ██████████░░░░░░░░░░░░░░░░░░░░░░░
-    0.2 to 0.4 ms  47.41  █████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░
-    0.4 to 0.8 ms  26.06  ████░░░░░░░░░░░░░░░░░░
-    0.8 to 1.6 ms   5.14  █░░░
-    ░ 62.64 ± 5.51  search.prefetchGuess, started by search.rankPrefetch
-    █ 41.03 ± 4.68  the goroutine that answers it
-    ░ 15.60 ± 3.11  Go's garbage collector
-    ░  6.99 ± 2.16  Go's scheduler and the rest of its runtime
-    ░  1.94 ± 1.10  code without names
-       1.05         3 more, under 1% each
+  BEFORE THE ANSWER  130.42 ± 6.48 mJ
+      0 to 0.1 ms  14.32  ████████░░░░
+    0.1 to 0.2 ms  32.33  █████████░░░░░░░░░░░░░░░░░
+    0.2 to 0.4 ms  48.99  █████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░
+    0.4 to 0.8 ms  29.81  █████░░░░░░░░░░░░░░░░░░░
+    0.8 to 1.6 ms   4.96  █░░░
+    ░ 58.39 ± 5.56  search.prefetchGuess, started by search.rankPrefetch
+    █ 31.97 ± 4.51  web.(*Server).render
+    ░ 18.38 ± 3.34  Go's garbage collector
+    ░  4.76 ± 1.77  Go's scheduler and the rest of its runtime
+    █  4.11 ± 1.73  web.init.func2
+    ░  3.44 ± 1.62  code without names
+    █  2.38 ± 1.31  HTTP handling
+       6.99         14 more, under 1% each
 
-  AFTER THE ANSWER  54.34 ± 5.25 mJ
-       0 to 0.1 ms  20.08  █░░░░░░░░░░░░░░░░
-     0.1 to 0.2 ms   9.98  ░░░░░░░░
-     0.2 to 0.4 ms  10.49  ░░░░░░░░░
-     0.4 to 0.8 ms   7.69  ░░░░░░
-     0.8 to 1.6 ms   0.81  ░
-     1.6 to 3.2 ms   0.00
-     3.2 to 6.4 ms   0.29  ░
-    6.4 to 12.8 ms   5.00  ███░
-    ░ 26.80 ± 3.94  search.prefetchGuess, started by search.rankPrefetch
-    ░ 16.25 ± 3.17  Go's garbage collector
-    █  5.49 ± 1.90  the same goroutine, such as closing up and reading the next request
-    ░  4.01 ± 1.52  Go's scheduler and the rest of its runtime
-       1.78         3 more, under 1% each
+  AFTER THE ANSWER  54.23 ± 5.36 mJ
+        0 to 0.1 ms  17.86  █░░░░░░░░░░░░░░
+      0.1 to 0.2 ms   9.12  ░░░░░░░
+      0.2 to 0.4 ms  11.37  ░░░░░░░░░
+      0.4 to 0.8 ms   8.47  ░░░░░░░
+      0.8 to 1.6 ms   0.32  ░
+      1.6 to 3.2 ms   0.00
+      3.2 to 6.4 ms   0.34  ░
+     6.4 to 12.8 ms   6.67  ████░
+    12.8 to 25.6 ms   0.07  █
+    ░ 25.07 ± 3.96  search.prefetchGuess, started by search.rankPrefetch
+    ░ 15.46 ± 3.15  Go's garbage collector
+    ░  5.99 ± 1.92  Go's scheduler and the rest of its runtime
+    █  5.34 ± 1.87  HTTP handling
+       2.37         5 more, under 1% each
 
-  15% of all this is its own work after the answer: mostly search.prefetchGuess.
+  14% of all this is its own work after the answer: mostly search.prefetchGuess.
 
-░ ran on other goroutines of the server. EcoBPF only knows the last request that began or was
-answered before it, so with many requests at once it can be work for another one.
+█ ran on the goroutine that answers the request, ░ on other goroutines of the server. ░ is for the
+page that runs the function that started it. If the names don't show that, or several pages run it,
+EcoBPF only knows which request was the last one: with many at once, it can be work for another one.
 Note: the energy source is mock (-mock-watts). These are not real joules.
 ```
 
 This is the demo app with its version Prefetch, on a cloud machine with **mock watts**: with every search, it also guesses the next eight and throws those answers away. Its version Optimized doesn't, and there the line at the end says "Hardly anything of its own runs after the answer."
+
+If people ask for other pages too, there can be a third part, "BEFORE OR AFTER, WHILE OTHER REQUESTS RAN": this page started the work, but it isn't known whether the answer was out by then.
 
 Every row is a step of time, as long as all the rows above it together. `█` is the energy that `ecobpf requests` shows for the page.
 

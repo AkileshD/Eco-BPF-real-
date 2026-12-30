@@ -268,7 +268,8 @@ class CheckTest(unittest.TestCase):
         work = lambda kind, name, j, by="": {"kind": kind, "name": name, "started_by": by, "energy_j": j}
         phase = lambda samples, own, beside, *others: {"energy_j": own + beside, "samples": samples, "work": [work("request", "", own)] + list(others),
                                                        "steps": [{"request_j": own, "beside_j": 0}, {"request_j": 0, "beside_j": beside}]}
-        page = lambda before, after: {"pages": [{"requests": 1000, "before": before, "after": after}]}
+        page = lambda before, after, *others: {"pages": [{"requests": 1000, "before": before, "after": after,
+                                                          "meanwhile": {"energy_j": sum(w["energy_j"] for w in others), "samples": 100, "work": others, "steps": []}}]}
         guess = lambda j: work("function", "github.com/x/search.prefetchGuess", j, "github.com/x/search.rankPrefetch")
         gc = work("other", "Go's garbage collector", 0.5)
         asked = lambda j: {"servers": [{"pages": [{"method": "GET", "path": "/", "energy_j": 9, "requests": 9}, {"method": "GET", "path": "/search", "energy_j": j, "requests": 1000}]}]}
@@ -295,6 +296,8 @@ class CheckTest(unittest.TestCase):
         self.assertResult(change(prefetch=page(phase(600, 2.1, 6.0, guess(6.0)), phase(900, 0.0, 0.1, guess(0.1)))), "CHECK", "check: Prefetch: only 1.2% of a search's energy is late work")
         self.assertResult(change(prefetch=page(phase(600, 2.1, 0.0), phase(900, 0.0, 0.1, guess(0.1)))), "FAIL", "only 4.5% of a search's energy is search.prefetchGuess")
         self.assertResult(change(optimized=page(phase(500, 2.5, 0.0), phase(70, 0.1, 0.5, guess(0.5)))), "FAIL", "Optimized: 16.1% of a search's energy is its own late work, want none: search.prefetchGuess")
+        self.assertResult(change(prefetch=page(phase(600, 2.0, 1.0, guess(1.0)), phase(900, 0.1, 0.9, guess(0.4), gc), guess(1.0))), "PASS",
+                          "each 3.00 mJ before its answer and 1.00 mJ after it; 8.0% of all is late work of On Campus's own; 1.00 mJ of it can be before the answer or after it; its guesses are 48%")
         self.assertResult(change(**{"prefetch-requests": {"servers": []}}), "FAIL", "but /requests has 0.000000 J and 0")
         self.assertResult(change(), "PASS")
 

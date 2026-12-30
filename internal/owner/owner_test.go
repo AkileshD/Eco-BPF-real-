@@ -76,6 +76,16 @@ func TestBackground(t *testing.T) {
 		if f != tc.function || by != tc.startedBy || own != (tc.function != "") {
 			t.Errorf("%s: %q started by %q, own %v; want %q, %q", tc.name, f, by, own, tc.function, tc.startedBy)
 		}
+		// Who does the work in a nameless part of itself started it, too.
+		if s := p.Starter(tc.frames); s != tc.startedBy && (tc.startedBy != "" || s != tc.function) {
+			t.Errorf("%s: %q is the starter, want %q", tc.name, s, tc.startedBy)
+		}
+	}
+	if s := p.Starter([]string{"runtime.goexit", app + "web.New.func1", "time.Sleep"}); s != app+"web.New" {
+		t.Errorf("go func() with the work in it: %q is the starter", s)
+	}
+	if s := p.Starter([]string{"runtime.goexit", app + "web.(*Server).loop"}); s != "" {
+		t.Errorf("go s.loop(): %q is the starter, but the names don't show it", s)
 	}
 }
 

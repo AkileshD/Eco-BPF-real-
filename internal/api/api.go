@@ -360,25 +360,31 @@ type XrayResponse struct {
 // Xray is one kind of request to one web server, before its answer was out and after that. The
 // energies are the sum over all its requests: divided by their number, they are the average of
 // one.
+//
+// Meanwhile is work that this page started on other goroutines, done after another request had
+// begun or was answered. So it is not known whether that was before or after this page's
+// answer, and it has no steps.
 type Xray struct {
 	PID  uint32 `json:"pid"`
 	Comm string `json:"comm"`
 	Service
-	Method   string    `json:"method"`
-	Host     string    `json:"host"`
-	Path     string    `json:"path"`
-	Requests uint64    `json:"requests"` // that began in the window
-	Before   XrayPhase `json:"before"`
-	After    XrayPhase `json:"after"`
+	Method    string    `json:"method"`
+	Host      string    `json:"host"`
+	Path      string    `json:"path"`
+	Requests  uint64    `json:"requests"` // that began in the window
+	Before    XrayPhase `json:"before"`
+	After     XrayPhase `json:"after"`
+	Meanwhile XrayPhase `json:"meanwhile"`
 }
 
 // XrayPhase is the time before the answer, or the time after it. Its steps add up to its
 // energy, and so does its work.
 //
-// A part of the work has the kind request if it ran on the goroutine that answers the request:
-// that is the energy in /requests. Everything else ran on other goroutines of the server. It is
-// only known that this was the last request that began or was answered before it: with many
-// requests at once, it can be for another one.
+// Work of the kind request ran on the goroutine that answers the request: that is the energy in
+// /requests. Everything else ran on other goroutines of the server. If only one page calls the
+// function that started such work, it is that page's. Of the rest it is only known that this was
+// the last request that began or was answered before it: with many requests at once, it can be
+// for another one.
 type XrayPhase struct {
 	EnergyJ float64    `json:"energy_j"`
 	Samples uint64     `json:"samples"`
@@ -399,8 +405,8 @@ type XrayStep struct {
 
 // XrayWork is the energy of one kind of work.
 type XrayWork struct {
-	Name      string  `json:"name"`       // a function in full, or in words what it is; "" for the kind request
-	Kind      string  `json:"kind"`       // request, function (one of the program's own) or other
+	Name      string  `json:"name"`       // a function in full, or in words what it is
+	Kind      string  `json:"kind"`       // request, function (one of the program's own, on another goroutine) or other
 	StartedBy string  `json:"started_by"` // the function that handed it over, or ""
 	EnergyJ   float64 `json:"energy_j"`
 	Samples   uint64  `json:"samples"`

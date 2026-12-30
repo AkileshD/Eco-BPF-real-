@@ -10,6 +10,7 @@ import (
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
 	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
+	"github.com/AkileshD/Eco-BPF-real-/internal/chance"
 	"github.com/AkileshD/Eco-BPF-real-/internal/gohttp"
 )
 
@@ -118,6 +119,76 @@ func TestXray(t *testing.T) {
 		if len(r.Pages) != 0 || r.Pages == nil {
 			t.Errorf("%s: %+v", name, r.Pages)
 		}
+	}
+}
+
+// The last request before some background work is often one for another page. The names in the
+// stacks say more: only one page runs the function that started it.
+func TestXrayWhoStartedIt(t *testing.T) {
+	const after, beside = attrib.StepAnswered, attrib.StepBeside
+	of := func(step attrib.Step, j float64, frames ...string) Moment {
+		return Moment{Step: step, Frames: append([]string{"runtime.goexit"}, frames...), EnergyJ: j, Basis: chance.Basis{Samples: uint64(1000 * j)}}
+	}
+	send := func(step attrib.Step, j float64) Moment {
+		return of(step|beside, j, "main.pool.func1", "main.order.func1", "main.sendMail", "strings.Repeat")
+	}
+	request := func(path string, count uint64, moments ...Moment) Request {
+		return Request{Request: gohttp.Request{TGID: 7, Tag: 5, Method: "GET", Host: "a", Path: path, Count: count}, Moments: moments}
+	}
+	other := request("", 3, of(1, 0.001, "main.logIn"), of(1|after|beside, 0.05, "main.logIn.func1", "main.greet"))
+	other.Other = true
+	order := request("/order", 2, of(1, 0.3, "main.order", "main.check"), send(3|after, 0.2))
+	home := request("/", 9,
+		of(1, 0.1, "main.home", "main.render", "strings.Repeat"), of(2, 0.04, "net/http.(*conn).serve"), of(2|after, 0.01, "net/http.(*conn).serve"),
+		send(6|after, 0.4), send(2, 0.5), // started by an order, whatever the last request was
+		of(1|beside, 0.06, "main.render.func1", "main.zip"),      // both pages run render
+		of(1|beside, 0.07, "main.never.func1", "main.zip"),       // no page runs never
+		of(1|beside, 0.08, "runtime.gcBgMarkWorker"),             // nobody started it
+		of(1|after|beside, 0.09, "main.logIn.func1", "main.zip"), // for a page without a name
+	)
+	about := request("/about", 1, of(1, 0.1, "main.about", "main.render"))
+	learn := []Stack{{PID: 7, Frames: []string{"runtime.goexit", "main.main"}, EnergyJ: 1}}
+	at := time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)
+	iv := Interval{Interval: api.Interval{Time: at, Processes: []api.ProcessEnergy{{PID: 7, Comm: "shop"}}}, Start: at.Add(-time.Second),
+		Stacks: learn, Requests: []Request{other, order, home, about}}
+	r := Xray([]Interval{iv}, Last(time.Hour), api.Filter{}, page{}, 0)
+	got := map[string]float64{}
+	for _, x := range r.Pages {
+		for when, ph := range map[string]api.XrayPhase{" before": x.Before, " after": x.After, " meanwhile": x.Meanwhile} {
+			sum := 0.0
+			for _, w := range ph.Work {
+				got[strings.TrimSpace(x.Path+when+" "+w.Kind+" "+w.Name+" "+w.StartedBy)] = math.Round(1000 * w.EnergyJ)
+				sum += w.EnergyJ
+			}
+			if !near(sum, ph.EnergyJ) {
+				t.Errorf("%s%s: %v J, its work %v J", x.Path, when, ph.EnergyJ, sum)
+			}
+		}
+		if len(x.Meanwhile.Steps) != 0 || x.Meanwhile.Steps == nil {
+			t.Errorf("%s: steps for work that no request of it says the time of: %+v", x.Path, x.Meanwhile.Steps)
+		}
+	}
+	want := map[string]float64{
+		"/order before request main.check":                   300,
+		"/order after function main.sendMail main.order":     200,
+		"/order meanwhile function main.sendMail main.order": 900,
+		"/ before request main.render":                       100,
+		"/ before request HTTP handling":                     40,
+		"/ after request HTTP handling":                      10,
+		"/ before function main.zip main.render":             60,
+		"/ before function main.zip main.never":              70,
+		"/ before other Go's garbage collector":              80,
+		"/about before request main.render":                  100,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %v\nwant %v", got, want)
+	}
+	if len(r.Pages) != 3 || r.Pages[0].Path != "/order" || r.Pages[0].Requests != 2 {
+		t.Errorf("pages: %+v", r.Pages)
+	}
+	// One page alone knows the same: the work is found with every other page's requests.
+	if one := Xray([]Interval{iv}, Last(time.Hour), api.Filter{}, page{path: "/order"}, 0); len(one.Pages) != 1 || !reflect.DeepEqual(one.Pages[0], r.Pages[0]) {
+		t.Errorf("/order alone: %+v\nwith all: %+v", one.Pages, r.Pages[0])
 	}
 }
 
