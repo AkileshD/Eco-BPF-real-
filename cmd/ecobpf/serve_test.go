@@ -347,6 +347,7 @@ func TestIsLoopback(t *testing.T) {
 
 // A web page that has pointed its own name at 127.0.0.1 gets nothing from the agent.
 func TestServeLocalNames(t *testing.T) {
+	energyEnv(t, nil, nil)
 	r := startServe(t, "-mock-watts", "15", "-idle-watts", "5")
 	port := r.base[strings.LastIndex(r.base, ":"):]
 	for host, want := range map[string]int{
