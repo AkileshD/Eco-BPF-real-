@@ -6,6 +6,8 @@ It samples stacks with eBPF on the hardware CPU-cycles event and splits RAPL pac
 Every per-function number is an estimate, not a measurement.
 Each one has a ±, for example `4.2 ± 0.3 W`. The agent only takes samples, and the ± says how far chance can move the number. A longer time makes it smaller.
 
+**How it works,** step by step through the code, with answers to common questions: [docs/how-it-works.md](docs/how-it-works.md).
+
 > Status (2026-12-26): everything below works and is tested in CI on Linux, with made-up ("mock") watts. No result from real RAPL and PMU hardware (the Victus) is in this repository yet: `sudo scripts/victus.sh`. Plan: `PLAN.md`; shared state: `STATE.md`; each machine's log: `state/`.
 
 ## Quickstart
