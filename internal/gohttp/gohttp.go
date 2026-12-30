@@ -4,6 +4,7 @@
 // Every request of a server built with net/http (Caddy is one) passes through one function,
 // net/http.serverHandler.ServeHTTP. The sampler puts a probe at its start. Inspect finds that
 // place in a program file, and where a goroutine keeps its number, which differs by Go version.
+// It also finds where an answer is out, for a second probe (`serve -xray`, S35).
 package gohttp
 
 import (
@@ -88,8 +89,9 @@ func LayoutOf(version string) (Layout, error) {
 // Server is what the sampler needs to know about the program file of a Go web server.
 type Server struct {
 	GoVersion string
-	Entry     uint64 // where ServeHTTP starts in the file
-	TLS       int32  // where a thread keeps its goroutine, relative to its FS register
+	Entry     uint64   // where ServeHTTP starts in the file
+	Answers   []uint64 // where the functions start that run when an answer is out; none = can't be seen
+	TLS       int32    // where a thread keeps its goroutine, relative to its FS register
 	Layout    Layout
 }
 
@@ -122,8 +124,38 @@ func Inspect(r io.ReaderAt) (Server, error) {
 	if err != nil {
 		return Server{}, err
 	}
+	s.Answers = answers(r, bin)
 	s.TLS, err = tlsOffset(f)
 	return s, err
+}
+
+// answers finds the functions that run on a request's goroutine when its answer is out.
+//
+// HTTP/1 calls abortPendingRead right after it has sent the last bytes. HTTP/2 calls handlerDone
+// when the handler is done, and sends what is left right after that, at most 4 KB. Its code is in
+// one of three places: in net/http up to Go 1.26, in a package below that since 1.27, and in a
+// module that servers like Caddy can use instead.
+//
+// A profile (PGO) can merge handlerDone into its caller. Then some answers would never be seen,
+// and their requests would look as if everything came before the answer. So it finds none then.
+func answers(r io.ReaderAt, bin *symbol.Binary) []uint64 {
+	entry, _, ok := bin.Code("net/http.(*connReader).abortPendingRead")
+	if !ok {
+		return nil
+	}
+	out := []uint64{entry}
+	for _, http2 := range []string{"net/http.(*http2", "net/http/internal/http2.(*", "golang.org/x/net/http2.(*"} {
+		off, size, ok := bin.Code(http2 + "serverConn).runHandler.func1")
+		if !ok {
+			continue // not in this program
+		}
+		entry, _, ok := bin.Code(http2 + "responseWriter).handlerDone")
+		if !ok || !calls(r, off, size, entry) {
+			return nil
+		}
+		out = append(out, entry)
+	}
+	return out
 }
 
 // calls says whether the code at off calls the function at entry. On x86 a call is the byte

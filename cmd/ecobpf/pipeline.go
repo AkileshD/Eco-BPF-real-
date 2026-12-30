@@ -25,6 +25,7 @@ type pipelineFlags struct {
 	calib     string  // calibration file; "" = calibrate.DefaultPath
 	workload  string  // fake workload with -mock-watts where eBPF is missing
 	requests  bool    // tell the requests of web servers apart; only serve has a flag for it
+	xray      bool    // and find out when their answers are out; the same
 }
 
 func (p *pipelineFlags) register(fl *flag.FlagSet) {

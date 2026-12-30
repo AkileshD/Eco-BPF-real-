@@ -62,6 +62,7 @@ func (o *serveOptions) register(fl *flag.FlagSet) {
 	fl.IntVar(&o.historyMB, "history-mb", defaultHistoryMB, "the most disk space the history may take, in MB; the oldest minutes go first")
 	fl.StringVar(&o.metricsAddr, "metrics-addr", "", "serve the Prometheus page /metrics at this address too, and nothing else there: for a Prometheus on another machine, such as :9464")
 	fl.BoolVar(&o.requests, "requests", false, "tell the requests of Go web servers apart, such as Caddy's: energy per site and page (see ecobpf requests). It puts a probe into every running program with Go's net/http, and keeps the hosts and paths they are asked for in memory")
+	fl.BoolVar(&o.xray, "xray", false, "also find out when a request uses its energy, before its answer or after it (see ecobpf xray). It switches -requests on and puts a second probe into those programs, where an answer ends")
 	fl.IntVar(&o.metricsTop, "metrics-top", defaultMetricsTop, "how many services, programs, functions and endpoints /metrics names each: those that used the most")
 }
 
@@ -78,6 +79,7 @@ func (o *serveOptions) validate() error {
 	if o.metricsTop < 1 {
 		return errors.New("-metrics-top must be >= 1")
 	}
+	o.requests = o.requests || o.xray
 	return nil
 }
 
@@ -154,7 +156,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	var status export.Status
 	handler := export.NewServer(ring, history, export.Info{
 		Node: o.node, Event: p.s.Event().String(), Source: p.source, IdleWatts: p.idleWatts, IdleSource: p.idleSource,
-		FreqHz: o.freq, CPUs: len(p.s.CPUs()), Interval: o.sf.interval, Requests: o.requests,
+		FreqHz: o.freq, CPUs: len(p.s.CPUs()), Interval: o.sf.interval, Requests: o.requests, Xray: o.xray,
 	}, func() export.Status {
 		mu.Lock()
 		defer mu.Unlock()
@@ -164,7 +166,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	served := make(chan error, 1)
 	go func() { served <- hs.Serve(ln) }()
 
-	fmt.Fprintf(stdout, "# serving http://%s%s/ (intervals, functions, processes, services, requests, flow, flame, endpoints, health, history, programs, spikes, odd)\n", ln.Addr(), api.Version)
+	fmt.Fprintf(stdout, "# serving http://%s%s/ (intervals, functions, processes, services, requests, xray, flow, flame, endpoints, health, history, programs, spikes, odd)\n", ln.Addr(), api.Version)
 	fmt.Fprintf(stdout, "# energy source %s, idle %.2f W (%s); event %s @ %d Hz on %d CPUs, interval %v, keep %d\n",
 		p.source, p.idleWatts, p.idleSource, p.s.Event(), o.freq, len(p.s.CPUs()), o.sf.interval, o.keep)
 	if history != nil {

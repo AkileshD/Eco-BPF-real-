@@ -2,6 +2,10 @@
 
 Both machines add decisions here: one bullet per decision, `- YYYY-MM-DD (<session>, <machine>): ...`, inserted right under this header. Git merges this file with the `union` driver (`.gitattributes`), so two machines adding at the same time never conflict; after a pull, re-sort if two new bullets landed in the wrong order. Locked decisions are in CLAUDE.md and need the owner's OK to change.
 
+- 2026-12-30 (S35, the owner): **Yes to the change of the data contract for the X-ray:** the unused field in the key of a stack becomes `step`. It says how long after the start of its request, or after the answer, a sample was taken.
+- 2026-12-30 (S35, Mac): **The X-ray has a switch of its own, `serve -xray`,** which switches `-requests` on too. It puts a second probe into running servers. With `-requests` alone, everything costs what it did.
+- 2026-12-30 (S35, Mac): **Work of other goroutines is lined up by time and never counts as a page's energy.** Nothing says for which request a pool or the garbage collector works, only which request was the last one. The X-ray shows it and marks it, and `/requests` stays as it was.
+- 2026-12-30 (S35, Mac): **An answer is out where Go's own code is done with it,** at the start of a function that runs then: no probe at a function's end, as in S34. If the compiler has merged that place into another function, the server gets no X-ray and a warning, instead of wrong numbers.
 - 2026-12-28 (S49, the owner): **Sites and pages are drawn as "Blocks",** not as "Stream" (server, site and page as steps of the first page's stream). A block shows both reasons why a page is expensive: it is asked for often, or one request costs a lot.
 - 2026-12-28 (S49, Mac): **Sites is a page of its own,** and the first page stays as it is, because it needs `serve -requests`, which is off by default (S34).
 - 2026-12-28 (S49, Mac): **"What if half were cached?" counts only the program that uses the most for that page.** With a proxy in front, the proxy still has to answer. It says "up to" and "a prediction", because not every page can be cached.

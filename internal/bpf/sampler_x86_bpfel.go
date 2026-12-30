@@ -30,6 +30,14 @@ type SamplerGoServer struct {
 	Curg   uint32
 	Goid   uint32
 	Parent uint32
+	Xray   uint32
+	Zero   uint32
+	Last   struct {
+		_        structs.HostLayout
+		At       uint64
+		Tag      uint32
+		Answered uint32
+	}
 }
 
 type SamplerGoroutine struct {
@@ -47,7 +55,7 @@ type SamplerSampleKey struct {
 	UserStackId int32
 	KernStackId int32
 	Tag         uint32
-	Zero        uint32
+	Step        uint32
 }
 
 type SamplerSampleValue struct {
@@ -57,10 +65,16 @@ type SamplerSampleValue struct {
 }
 
 type SamplerServing struct {
-	_          structs.HostLayout
-	Req        uint64
-	Tag        uint32
+	_    structs.HostLayout
+	Req  uint64
+	Last struct {
+		_        structs.HostLayout
+		At       uint64
+		Tag      uint32
+		Answered uint32
+	}
 	Connection uint32
+	Zero       uint32
 }
 
 type SamplerWebRequest struct {
@@ -83,6 +97,7 @@ const (
 	SamplerMapServers           = "servers"
 	SamplerMapStacks            = "stacks"
 	SamplerMapStats             = "stats"
+	SamplerProgOnAnswer         = "on_answer"
 	SamplerProgOnRequest        = "on_request"
 	SamplerProgOnSample         = "on_sample"
 	SamplerProgOnSampleRequests = "on_sample_requests"
@@ -130,6 +145,7 @@ type SamplerSpecs struct {
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type SamplerProgramSpecs struct {
+	OnAnswer         *ebpf.ProgramSpec `ebpf:"on_answer"`
 	OnRequest        *ebpf.ProgramSpec `ebpf:"on_request"`
 	OnSample         *ebpf.ProgramSpec `ebpf:"on_sample"`
 	OnSampleRequests *ebpf.ProgramSpec `ebpf:"on_sample_requests"`
@@ -202,6 +218,7 @@ type SamplerVariables struct {
 //
 // It can be passed to LoadSamplerObjects or ebpf.CollectionSpec.LoadAndAssign.
 type SamplerPrograms struct {
+	OnAnswer         *ebpf.Program `ebpf:"on_answer"`
 	OnRequest        *ebpf.Program `ebpf:"on_request"`
 	OnSample         *ebpf.Program `ebpf:"on_sample"`
 	OnSampleRequests *ebpf.Program `ebpf:"on_sample_requests"`
@@ -209,6 +226,7 @@ type SamplerPrograms struct {
 
 func (p *SamplerPrograms) Close() error {
 	return _SamplerClose(
+		p.OnAnswer,
 		p.OnRequest,
 		p.OnSample,
 		p.OnSampleRequests,

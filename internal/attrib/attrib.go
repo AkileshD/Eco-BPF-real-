@@ -1,7 +1,10 @@
 package attrib
 
 import (
+	"cmp"
+	"maps"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -84,6 +87,7 @@ func Compute(samples []Sample, pkgUJ uint64, idleUJ float64, sym Symbolizer) Rep
 	homes := map[home]uint64{} // weight of a process in a cgroup
 	type served struct{ tgid, tag uint32 }
 	requests := map[served]*RequestEnergy{}
+	moments := map[momentKey]*MomentEnergy{}
 	fn := func(k funcKey) *FunctionEnergy {
 		f, ok := funcs[k]
 		if !ok {
@@ -137,7 +141,7 @@ func Compute(samples []Sample, pkgUJ uint64, idleUJ float64, sym Symbolizer) Rep
 		p.EnergyUJ += e
 		p.Weight = addSat(p.Weight, s.Weight)
 		p.Basis.Add(b)
-		if s.Tag != 0 {
+		if s.Tag != 0 && !s.Step.Beside() {
 			q, ok := requests[served{s.TGID, s.Tag}]
 			if !ok {
 				q = &RequestEnergy{TGID: s.TGID, Tag: s.Tag}
@@ -145,6 +149,16 @@ func Compute(samples []Sample, pkgUJ uint64, idleUJ float64, sym Symbolizer) Rep
 			}
 			q.EnergyUJ += e
 			q.Basis.Add(b)
+		}
+		if s.Step != 0 {
+			k := momentKey{sk, s.Tag, s.Step}
+			m, ok := moments[k]
+			if !ok {
+				m = &MomentEnergy{TGID: s.TGID, Tag: s.Tag, Step: s.Step, Frames: st.Frames}
+				moments[k] = m
+			}
+			m.EnergyUJ += e
+			m.Basis.Add(b)
 		}
 		homes[home{s.TGID, s.CgroupID}] = addSat(homes[home{s.TGID, s.CgroupID}], s.Weight)
 
@@ -170,6 +184,7 @@ func Compute(samples []Sample, pkgUJ uint64, idleUJ float64, sym Symbolizer) Rep
 	r.Processes = sortedProcesses(procs)
 	r.Cgroups = sortedCgroups(cgs)
 	r.Requests = sortedRequests(requests)
+	r.Moments = sortedMoments(moments)
 	return r
 }
 
@@ -194,6 +209,12 @@ func frames(s Sample, sym Symbolizer) []string {
 type stackKey struct {
 	tgid uint32
 	path string // frame names joined by NUL
+}
+
+type momentKey struct {
+	stack stackKey
+	tag   uint32
+	step  Step
 }
 
 // LookupAddr is the address to symbolize for frame i of a stack (i = 0 is the leaf).
@@ -284,6 +305,18 @@ func sortedRequests[K comparable](m map[K]*RequestEnergy) []RequestEnergy {
 		}
 		return a.Tag < b.Tag
 	})
+	return out
+}
+
+func sortedMoments(m map[momentKey]*MomentEnergy) []MomentEnergy {
+	keys := slices.SortedFunc(maps.Keys(m), func(a, b momentKey) int {
+		return cmp.Or(cmp.Compare(a.stack.tgid, b.stack.tgid), cmp.Compare(a.tag, b.tag),
+			cmp.Compare(a.step, b.step), cmp.Compare(a.stack.path, b.stack.path))
+	})
+	out := make([]MomentEnergy, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, *m[k])
+	}
 	return out
 }
 

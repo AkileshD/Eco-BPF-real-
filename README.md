@@ -124,6 +124,63 @@ Know this before you switch it on:
 - What belongs to no page is in a line of its own: garbage collection, and work that a handler starts in the background. `ecobpf ghosts` names that work.
 - It works for Go 1.17 to 1.27, over HTTP/1.1 and HTTP/2. HTTP/3 is not covered. For another Go version, and for the few servers whose compiler merged the watched function into its caller (it can when it gets a profile, "PGO"), `serve` prints a warning and shows no pages for that program. Servers in other languages, such as nginx, are not split.
 
+### Before or after the answer?
+
+A page can use energy when its visitor already has the answer. The X-ray shows when the requests for a page use theirs:
+
+```sh
+sudo ecobpf serve -xray        # -requests, and a second probe where an answer ends
+ecobpf xray /search            # or: ecobpf xray -window 1m "GET shop.example/search"
+```
+
+```
+GET 127.0.0.1:8080/search on oncampus (pid 2862, hosted-compute-agent.service)
+The average of 2000 requests in 20 s, ESTIMATED from 1263 samples:
+
+  BEFORE THE ANSWER  129.25 ± 6.31 mJ
+      0 to 0.1 ms  11.05  █████░░░░
+    0.1 to 0.2 ms  39.58  ██████████░░░░░░░░░░░░░░░░░░░░░░░
+    0.2 to 0.4 ms  47.41  █████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░
+    0.4 to 0.8 ms  26.06  ████░░░░░░░░░░░░░░░░░░
+    0.8 to 1.6 ms   5.14  █░░░
+    ░ 62.64 ± 5.51  search.prefetchGuess, started by search.rankPrefetch
+    █ 41.03 ± 4.68  the goroutine that answers it
+    ░ 15.60 ± 3.11  Go's garbage collector
+    ░  6.99 ± 2.16  Go's scheduler and the rest of its runtime
+    ░  1.94 ± 1.10  code without names
+       1.05         3 more, under 1% each
+
+  AFTER THE ANSWER  54.34 ± 5.25 mJ
+       0 to 0.1 ms  20.08  █░░░░░░░░░░░░░░░░
+     0.1 to 0.2 ms   9.98  ░░░░░░░░
+     0.2 to 0.4 ms  10.49  ░░░░░░░░░
+     0.4 to 0.8 ms   7.69  ░░░░░░
+     0.8 to 1.6 ms   0.81  ░
+     1.6 to 3.2 ms   0.00
+     3.2 to 6.4 ms   0.29  ░
+    6.4 to 12.8 ms   5.00  ███░
+    ░ 26.80 ± 3.94  search.prefetchGuess, started by search.rankPrefetch
+    ░ 16.25 ± 3.17  Go's garbage collector
+    █  5.49 ± 1.90  the same goroutine, such as closing up and reading the next request
+    ░  4.01 ± 1.52  Go's scheduler and the rest of its runtime
+       1.78         3 more, under 1% each
+
+  15% of all this is its own work after the answer: mostly search.prefetchGuess.
+
+░ ran on other goroutines of the server. EcoBPF only knows the last request that began or was
+answered before it, so with many requests at once it can be work for another one.
+Note: the energy source is mock (-mock-watts). These are not real joules.
+```
+
+This is the demo app with its version Prefetch, on a cloud machine with **mock watts**: with every search, it also guesses the next eight and throws those answers away. Its version Optimized doesn't, and there the line at the end says "Hardly anything of its own runs after the answer."
+
+Every row is a step of time, as long as all the rows above it together. `█` is the energy that `ecobpf requests` shows for the page.
+
+- **It is an average of many requests.** One alone gets hardly any samples.
+- **`░` is lined up by time alone.** Nothing says for which request a pool of goroutines or the garbage collector works. EcoBPF only knows which request was the last one that began or was answered in that server. On a busy server that can be a different one, even for another page.
+- The second probe cost 3 to 7 µs per request on the cloud's machines. Without `-xray` it isn't there.
+- What `ecobpf requests` can't split, this can't either. A few more servers that were built with a profile (PGO) get no X-ray, and `serve` says so.
+
 ## Several servers: Prometheus
 
 Every agent has a page for [Prometheus](https://prometheus.io) at `/metrics`: joules per service, program, function and request handler, as counters. One Prometheus that reads all your servers shows them side by side. Every row says which machine it is from (`node`) and whether the watts are real (`source` is `package-0`, or `mock`).
@@ -414,11 +471,11 @@ Under `sudo`, `~` is usually root's home.
 
 | Path | Purpose |
 |---|---|
-| `cmd/ecobpf/` | CLI: `power`, `calibrate`, `top`, `energy`, `serve`, `tui`, `services`, `requests`, `history`, `odd`, `record`, `compare`, `ghosts`, `whatif`, `doctor`, `install`, `uninstall` |
+| `cmd/ecobpf/` | CLI: `power`, `calibrate`, `top`, `energy`, `serve`, `tui`, `services`, `requests`, `xray`, `history`, `odd`, `record`, `compare`, `ghosts`, `whatif`, `doctor`, `install`, `uninstall` |
 | `internal/rapl/` | Energy sources (sysfs RAPL, mock) and wraparound |
 | `internal/bpf/` | eBPF sampler program and generated bindings |
 | `internal/sampler/` | Linux loader plus a stub for other OSes |
-| `internal/gohttp/` | Go web servers: where their memory says which request is running |
+| `internal/gohttp/` | Go web servers: where their memory says which request is running, and where an answer is out |
 | `internal/symbol/` | Address to function name (ELF, Go pclntab) |
 | `internal/doctor/` | Hardware and permission checks behind `ecobpf doctor` |
 | `internal/attrib/` | Pure attribution engine |

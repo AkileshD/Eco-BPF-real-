@@ -86,7 +86,7 @@ func TestBuildRecords(t *testing.T) {
 		return f, ok
 	}
 	keys := []RawKey{
-		{PID: 11, TGID: 10, CgroupID: 7, UserStackID: 1, KernStackID: 2},
+		{PID: 11, TGID: 10, CgroupID: 7, UserStackID: 1, KernStackID: 2, Tag: 70, Step: 0x103},
 		{PID: 12, TGID: 10, CgroupID: 7, UserStackID: -14, KernStackID: 2}, // -EFAULT: no user stack
 		{PID: 13, TGID: 20, CgroupID: 8, UserStackID: 1, KernStackID: 99},  // 99 cleared already
 		{PID: 14, TGID: 20, CgroupID: 8, UserStackID: 1, KernStackID: -17},
@@ -103,6 +103,9 @@ func TestBuildRecords(t *testing.T) {
 	r := recs[0]
 	if r.Sample.TGID != 10 || r.Sample.PID != 11 || r.Sample.CgroupID != 7 || r.Sample.Weight != 1000 || r.Sample.Count != 4 {
 		t.Errorf("record 0 ids/weight/count wrong: %+v", r.Sample)
+	}
+	if s := r.Sample.Step; r.Sample.Tag != 70 || s.Number() != 3 || !s.Answered() || s.Beside() || recs[1].Sample.Step != 0 {
+		t.Errorf("record 0 tag/step wrong: %+v", r.Sample)
 	}
 	if !reflect.DeepEqual(r.Sample.User, table[1]) || !reflect.DeepEqual(r.Sample.Kernel, table[2]) {
 		t.Errorf("record 0 stacks = %v / %v", r.Sample.User, r.Sample.Kernel)

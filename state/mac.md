@@ -2,11 +2,11 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: S35, the request X-ray: when in a request its energy is used, before its answer or after it. The owner said yes to the change of the data contract on 2026-12-30.
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: —
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/bpf/`, `internal/sampler/`, `internal/gohttp/`, `internal/attrib/`, `internal/export/`, `internal/api/`, `cmd/ecobpf/`, `scripts/victus*`, `CLAUDE.md`, `README.md`, `docs/sampler-proposal.md`
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: —
 
-**Next session (Mac):** S35, the X-ray, is the only session on the road that is left for the Mac. It changes the data contract, so it needs the owner's yes first (asked on 2026-12-28; the answer to S27 was "only once tags work", and they do now in the cloud). The owner also decides when to open a first real pull request to try S38. Until then: bugs, and lines from `state/backlog.md`.
+**Next session (Mac):** every session on the road for the Mac is built. The owner decides when to open a first real pull request to try S38, and whether the X-ray gets a page of the dashboard (mockup first). Until then: bugs, and lines from `state/backlog.md` that need no decision.
 
 **Notes for the Victus (2026-12-23):** your next sessions are S14 and S15 (PLAN.md → "Road to 2027-02-19"). 13 sessions there run on the Victus before 2027-02-13, about two a week.
 1. **Before the next reboot,** copy V16's raw data out of `/tmp`: `bl*.json`, `bl*.perf`, `p2.json`, `p2.turbo`, `p2.err`. V16 saves only the summaries of P1 and P2 in `victus/results/`.
@@ -29,7 +29,8 @@
 18. **V32 (new, from S34):** energy per site and page of a real Caddy: `sudo scripts/victus.sh V32` (about 2 minutes, needs `caddy`). It also says what a probe costs per request, which the paper needs. The kernel part has a new field in its key: V4 and V5 again, once for V31 and V32.
 19. **V33 (new, from S40):** a model suggests a fix, on real joules (about 15 minutes, by hand; the task file has the commands). The model stays on the Mac. **Without the Mac, skip the task file's other way** (the patch `report.buildRowByRow.patch`): lab mode rejects that patch since 2026-12-28, on purpose, because it shows old data.
 20. **V34 (new, from S49):** the page Sites of the dashboard on real joules, right after V32 (5 minutes, by hand, needs `caddy`): the same page as in the terminal, twice the load, and the projector.
-21. **Every run counts only when its results are in `victus/results/`, committed and pushed** (VICTUS.md, "MANDATORY" at the top).
+21. **V35 (new, from S35):** the X-ray of a search, before and after its answer: `sudo scripts/victus.sh V35` (about 2 minutes, right after V32). It also says what the second probe costs. The kernel part changed again: V4 and V5 once for V31, V32 and V35.
+22. **Every run counts only when its results are in `victus/results/`, committed and pushed** (VICTUS.md, "MANDATORY" at the top).
 
 The tasks themselves: `scripts/victus.sh` does V1–V9, V11, V12 and V14 in one go (VICTUS.md §0 and §4). V30 (instead of V10 and V13) and V15 need a browser. V16 (every number the paper needs, 5 repetitions each) runs after V3, V5, V6, V9, V12 and V14 pass. It changes no code; the paper is changed to match the numbers, never the reverse.
 
@@ -430,3 +431,14 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - **Checked:** 29 tests of the logic, 190 drawn pages, and in a browser 75 pages (five servers, three addresses, five widths from 375 to 1920 px) where no name covers another one. Looked at in both themes. For the fix, 2,200 changes on all pages were compared with a page that is built from scratch: no difference.
   - **In the cloud** (run 52301770584, Ubuntu 22.04 and 24.04, a real Caddy 2.11.9 and real functions, **mock watts**): the commands of V34 run through as written, and every page of the dashboard can be drawn from the answers. `/reports/college` was in the headline on both, with 6.9 and 6.7 of 25 W. With twice the load it had twice as many requests, but one cost only half as much, because made-up watts don't grow with the load. Only the Victus can answer that step.
   - Not checked: real watts, a projector, other people's eyes (V34).
+- **S35 (2026-12-30, Mac):** The request **X-ray**: when the requests for a page use their energy, before the answer or after it. `serve -xray`, `ecobpf xray PAGE` and `/api/v1/xray`. The owner said yes to the change of the data contract. Victus task V35.
+  - **What it shows:** `ecobpf xray /search` prints the average of many requests, with a bar for each step of time (0.1 ms, 0.2 ms, 0.4 ms, ...), whose work it was, the ±, and how many requests and samples that is. The last line says how much of the page is its own work after the answer.
+  - **"Done when", in the cloud** (runs 52738896913 and 52739808931, Ubuntu 24.04 and 22.04, real functions, **mock watts**, V35 as the Victus will run it): with Prefetch, 15% and 11% of a search's energy is `search.prefetchGuess` after the answer. With Optimized, nothing after it is On Campus's own, only Go's garbage collector, its scheduler and the goroutine that closes up. 2,000 searches each, with 88 to 1,263 samples.
+  - **A finding:** two thirds of Prefetch's guesses run while the page is still being written, not after it. On Campus's own comments say "after the answer" (backlog).
+  - **How it works:** a second probe sits where Go is done with an answer. A sample gets the time since the start of its request or since that point, as a small number (`attrib.Step`). For HTTP/1 the place is right after the last bytes were sent. For HTTP/2 it is when the handler is done, just before the last 4 KB at most. It is never a probe at a function's end.
+  - **What other goroutines do** (a pool, the garbage collector) gets the last request that began or was answered in that server, and is marked. With many requests at once it can belong to another one. It never counts for a page, so `/requests` is the same with and without the X-ray.
+  - **Checked in the cloud:** pages with 8 ms of work, asked for 60 times each: 479 to 491 of 480 ms landed where they belong, in 132 of 132 cases (servers built with 10 Go versions from 1.17 to 1.27, HTTP/1.1 and HTTP/2, kernels 7.0 and 6.8). Caddy 2.11.9 with its own HTTP/2 code works, and V32 passes with the X-ray on: each of 1,000 requests is counted once.
+  - **Cost:** the second probe takes 3 to 7 µs per request there (V35 measures the Victus). Without `-xray` it isn't loaded, and the new field stays 0.
+  - **No X-ray** for a server that was built with a profile (PGO) which merged that place into another function. `serve` prints a warning; its pages still work.
+  - The made-up server (`-mock-workload campus -xray`) has an X-ray too, for a demo without the Victus.
+  - Not checked: real watts and real overhead (V35), and a server under heavy load with many different pages at once.

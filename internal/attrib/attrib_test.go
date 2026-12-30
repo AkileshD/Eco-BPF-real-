@@ -531,8 +531,6 @@ func TestStacks(t *testing.T) {
 	}
 }
 
-// A process that was moved to another cgroup belongs to the one it used most in, and every
-// cgroup still gets the energy that was used in it.
 // The tag of a sample says which request it served. That splits a process, and nothing else.
 func TestRequests(t *testing.T) {
 	samples := []Sample{
@@ -565,6 +563,80 @@ func TestRequests(t *testing.T) {
 	}
 }
 
+// A step says when in its request a sample was taken. What another goroutine did meanwhile is no
+// part of the request's energy.
+func TestMoments(t *testing.T) {
+	const early, late, beside = Step(3), StepAnswered + 1, StepAnswered + StepBeside + 1
+	samples := []Sample{
+		{TGID: 7, PID: 1, Tag: 5, Step: early, User: []uint64{1}, Weight: 30, Count: 3},
+		{TGID: 7, PID: 2, Tag: 5, Step: early, User: []uint64{1}, Weight: 10, Count: 1}, // another thread, the same moment
+		{TGID: 7, Tag: 5, Step: early, User: []uint64{2}, Weight: 20, Count: 2},
+		{TGID: 7, Tag: 5, Step: late, User: []uint64{1}, Weight: 5, Count: 1},
+		{TGID: 7, Tag: 5, Step: beside, User: []uint64{3}, Weight: 100, Count: 10},
+		{TGID: 7, Tag: 6, Step: beside, User: []uint64{3}, Weight: 25, Count: 2}, // nothing of request 6 itself
+		{TGID: 7, Tag: 6, Step: beside, User: []uint64{3}},
+		{TGID: 7, User: []uint64{3}, Weight: 10, Count: 1},
+	}
+	r := Compute(samples, 200, 0, nil)
+	want := []MomentEnergy{
+		{Tag: 5, Step: early, Frames: []string{"0x1"}, EnergyUJ: 40, Basis: chance.Basis{Samples: 4}},
+		{Tag: 5, Step: early, Frames: []string{"0x2"}, EnergyUJ: 20, Basis: chance.Basis{Samples: 2}},
+		{Tag: 5, Step: late, Frames: []string{"0x1"}, EnergyUJ: 5, Basis: chance.Basis{Samples: 1}},
+		{Tag: 5, Step: beside, Frames: []string{"0x3"}, EnergyUJ: 100, Basis: chance.Basis{Samples: 10}},
+		{Tag: 6, Step: beside, Frames: []string{"0x3"}, EnergyUJ: 25, Basis: chance.Basis{Samples: 2}},
+	}
+	if len(r.Moments) != len(want) {
+		t.Fatalf("got %+v", r.Moments)
+	}
+	for i, w := range want {
+		g := r.Moments[i]
+		if g.TGID != 7 || g.Tag != w.Tag || g.Step != w.Step || !slices.Equal(g.Frames, w.Frames) || math.Abs(g.EnergyUJ-w.EnergyUJ) > 1e-9 || g.Basis.Samples != w.Basis.Samples {
+			t.Errorf("%d: got %+v, want %+v", i, g, w)
+		}
+	}
+	if len(r.Requests) != 1 || r.Requests[0].Tag != 5 || math.Abs(r.Requests[0].EnergyUJ-65) > 1e-9 || r.Requests[0].Basis.Samples != 7 {
+		t.Errorf("requests: %+v, want 65 µJ for request 5 alone", r.Requests)
+	}
+	if &r.Moments[0].Frames[0] != &r.Moments[2].Frames[0] {
+		t.Error("the frames of a stack are kept more than once")
+	}
+
+	for i := range samples {
+		samples[i].Tag, samples[i].Step = 0, 0
+	}
+	plain := Compute(samples, 200, 0, nil)
+	if len(plain.Moments) != 0 {
+		t.Errorf("moments without a step: %+v", plain.Moments)
+	}
+	r.Requests, r.Moments, plain.Requests, plain.Moments = nil, nil, nil, nil
+	if !reflect.DeepEqual(r, plain) {
+		t.Errorf("steps change the split:\n%+v\n%+v", r, plain)
+	}
+}
+
+func TestStep(t *testing.T) {
+	const us = time.Microsecond
+	for number, want := range map[int][2]time.Duration{
+		1: {0, 100 * us}, 2: {100 * us, 200 * us}, 3: {200 * us, 400 * us}, 4: {400 * us, 800 * us},
+		8: {6400 * us, 12800 * us}, 18: {6553600 * us, 13107200 * us},
+	} {
+		if from, to := StepTime(number); from != want[0] || to != want[1] {
+			t.Errorf("step %d: %v to %v, want %v to %v", number, from, to, want[0], want[1])
+		}
+		for _, flags := range []Step{0, StepAnswered, StepBeside, StepAnswered | StepBeside} {
+			s := flags | Step(number)
+			if s.Number() != number || s.Answered() != (flags&StepAnswered != 0) || s.Beside() != (flags&StepBeside != 0) {
+				t.Errorf("%#x: number %d, answered %v, beside %v", s, s.Number(), s.Answered(), s.Beside())
+			}
+		}
+	}
+	if from, to := StepTime(40); from <= 0 || to != 2*from { // a server that was idle for a year
+		t.Errorf("step 40: %v to %v", from, to)
+	}
+}
+
+// A process that was moved to another cgroup belongs to the one it used most in, and every
+// cgroup still gets the energy that was used in it.
 func TestProcessCgroup(t *testing.T) {
 	r := Compute([]Sample{
 		{TGID: 1, CgroupID: 5, User: []uint64{0x10}, Weight: 1},

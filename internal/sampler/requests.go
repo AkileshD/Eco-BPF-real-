@@ -12,8 +12,8 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
 )
 
-// The parts of `serve -requests` that need no Linux: which programs get a probe, and which
-// request a tag means. The kernel's side is in sampler.bpf.c under "Requests".
+// The parts of `serve -requests` and `-xray` that need no Linux: which programs get probes, and
+// which request a tag means. The kernel's side is in sampler.bpf.c under "Requests".
 
 // tagOther is the kernel part's tag for requests that were too many to tell apart.
 const tagOther = 1
@@ -85,7 +85,7 @@ type fileID struct {
 type platform interface {
 	file(pid uint32) (fileID, error)                       // an error: the process is gone, or has none
 	inspect(pid uint32) (gohttp.Server, error)             // looks into that file
-	attach(pid uint32, s gohttp.Server) (io.Closer, error) // puts the probe into it, for all who run it
+	attach(pid uint32, s gohttp.Server) (io.Closer, error) // puts the probes into it, for all who run it
 	tell(pid uint32, number uint32, s gohttp.Server) error // the kernel part about a server
 	forget(pid uint32) error                               // undoes tell
 }
@@ -94,6 +94,7 @@ type platform interface {
 // that use the CPU: the others have no energy to split.
 type follower struct {
 	os     platform
+	xray   bool // wants to know when answers are out
 	warn   func(string)
 	files  map[fileID]*program
 	procs  map[uint32]process
@@ -102,7 +103,7 @@ type follower struct {
 
 type program struct {
 	server gohttp.Server
-	probe  io.Closer // nil: no Go web server, or one whose requests can't be told apart
+	probe  io.Closer // or two; nil: no Go web server, or one whose requests can't be told apart
 	users  int       // processes that run it
 }
 
@@ -114,11 +115,11 @@ type process struct {
 // maxFiles is how many programs without a probe are remembered.
 const maxFiles = 1024
 
-func newFollower(os platform, warn func(string)) *follower {
+func newFollower(os platform, xray bool, warn func(string)) *follower {
 	if warn == nil {
 		warn = func(string) {}
 	}
-	return &follower{os: os, warn: warn, files: map[fileID]*program{}, procs: map[uint32]process{}}
+	return &follower{os: os, xray: xray, warn: warn, files: map[fileID]*program{}, procs: map[uint32]process{}}
 }
 
 // update looks at the processes that had samples, and at the servers it knows.
@@ -170,6 +171,8 @@ func (f *follower) join(pid uint32, id fileID) *program {
 			if !errors.Is(err, gohttp.ErrNotServer) {
 				f.warn(fmt.Sprintf("the requests of %s are not told apart: %v", id.path, err))
 			}
+		} else if f.xray && len(p.server.Answers) == 0 {
+			f.warn(fmt.Sprintf("no X-ray of the requests of %s: it was built with a profile (PGO) that hides when an answer is out", id.path))
 		}
 	}
 	if p.probe != nil {

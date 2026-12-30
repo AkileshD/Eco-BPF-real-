@@ -66,6 +66,9 @@ type Config struct {
 	// Requests tells the requests of Go web servers apart. It puts a probe into every
 	// running program with Go's net/http.
 	Requests bool
+	// Xray also finds out when their answers are out, with a second probe. It switches
+	// Requests on.
+	Xray bool
 	// Warn receives non-fatal problems, such as the cycles → cpu-clock fallback.
 	// nil drops them.
 	Warn func(msg string)
@@ -127,7 +130,7 @@ type RawKey struct {
 	PID, TGID                uint32
 	CgroupID                 uint64
 	UserStackID, KernStackID int32
-	Tag                      uint32
+	Tag, Step                uint32
 }
 
 // RawValue mirrors the eBPF struct sample_value: what one key has added up.
@@ -168,6 +171,7 @@ func BuildRecords(keys []RawKey, values []RawValue, lookup StackLookup) ([]Recor
 				Weight: values[i].Cycles,
 				Count:  values[i].Samples,
 				Tag:    k.Tag,
+				Step:   attrib.Step(k.Step),
 			},
 			UserStackID: k.UserStackID,
 			KernStackID: k.KernStackID,

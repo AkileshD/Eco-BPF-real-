@@ -19,6 +19,7 @@
 #   sudo scripts/victus.sh V30         # what the dashboard asks for, then look at it in a browser (~2 min)
 #   sudo scripts/victus.sh V31         # the same work 30 times: are the values inside their ± (~2.5 min)
 #   sudo scripts/victus.sh V32         # energy per site and page behind Caddy (~2 min; needs caddy)
+#   sudo scripts/victus.sh V35         # the X-ray of a search: before and after its answer (~2 min)
 #   sudo scripts/victus.sh V2 V4       # any subset, in the order given
 #
 # Every command's output goes to victus/results/<UTC time>-<commit>/, plus summary.md:
@@ -493,6 +494,40 @@ V32() { # energy per site and page: Caddy with three sites, two of them behind i
 	record V32 "$($CHECK requests "$OUT")"
 }
 
+V35() { # the request X-ray: searches with Prefetch and with Optimized, before and after their answers
+	local lg i v flag a b between small="$U/static/crest.svg"
+	serve_up v35-serve.txt -xray
+	oncampus_up v35-oncampus.txt
+	staffroom_login
+	start_bg v35-loadgen.txt bin/loadgen -duration 60s -rate 100 -users 8 -mix search=1
+	lg=$LAST
+	for v in prefetch optimized; do
+		post variant "{\"slot\":\"search\",\"variant\":\"$v\"}" >>"$OUT/v35-api.txt" 2>&1
+		sleep 24
+		between="from=$(date -u -d '22 seconds ago' +%Y-%m-%dT%H:%M:%SZ)&to=$(date -u -d '2 seconds ago' +%Y-%m-%dT%H:%M:%SZ)"
+		curl -s "$API/xray?$between&comm=oncampus&method=GET&path=/search" >"$OUT/v35-$v.json"
+		curl -s "$API/requests?$between&comm=oncampus&n=0" >"$OUT/v35-$v-requests.json"
+		bin/ecobpf xray -window 20s -comm oncampus "GET /search" >"$OUT/v35-$v.txt" 2>&1
+	done
+	stop "$lg" "$SV"
+	rm -f "$JAR"
+
+	# What the second probe costs: On Campus's CPU time for the same 20,000 small requests.
+	for i in 1 2 3; do
+		for flag in -requests -xray; do
+			serve_up v35-cost-serve.txt $flag
+			timeout 3 curl -s -Z --parallel-max 4 -o /dev/null "$small?[1-9000000]"
+			a=$(cpu_ns "$OC")
+			curl -s -Z --parallel-max 4 -o /dev/null "$small?[1-20000]"
+			b=$(cpu_ns "$OC")
+			echo "$flag $(((b - a) / 20000)) ns per request" >>"$OUT/v35-cost.txt"
+			stop "$SV"
+		done
+	done
+	stop "$OC"
+	record V35 "$($CHECK xray "$OUT")"
+}
+
 traces() { # every file or folder with our name in the places a service can write to
 	find /etc /usr/local /var/lib /opt /root /run/systemd -maxdepth 4 -name '*ecobpf*' 2>/dev/null | sort
 }
@@ -840,7 +875,7 @@ V22() { # the check: the same pairs at the same request rate, and what RAPL show
 }
 # ---- run ----
 for t in $TASKS; do
-	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 to V27, V29 to V32; V16 and V28 are done by hand)"
+	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 to V27, V29 to V32, V35; V16 and V28 are done by hand)"
 done
 {
 	echo "# Victus run $(date -u +%Y-%m-%dT%H:%M:%SZ), commit $COMMIT"

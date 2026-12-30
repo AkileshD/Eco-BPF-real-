@@ -29,6 +29,7 @@ type Info struct {
 	CPUs       int
 	Interval   time.Duration
 	Requests   bool // tells the requests of web servers apart
+	Xray       bool // and knows when their answers are out
 }
 
 // Status is the collector's running state, shown by /health.
@@ -61,6 +62,7 @@ func NewServer(ring *Ring[Interval], history *History, info Info, status func() 
 	s.mux.HandleFunc("GET "+api.PathEndpoints, s.endpoints)
 	s.mux.HandleFunc("GET "+api.PathServices, s.services)
 	s.mux.HandleFunc("GET "+api.PathRequests, s.requests)
+	s.mux.HandleFunc("GET "+api.PathXray, s.xray)
 	s.mux.HandleFunc("GET "+api.PathHealth, s.health)
 	s.mux.HandleFunc("GET "+api.PathHistory, s.minutes)
 	s.mux.HandleFunc("GET "+api.PathPrograms, s.programs)
@@ -190,6 +192,19 @@ func (s *Server) requests(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *Server) xray(w http.ResponseWriter, r *http.Request) {
+	if !s.info.Xray {
+		writeError(w, http.StatusNotFound, "this agent does not look into requests; start it with -xray")
+		return
+	}
+	if q, ivs, ok := s.ask(w, r, true); ok {
+		v := r.URL.Query()
+		resp := Xray(ivs, q.span, q.filter, page{v.Get("method"), v.Get("host"), v.Get("path")}, q.n)
+		resp.Window.Node = s.info.Node
+		writeJSON(w, resp)
+	}
+}
+
 // ask reads a request and gets the intervals it asks about (and some around them; Select
 // picks). It answers a bad request itself, and then ok is false.
 func (s *Server) ask(w http.ResponseWriter, r *http.Request, withN bool) (q query, ivs []Interval, ok bool) {
@@ -303,7 +318,7 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 		Status: "waiting", Version: "v1", Node: s.info.Node,
 		Event: s.info.Event, Source: s.info.Source, IdleWatts: s.info.IdleWatts, IdleSource: s.info.IdleSource,
 		FreqHz: s.info.FreqHz, CPUs: s.info.CPUs, IntervalMS: s.info.Interval.Milliseconds(),
-		Keep: s.ring.Cap(), Held: s.ring.Len(), Requests: s.info.Requests,
+		Keep: s.ring.Cap(), Held: s.ring.Len(), Requests: s.info.Requests, Xray: s.info.Xray,
 	}
 	if last, ok := s.ring.Last(); ok {
 		h.Status = "ok"

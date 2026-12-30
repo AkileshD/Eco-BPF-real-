@@ -24,8 +24,8 @@ type requestReader struct {
 }
 
 func newRequestReader(loaded *ebpf.Collection, warn func(string)) *requestReader {
-	sys := linuxPlatform{probe: loaded.Programs["on_request"], servers: loaded.Maps["servers"]}
-	return &requestReader{servers: newFollower(sys, warn), began: loaded.Maps["requests"], names: names{}}
+	sys := linuxPlatform{request: loaded.Programs["on_request"], answer: loaded.Programs["on_answer"], servers: loaded.Maps["servers"]}
+	return &requestReader{servers: newFollower(sys, sys.answer != nil, warn), began: loaded.Maps["requests"], names: names{}}
 }
 
 func (r *requestReader) close() { r.servers.close() }
@@ -81,7 +81,8 @@ func (r *requestReader) drain() ([]gohttp.Request, error) {
 
 // linuxPlatform is the platform of a follower on a real system.
 type linuxPlatform struct {
-	probe   *ebpf.Program
+	request *ebpf.Program
+	answer  *ebpf.Program // nil without Config.Xray
 	servers *ebpf.Map
 }
 
@@ -112,14 +113,46 @@ func (l linuxPlatform) attach(pid uint32, s gohttp.Server) (io.Closer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return program.Uprobe(gohttp.ServeHTTP, l.probe, &link.UprobeOptions{Address: s.Entry})
+	var set probes
+	add := func(name string, probe *ebpf.Program, at uint64) error {
+		p, err := program.Uprobe(name, probe, &link.UprobeOptions{Address: at})
+		if err == nil {
+			set = append(set, p)
+		}
+		return err
+	}
+	err = add(gohttp.ServeHTTP, l.request, s.Entry)
+	if l.answer != nil {
+		for _, at := range s.Answers {
+			err = errors.Join(err, add("answer", l.answer, at))
+		}
+	}
+	if err != nil {
+		set.Close()
+		return nil, err
+	}
+	return set, nil
+}
+
+// probes are all that one program file has.
+type probes []io.Closer
+
+func (p probes) Close() (err error) {
+	for _, c := range p {
+		err = errors.Join(err, c.Close())
+	}
+	return err
 }
 
 func (l linuxPlatform) tell(pid, number uint32, s gohttp.Server) error {
-	return l.servers.Put(pid, bpf.SamplerGoServer{
+	server := bpf.SamplerGoServer{
 		Number: number, Tls: s.TLS,
 		Thread: s.Layout.M, Curg: s.Layout.Curg, Goid: s.Layout.Goid, Parent: s.Layout.Parent,
-	})
+	}
+	if l.answer != nil && len(s.Answers) > 0 {
+		server.Xray = 1
+	}
+	return l.servers.Put(pid, server)
 }
 
 func (l linuxPlatform) forget(pid uint32) error { return l.servers.Delete(pid) }

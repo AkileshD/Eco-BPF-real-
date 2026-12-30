@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"unsafe"
 
 	"github.com/cilium/ebpf"
@@ -55,11 +56,15 @@ func Open(cfg Config) (Sampler, error) {
 	}
 
 	s := &linuxSampler{cpus: cpus, prev: make([]CPUStats, len(cpus))}
-	program := "on_sample"
+	cfg.Requests = cfg.Requests || cfg.Xray
+	program, all := "on_sample", []string{"on_sample"}
 	if cfg.Requests {
-		program = "on_sample_requests"
+		program, all = "on_sample_requests", []string{"on_sample_requests", "on_request"}
 	}
-	if s.loaded, err = load(program, cfg.Requests); err != nil {
+	if cfg.Xray {
+		all = append(all, "on_answer")
+	}
+	if s.loaded, err = load(all); err != nil {
 		return nil, fmt.Errorf("sampler: load eBPF program (run as root): %w", err)
 	}
 	s.counts, s.stacks, s.stats = s.loaded.Maps["counts"], s.loaded.Maps["stacks"], s.loaded.Maps["stats"]
@@ -80,19 +85,19 @@ func Open(cfg Config) (Sampler, error) {
 	return s, nil
 }
 
-// load loads the program for the samples, and with requests what notes them. Without, that
-// part isn't loaded, so it costs nothing and can't fail.
-func load(program string, requests bool) (*ebpf.Collection, error) {
+// load loads these programs, one for the samples and one for each probe. What isn't loaded
+// costs nothing and can't fail.
+func load(programs []string) (*ebpf.Collection, error) {
 	spec, err := bpf.LoadSampler()
 	if err != nil {
 		return nil, err
 	}
 	for name := range spec.Programs {
-		if name != program && !(requests && name == "on_request") {
+		if !slices.Contains(programs, name) {
 			delete(spec.Programs, name)
 		}
 	}
-	if !requests {
+	if !slices.Contains(programs, "on_request") {
 		for _, name := range []string{"servers", "goroutines", "requests"} {
 			delete(spec.Maps, name)
 		}
@@ -238,7 +243,7 @@ func (s *linuxSampler) drainCounts() ([]RawKey, []RawValue, error) {
 		}
 		keys = append(keys, RawKey{
 			PID: k.Pid, TGID: k.Tgid, CgroupID: k.CgroupId,
-			UserStackID: k.UserStackId, KernStackID: k.KernStackId, Tag: k.Tag,
+			UserStackID: k.UserStackId, KernStackID: k.KernStackId, Tag: k.Tag, Step: k.Step,
 		})
 		values = append(values, RawValue{Cycles: v.Cycles, Samples: v.Samples})
 	}

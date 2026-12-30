@@ -26,6 +26,7 @@ const (
 	PathEndpoints = Version + "/endpoints"
 	PathServices  = Version + "/services"
 	PathRequests  = Version + "/requests"
+	PathXray      = Version + "/xray"
 	PathHealth    = Version + "/health"
 	PathHistory   = Version + "/history"
 	PathPrograms  = Version + "/programs"
@@ -347,6 +348,65 @@ type PageEnergy struct {
 	MarginJ  float64 `json:"margin_j"`
 }
 
+// XrayResponse is GET /xray?window=&pid=&comm=&service=&method=&host=&path=&n=: when the
+// requests for a page use their energy (serve -xray). Every kind of request that matches has a
+// row. Only what the agent has in memory, like /requests.
+type XrayResponse struct {
+	Window Window `json:"window"`
+	Count  int    `json:"count"` // before the n cut
+	Pages  []Xray `json:"pages"` // by energy descending
+}
+
+// Xray is one kind of request to one web server, before its answer was out and after that. The
+// energies are the sum over all its requests: divided by their number, they are the average of
+// one.
+type Xray struct {
+	PID  uint32 `json:"pid"`
+	Comm string `json:"comm"`
+	Service
+	Method   string    `json:"method"`
+	Host     string    `json:"host"`
+	Path     string    `json:"path"`
+	Requests uint64    `json:"requests"` // that began in the window
+	Before   XrayPhase `json:"before"`
+	After    XrayPhase `json:"after"`
+}
+
+// XrayPhase is the time before the answer, or the time after it. Its steps add up to its
+// energy, and so does its work.
+//
+// A part of the work has the kind request if it ran on the goroutine that answers the request:
+// that is the energy in /requests. Everything else ran on other goroutines of the server. It is
+// only known that this was the last request that began or was answered before it: with many
+// requests at once, it can be for another one.
+type XrayPhase struct {
+	EnergyJ float64    `json:"energy_j"`
+	Samples uint64     `json:"samples"`
+	MarginJ float64    `json:"margin_j"`
+	Steps   []XrayStep `json:"steps"` // from the beginning of the phase up to the last one with a sample
+	Work    []XrayWork `json:"work"`  // by energy descending
+}
+
+// XrayStep is a part of the time since the request began, or since its answer. Each is as long
+// as all before it together.
+type XrayStep struct {
+	FromMS   float64 `json:"from_ms"`
+	ToMS     float64 `json:"to_ms"`
+	RequestJ float64 `json:"request_j"` // on the goroutine that answers it
+	BesideJ  float64 `json:"beside_j"`  // on other goroutines of the server
+	Samples  uint64  `json:"samples"`
+}
+
+// XrayWork is the energy of one kind of work.
+type XrayWork struct {
+	Name      string  `json:"name"`       // a function in full, or in words what it is; "" for the kind request
+	Kind      string  `json:"kind"`       // request, function (one of the program's own) or other
+	StartedBy string  `json:"started_by"` // the function that handed it over, or ""
+	EnergyJ   float64 `json:"energy_j"`
+	Samples   uint64  `json:"samples"`
+	MarginJ   float64 `json:"margin_j"`
+}
+
 // HealthResponse is GET /health.
 type HealthResponse struct {
 	Status     string  `json:"status"` // "ok", or "waiting" before the first interval
@@ -362,6 +422,7 @@ type HealthResponse struct {
 	Keep       int     `json:"keep"`        // ring buffer capacity (intervals)
 	Held       int     `json:"held"`        // intervals in the ring now
 	Requests   bool    `json:"requests"`    // tells requests apart (serve -requests)
+	Xray       bool    `json:"xray"`        // and knows when their answers are out (serve -xray)
 
 	LastSeq      uint64     `json:"last_seq"`
 	LastInterval *time.Time `json:"last_interval"` // null before the first interval

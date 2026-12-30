@@ -353,6 +353,16 @@ var windowKeys = []string{
 	"window.samples", "window.variance_j2",
 }
 
+// phaseKeys are the keys of an api.XrayPhase.
+func phaseKeys(prefix string) []string {
+	keys := []string{"energy_j", "margin_j", "samples", "steps", "steps[].from_ms", "steps[].to_ms", "steps[].request_j", "steps[].beside_j",
+		"steps[].samples", "work", "work[].name", "work[].kind", "work[].started_by", "work[].energy_j", "work[].margin_j", "work[].samples"}
+	for i := range keys {
+		keys[i] = prefix + keys[i]
+	}
+	return keys
+}
+
 // flowKeys are the keys of /flow when its steps are this deep.
 func flowKeys(depth int) []string {
 	keys := append([]string{"programs", "programs[].comm", "programs[].energy_j", "programs[].more", "programs[].pids", "programs[].service",
@@ -378,11 +388,11 @@ func TestJSONKeysPinned(t *testing.T) {
 		h.Export(resultOf(scriptedInput(seq)))
 	}
 	h.Close()
-	for _, iv := range requestedRun() {
+	for _, iv := range append(requestedRun(), xrayed()...) {
 		ring.Push(iv)
 	}
 	info := testInfo
-	info.Requests = true
+	info.Requests, info.Xray = true, true
 	srv := httptest.NewServer(NewServer(ring, h, info, nil))
 	defer srv.Close()
 	cases := map[string][]string{
@@ -426,6 +436,10 @@ func TestJSONKeysPinned(t *testing.T) {
 			"servers[].pages[].samples", "servers[].pid", "servers[].requests", "servers[].rest_j", "servers[].samples",
 			"servers[].service", "servers[].service_kind",
 		}, windowKeys...),
+		api.PathXray: append(append([]string{
+			"count", "pages", "pages[].cgroup", "pages[].comm", "pages[].host", "pages[].method", "pages[].path", "pages[].pid",
+			"pages[].requests", "pages[].service", "pages[].service_kind", "pages[].before", "pages[].after",
+		}, append(phaseKeys("pages[].before."), phaseKeys("pages[].after.")...)...), windowKeys...),
 		api.PathFlow: flowKeys(3),
 		api.PathFunctions + "?points=10": append([]string{
 			"count", "functions", "functions[].comm", "functions[].function", "functions[].module", "functions[].pid",
@@ -439,7 +453,7 @@ func TestJSONKeysPinned(t *testing.T) {
 			"cpus", "event", "freq_hz", "held", "history", "history.last_error", "history.limit_bytes", "history.minutes",
 			"history.oldest", "history.used_bytes", "idle_source", "idle_watts", "interval_ms", "keep", "last_error",
 			"last_interval", "last_seq", "node", "requests", "sampler", "sampler.cpu_samples", "sampler.dropped", "sampler.idle",
-			"sampler.missing_stacks", "sampler.stack_errors", "skipped", "source", "status", "version",
+			"sampler.missing_stacks", "sampler.stack_errors", "skipped", "source", "status", "version", "xray",
 		},
 		api.PathHistory + "?from=2026-12-04T10:00:00Z&to=2026-12-04T11:00:00Z": {
 			"from", "minutes", "minutes[].active_j", "minutes[].from", "minutes[].functions", "minutes[].functions[].comm",

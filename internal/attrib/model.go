@@ -25,6 +25,9 @@ type Sample struct {
 	// Tag is the web request it worked for (package gohttp), or 0 if that is not known. It
 	// changes nothing about the split.
 	Tag uint32
+	// Step says when in that request, or that it was only taken beside it (StepBeside). 0 if
+	// that is not known.
+	Step Step
 }
 
 // Interval is one attribution window: the package energy used between Start and End
@@ -86,6 +89,7 @@ type Report struct {
 	Processes []ProcessEnergy  // sorted by EnergyUJ descending
 	Cgroups   []CgroupEnergy   // sorted by EnergyUJ descending
 	Requests  []RequestEnergy  // sorted by EnergyUJ descending; the rest of a process has no tag
+	Moments   []MomentEnergy   // of the samples with a Step, sorted by process, tag and step
 }
 
 // Margin is the ± of a part of the energy that was split, in µJ.
@@ -132,6 +136,17 @@ type ProcessEnergy struct {
 type RequestEnergy struct {
 	TGID     uint32
 	Tag      uint32
+	EnergyUJ float64
+	Basis    chance.Basis
+}
+
+// MomentEnergy is the estimated energy of one stack at one time of a kind of request. With
+// StepBeside it is not part of that request's RequestEnergy.
+type MomentEnergy struct {
+	TGID     uint32
+	Tag      uint32
+	Step     Step
+	Frames   []string // the same as in Stacks
 	EnergyUJ float64
 	Basis    chance.Basis
 }

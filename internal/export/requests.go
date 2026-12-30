@@ -13,19 +13,28 @@ import (
 
 // requestsOf gives each request of an interval its energy. One that began without getting a
 // sample has none, and still counts as a request.
-func requestsOf(requests []gohttp.Request, energies []attrib.RequestEnergy) []Request {
+func requestsOf(requests []gohttp.Request, report attrib.Report) []Request {
 	type key struct{ pid, tag uint32 }
-	of := make(map[key]attrib.RequestEnergy, len(energies))
-	for _, e := range energies {
+	of := make(map[key]attrib.RequestEnergy, len(report.Requests))
+	for _, e := range report.Requests {
 		of[key{e.TGID, e.Tag}] = e
+	}
+	moments := map[key][]Moment{}
+	for _, m := range report.Moments {
+		k := key{m.TGID, m.Tag}
+		moments[k] = append(moments[k], Moment{Step: m.Step, Frames: m.Frames, EnergyJ: m.EnergyUJ / 1e6, Basis: m.Basis.In(1e-6)})
 	}
 	out := make([]Request, 0, len(requests))
 	for _, r := range requests {
-		e := of[key{r.TGID, r.Tag}]
-		out = append(out, Request{Request: r, EnergyJ: e.EnergyUJ / 1e6, Basis: e.Basis.In(1e-6)})
+		k := key{r.TGID, r.Tag}
+		e := of[k]
+		out = append(out, Request{Request: r, EnergyJ: e.EnergyUJ / 1e6, Basis: e.Basis.In(1e-6), Moments: moments[k]})
 	}
 	return out
 }
+
+// page is what makes requests to a server the same kind of request.
+type page struct{ method, host, path string }
 
 // Requests sums joules per page of each web server over the window, by energy descending;
 // n > 0 keeps the first n pages of each. With bySite, all pages of a host are one.
@@ -36,7 +45,6 @@ func requestsOf(requests []gohttp.Request, energies []attrib.RequestEnergy) []Re
 func Requests(ivs []Interval, span Span, f api.Filter, n int, bySite bool) api.RequestsResponse {
 	sel := Select(ivs, span)
 	resp := api.RequestsResponse{Window: windowOf(sel, span, f), Servers: []api.ServerEnergy{}}
-	type page struct{ method, host, path string }
 	type sum struct {
 		requests uint64
 		energyJ  float64
@@ -51,6 +59,9 @@ func Requests(ivs []Interval, span Span, f api.Filter, n int, bySite bool) api.R
 	servers := map[uint32]*server{}
 	for _, iv := range sel {
 		for _, r := range iv.Requests {
+			if r.Count == 0 && r.EnergyJ == 0 && r.Basis.Samples == 0 {
+				continue // nothing of it is in this interval, only work beside it (Moments)
+			}
 			s, ok := servers[r.TGID]
 			if !ok {
 				s = &server{pages: map[page]*sum{}}

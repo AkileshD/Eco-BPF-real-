@@ -541,6 +541,55 @@ def cmd_requests(out):
     return v
 
 
+# ---- V35: the request X-ray ----
+
+def cmd_xray(out):
+    """Prefetch works on eight guesses next to the answer and after it; Optimized is done with it."""
+    v = Verdict()
+    for version in ("prefetch", "optimized"):
+        x = next(iter((load("%s/v35-%s.json" % (out, version)) or {}).get("pages", [])), None)
+        if not v.need(x and x["before"]["samples"] and x["after"]["samples"], "%s: no search has an X-ray (did On Campus get its two probes? see v35-serve.txt)" % version):
+            return v
+        own = 0
+        for when in ("before", "after"):
+            p = x[when]
+            steps, work = sum(s["request_j"] + s["beside_j"] for s in p["steps"]), sum(w["energy_j"] for w in p["work"])
+            v.need(near(steps, p["energy_j"]) and near(work, p["energy_j"]),
+                   "%s, %s the answer: the steps add up to %.6f J and the work to %.6f J, not %.6f J" % (version, when, steps, work, p["energy_j"]))
+            own += sum(w["energy_j"] for w in p["work"] if w["kind"] == "request")
+        pages = [p for s in (load("%s/v35-%s-requests.json" % (out, version)) or {}).get("servers", []) for p in s["pages"]]
+        page = next((p for p in pages if (p["method"], p["path"]) == ("GET", "/search")), {"energy_j": 0, "requests": 0})
+        v.need(near(own, page["energy_j"]) and x["requests"] == page["requests"], "%s: %.6f J on the goroutines of %d searches, but /requests has %.6f J and %d" % (
+            version, own, x["requests"], page["energy_j"], page["requests"]))
+
+        # Go's own work after an answer, such as the garbage collector's, is there with both.
+        whole = x["before"]["energy_j"] + x["after"]["energy_j"]
+        late = {w["name"].split("/")[-1]: w for w in x["after"]["work"] if w["kind"] == "function"}
+        percent = 100 * sum(w["energy_j"] for w in late.values()) / whole
+        each = lambda j: 1000 * j / x["requests"]
+        v.note("%s: %d searches, %d samples, each %.2f mJ before its answer and %.2f mJ after it; %.1f%% of all is late work of On Campus's own" % (
+            version, x["requests"], x["before"]["samples"] + x["after"]["samples"], each(x["before"]["energy_j"]), each(x["after"]["energy_j"]), percent))
+        if version == "prefetch":
+            guesses = 100 * sum(w["energy_j"] for when in ("before", "after") for w in x[when]["work"] if w["name"].endswith("search.prefetchGuess")) / whole
+            v.note("its guesses are %.0f%%" % guesses)
+            v.need(guesses >= 20, "Prefetch: only %.1f%% of a search's energy is search.prefetchGuess, want at least 20%%" % guesses)
+            v.need(late.get("search.prefetchGuess", {}).get("started_by", "").endswith("search.rankPrefetch"), "Prefetch: search.prefetchGuess is not in what ran after the answer")
+            if percent < 3: # with many free cores, the guesses can be done before the page is written
+                v.check("Prefetch: only %.1f%% of a search's energy is late work" % percent)
+        else:
+            v.need(percent < 1, "Optimized: %.1f%% of a search's energy is its own late work, want none: %s" % (percent, ", ".join(late)))
+
+    cost = {}
+    for l in read(out + "/v35-cost.txt").splitlines():
+        cost.setdefault(l.split()[0], []).append(int(l.split()[1]))
+    if v.need(len(cost) == 2, "the cost of the second probe is missing (v35-cost.txt)"):
+        one, two = (statistics.median(cost[k]) / 1000 for k in ("-requests", "-xray"))
+        v.note("the second probe costs about %.1f µs per request (On Campus: %.1f µs with -requests, %.1f µs with -xray)" % (two - one, one, two))
+        if two - one > 10:
+            v.check("that is a lot: is something else running?")
+    return v
+
+
 # ---- V23: Redis and Postgres ----
 
 def cmd_names(out):
@@ -1058,7 +1107,7 @@ COMMANDS = {
     "ghosts": cmd_ghosts, "served": cmd_served, "cheaper": cmd_cheaper, "predictions": cmd_predictions,
     "predicted": cmd_predicted, "whatif-table": cmd_whatif_table, "whatif": cmd_whatif, "names": cmd_names,
     "lab": cmd_lab, "services": cmd_services, "metrics": cmd_metrics, "blame": cmd_blame, "dashboard": cmd_dashboard, "chance": cmd_chance,
-    "requests": cmd_requests,
+    "requests": cmd_requests, "xray": cmd_xray,
 }
 
 

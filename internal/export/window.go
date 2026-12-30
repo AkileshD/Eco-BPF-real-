@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
+	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
 	"github.com/AkileshD/Eco-BPF-real-/internal/chance"
 	"github.com/AkileshD/Eco-BPF-real-/internal/endpoint"
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
@@ -52,6 +53,15 @@ type Stack struct {
 // Request is one kind of request to one web server in one interval.
 type Request struct {
 	gohttp.Request
+	EnergyJ float64
+	Basis   chance.Basis
+	Moments []Moment // when it was used, and what ran beside it; only with serve -xray
+}
+
+// Moment is the energy of one stack at one time of a kind of request.
+type Moment struct {
+	Step    attrib.Step
+	Frames  []string // root first
 	EnergyJ float64
 	Basis   chance.Basis
 }
@@ -116,7 +126,7 @@ func NewInterval(m Meta, res energy.Result) Interval {
 	for _, s := range res.Report.Stacks {
 		iv.Stacks = append(iv.Stacks, Stack{PID: s.TGID, Frames: s.Frames, EnergyJ: s.EnergyUJ / 1e6, Basis: s.Basis.In(1e-6)})
 	}
-	iv.Requests = requestsOf(m.Requests, res.Report.Requests)
+	iv.Requests = requestsOf(m.Requests, res.Report)
 	return iv
 }
 

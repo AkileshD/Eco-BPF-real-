@@ -8,7 +8,9 @@
 // reads and clears them once per attribution interval.
 //
 // With `serve -requests`, a second program notes which request each goroutine of a Go web
-// server works for, and the samples carry it: see "Requests" below.
+// server works for, and the samples carry it: see "Requests" below. With `serve -xray`, a
+// third one notes when its answer is out, and the samples say how long before or after that
+// they were taken: see "The X-ray".
 //
 // Build: `go generate ./internal/bpf` (bpf2go, Linux + clang only). See gen.go.
 
@@ -38,7 +40,7 @@ struct sample_key {
 	__s32 user_stack_id;  // id in `stacks`, or a negative errno
 	__s32 kern_stack_id;  // id in `stacks`, or a negative errno
 	__u32 tag;            // the request, a key of `requests`; 0 = not known
-	__u32 zero;           // always 0: two equal keys must not differ in unused bytes
+	__u32 step;           // when in that request (serve -xray), see step_of; 0 = not known
 };
 
 // What a key adds up. The cycles split the energy; the number of samples says how sure
@@ -78,8 +80,8 @@ struct {
 	__type(value, struct cpu_stats);
 } stats SEC(".maps");
 
-// sample counts one sample for the running thread. tag says which request it served.
-static __always_inline int sample(struct bpf_perf_event_data *ctx, __u32 tgid, __u32 tag)
+// sample counts one sample for the running thread. tag says which request it served, step when.
+static __always_inline int sample(struct bpf_perf_event_data *ctx, __u32 tgid, __u32 tag, __u32 step)
 {
 	__u32 zero = 0;
 	struct cpu_stats *st = bpf_map_lookup_elem(&stats, &zero);
@@ -90,6 +92,7 @@ static __always_inline int sample(struct bpf_perf_event_data *ctx, __u32 tgid, _
 	key.pid = (__u32)bpf_get_current_pid_tgid();
 	key.tgid = tgid;
 	key.tag = tag;
+	key.step = step;
 	if (key.pid == 0) { // the idle task: no work to attribute
 		st->idle++;
 		return 0;
@@ -125,7 +128,7 @@ static __always_inline int sample(struct bpf_perf_event_data *ctx, __u32 tgid, _
 SEC("perf_event")
 int on_sample(struct bpf_perf_event_data *ctx)
 {
-	return sample(ctx, bpf_get_current_pid_tgid() >> 32, 0);
+	return sample(ctx, bpf_get_current_pid_tgid() >> 32, 0, 0);
 }
 
 // ---- Requests (serve -requests) ----
@@ -147,6 +150,13 @@ int on_sample(struct bpf_perf_event_data *ctx)
 #define PATH_LEN 128        // a power of 2; longer paths are cut
 #define ID '#'              // stands for a cut-out part; shown as {id}
 
+// The newest thing that happened to a request: it began, or its answer was out.
+struct moment {
+	__u64 at;           // in ns
+	__u32 tag;          // which request
+	__u32 answered;     // 0, or STEP_ANSWERED
+};
+
 // Where things are in the memory of one Go server. This differs from one Go version to
 // the next, so userspace finds out (internal/gohttp).
 struct go_server {
@@ -156,6 +166,9 @@ struct go_server {
 	__u32 curg;         // m.curg: that thread's goroutine, also while it runs the Go runtime
 	__u32 goid;         // g.goid: the goroutine's number, never used twice
 	__u32 parent;       // g.parentGoid: the number of the one that started it; 0 = none here
+	__u32 xray;         // 1 = on_answer watches it too
+	__u32 zero;
+	struct moment last; // the newest of all its requests; only this program changes it
 };
 
 struct goroutine {
@@ -166,8 +179,9 @@ struct goroutine {
 
 struct serving {
 	__u64 req;          // address of the *http.Request
-	__u32 tag;
-	__u32 connection;   // 1 = an HTTP/2 connection; tag is its newest request
+	struct moment last;
+	__u32 connection;   // 1 = an HTTP/2 connection, with its newest request
+	__u32 zero;
 };
 
 struct web_request { // `struct request` is the kernel's own
@@ -227,25 +241,86 @@ static __always_inline __u64 parent_of(const struct go_server *s, __u64 g)
 	return s->parent ? read_word(g + s->parent) : 0;
 }
 
+// ---- The X-ray (serve -xray) ----
+//
+// It shows when in a request the energy goes, and how much of it after the answer. A sample
+// gets a step, which is the time since its request began, or since the answer was out:
+// on_answer runs at that point. Many requests together make the picture.
+//
+// Work that goes on after the answer mostly runs on another goroutine, and nothing says for
+// which request. Such a sample gets the last request that began or was answered in its server,
+// and STEP_BESIDE to say so: it was at that time, and it can be for another one.
+
+// Must match attrib.Step.
+#define STEP_ANSWERED 0x100 // the time since the answer; without it, since the request began
+#define STEP_BESIDE 0x200
+
+// step_of is the time since a moment as a small number: 1 is the first 0.1 ms, 2 goes up to
+// 0.2 ms, 3 up to 0.4 ms, and so on, always twice as far.
+static __always_inline __u32 step_of(const struct moment *m)
+{
+	__u64 now = bpf_ktime_get_ns();
+	__u64 time = now > m->at ? (now - m->at) / 100000 : 0; // in 0.1 ms
+	__u32 step = 1 + m->answered;
+	for (int bits = 32; bits; bits /= 2) { // adds the number of binary digits that time has
+		if (time >> bits) {
+			time >>= bits;
+			step += bits;
+		}
+	}
+	return step + time; // what is left is 0 or 1
+}
+
 SEC("perf_event")
 int on_sample_requests(struct bpf_perf_event_data *ctx)
 {
-	__u32 tgid = bpf_get_current_pid_tgid() >> 32, tag = 0;
+	__u32 tgid = bpf_get_current_pid_tgid() >> 32, tag = 0, step = 0;
 	struct go_server *s = bpf_map_lookup_elem(&servers, &tgid);
 	if (s) {
 		__u64 g = running_goroutine(s);
 		struct goroutine key = { .goid = read_word(g + s->goid), .server = s->number };
 		struct serving *r = bpf_map_lookup_elem(&goroutines, &key);
-		if (r) {
-			tag = r->tag;
-		} else { // it may be a helper of an HTTP/2 connection, such as the one that encrypts
+		if (!r) { // it may be a helper of an HTTP/2 connection, such as the one that encrypts
 			key.goid = parent_of(s, g);
 			r = bpf_map_lookup_elem(&goroutines, &key);
-			if (r && r->connection)
-				tag = r->tag;
+			if (r && !r->connection)
+				r = 0;
+		}
+		if (r) {
+			tag = r->last.tag;
+			if (s->xray)
+				step = step_of(&r->last);
+		} else if (s->xray && s->last.tag) {
+			tag = s->last.tag;
+			step = step_of(&s->last) | STEP_BESIDE;
 		}
 	}
-	return sample(ctx, tgid, tag);
+	return sample(ctx, tgid, tag, step);
+}
+
+// on_answer runs where a server is done with an answer (internal/gohttp knows where that is),
+// on the goroutine of the request.
+SEC("uprobe")
+int on_answer(struct pt_regs *ctx)
+{
+	__u32 tgid = bpf_get_current_pid_tgid() >> 32;
+	struct go_server *s = bpf_map_lookup_elem(&servers, &tgid);
+	if (!s)
+		return 0;
+	__u64 g = running_goroutine(s);
+	struct goroutine key = { .goid = read_word(g + s->goid), .server = s->number };
+	struct serving *r = bpf_map_lookup_elem(&goroutines, &key);
+	if (!r || r->last.answered)
+		return 0;
+	r->last.at = bpf_ktime_get_ns();
+	r->last.answered = STEP_ANSWERED;
+	s->last = r->last;
+
+	key.goid = parent_of(s, g);
+	struct serving *c = bpf_map_lookup_elem(&goroutines, &key);
+	if (c && c->connection && c->req == r->req) // no newer request on that HTTP/2 connection
+		c->last = r->last;
+	return 0;
 }
 
 // The verifier follows every branch, and a loop over 128 characters behind (or with) a few of
@@ -344,7 +419,7 @@ int on_request(struct pt_regs *ctx)
 
 	// Go starts a function again after it has made its stack larger. That is the same request.
 	struct serving *before = bpf_map_lookup_elem(&goroutines, &key);
-	if (before && before->req == req && before->tag == tag)
+	if (before && before->req == req && before->last.tag == tag && !before->last.answered)
 		return 0;
 
 	struct web_request *known = bpf_map_lookup_elem(&requests, &tag);
@@ -356,13 +431,13 @@ int on_request(struct pt_regs *ctx)
 	if (known)
 		__sync_fetch_and_add(&known->count, 1);
 
-	struct serving now = { .req = req, .tag = tag };
+	struct serving now = { .req = req, .last = { .at = bpf_ktime_get_ns(), .tag = tag } };
+	s->last = now.last;
 	bpf_map_update_elem(&goroutines, &key, &now, BPF_ANY);
 	key.goid = parent_of(s, g);
 	if (key.goid && read_word(req + 40) == 2) {
 		// HTTP/2 runs each request in its own goroutine. The one that started it holds the
 		// connection: it, and helpers it starts, read, encrypt and send for all of them.
-		now.req = 0;
 		now.connection = 1;
 		bpf_map_update_elem(&goroutines, &key, &now, BPF_ANY);
 	}

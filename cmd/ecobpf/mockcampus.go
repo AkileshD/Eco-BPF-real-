@@ -34,6 +34,7 @@ type campusDay struct {
 	who    processes
 
 	requests bool // serve -requests
+	xray     bool // serve -xray
 }
 
 const (
@@ -54,32 +55,49 @@ type campusStack struct {
 	pages   []campusShare
 }
 
-// campusShare is how much of a stack runs for one page.
+// campusShare is how much of a stack runs for one page, and when.
 type campusShare struct {
-	tag  uint32 // 0 = for no page, else 2 + its number in campusPages
+	tag  uint32      // 0 = for no page, else 2 + its number in campusPages
+	step attrib.Step // 0 without serve -xray
 	part float64
 }
 
-// campusPages are the requests to its two web servers, and how many there are in a second.
-// Caddy passes those of the college's site on and has a second site with files.
+// campusPages are the requests to its two web servers, how many there are in a second, and how
+// long they work on an answer. Caddy passes those of the college's site on and has a second site
+// with files.
 var campusPages = []struct {
 	program            int
 	method, host, path string
 	perSecond          uint64
+	ms                 float64
 	frames             *regexp.Regexp // in the stacks that run for it
 }{
-	{0, "GET", "campus.example", "/", 9, regexp.MustCompile(`noticeBoard`)},
-	{0, "GET", "campus.example", "/search", 6, regexp.MustCompile(`\.search`)},
-	{0, "POST", "campus.example", "/attendance/checkin", 4, regexp.MustCompile(`checkIn`)},
-	{0, "POST", "campus.example", "/login", 2, regexp.MustCompile(`login`)},
-	{0, "GET", "campus.example", "/reports/college", 1, regexp.MustCompile(`collegeReport`)},
-	{1, "GET", "campus.example", "/", 9, regexp.MustCompile(`reverseproxy|encode`)},
-	{1, "GET", "campus.example", "/search", 6, regexp.MustCompile(`reverseproxy|encode`)},
-	{1, "POST", "campus.example", "/attendance/checkin", 4, regexp.MustCompile(`reverseproxy|encode`)},
-	{1, "POST", "campus.example", "/login", 2, regexp.MustCompile(`reverseproxy|encode`)},
-	{1, "GET", "campus.example", "/reports/college", 1, regexp.MustCompile(`reverseproxy|encode`)},
-	{1, "GET", "docs.campus.example", "/timetable/{id}", 5, regexp.MustCompile(`fileserver|encode`)},
-	{1, "GET", "docs.campus.example", "/handbook.pdf", 2, regexp.MustCompile(`fileserver`)},
+	{0, "GET", "campus.example", "/", 9, 4, regexp.MustCompile(`noticeBoard`)},
+	{0, "GET", "campus.example", "/search", 6, 90, regexp.MustCompile(`\.search`)},
+	{0, "POST", "campus.example", "/attendance/checkin", 4, 3, regexp.MustCompile(`checkIn`)},
+	{0, "POST", "campus.example", "/login", 2, 60, regexp.MustCompile(`login`)},
+	{0, "GET", "campus.example", "/reports/college", 1, 130, regexp.MustCompile(`collegeReport`)},
+	{1, "GET", "campus.example", "/", 9, 5, regexp.MustCompile(`reverseproxy|encode`)},
+	{1, "GET", "campus.example", "/search", 6, 91, regexp.MustCompile(`reverseproxy|encode`)},
+	{1, "POST", "campus.example", "/attendance/checkin", 4, 4, regexp.MustCompile(`reverseproxy|encode`)},
+	{1, "POST", "campus.example", "/login", 2, 61, regexp.MustCompile(`reverseproxy|encode`)},
+	{1, "GET", "campus.example", "/reports/college", 1, 131, regexp.MustCompile(`reverseproxy|encode`)},
+	{1, "GET", "docs.campus.example", "/timetable/{id}", 5, 2, regexp.MustCompile(`fileserver|encode`)},
+	{1, "GET", "docs.campus.example", "/handbook.pdf", 2, 6, regexp.MustCompile(`fileserver`)},
+}
+
+// campusBeside is what other goroutines of the two servers do meanwhile: the page that was last,
+// and for how long after it began, or after its answer.
+var campusBeside = []struct {
+	program int
+	page    int // in campusPages
+	flags   attrib.Step
+	ms      float64
+	frames  *regexp.Regexp
+}{
+	{0, 0, attrib.StepAnswered, 30, regexp.MustCompile(`latestPrecompress`)}, // it packs the notice board for the next visitor
+	{0, 1, 0, 90, regexp.MustCompile(`gcBgMarkWorker`)},                      // a search leaves the most garbage
+	{1, 6, 0, 91, regexp.MustCompile(`gcBgMarkWorker`)},
 }
 
 var campusPrograms = []struct {
@@ -187,15 +205,36 @@ func between(hour, minute, length int) func(time.Time) float64 {
 // sharesOf splits a stack among the pages it runs for, by how often they are asked for.
 func (d *campusDay) sharesOf(program int, frames string) []campusShare {
 	var shares []campusShare
-	var all float64
+	add := func(page int, flags attrib.Step, ms, part float64) {
+		if !d.xray {
+			shares = append(shares, campusShare{uint32(2 + page), 0, part})
+			return
+		}
+		for n := 1; ; n++ { // it works evenly all the time
+			from, to := attrib.StepTime(n)
+			end := min(milliseconds(to), ms)
+			shares = append(shares, campusShare{uint32(2 + page), flags | attrib.Step(n), part * (end - milliseconds(from)) / ms})
+			if end == ms {
+				return
+			}
+		}
+	}
 	for i, p := range campusPages {
 		if d.requests && p.program == program && p.frames.MatchString(frames) {
-			shares = append(shares, campusShare{uint32(2 + i), float64(p.perSecond)})
-			all += float64(p.perSecond)
+			add(i, 0, p.ms, float64(p.perSecond))
+		}
+	}
+	for _, b := range campusBeside {
+		if d.xray && b.program == program && b.frames.MatchString(frames) {
+			add(b.page, b.flags|attrib.StepBeside, b.ms, 1)
 		}
 	}
 	if shares == nil {
-		return []campusShare{{0, 1}}
+		return []campusShare{{0, 0, 1}}
+	}
+	var all float64
+	for _, s := range shares {
+		all += s.part
 	}
 	for i := range shares {
 		shares[i].part /= all
@@ -203,9 +242,11 @@ func (d *campusDay) sharesOf(program int, frames string) []campusShare {
 	return shares
 }
 
-// newCampusDay starts the day. watts is -mock-watts, requests is -requests.
-func newCampusDay(began time.Time, watts float64, requests bool) (*campusDay, error) {
-	d := &campusDay{began: began, watts: watts, requests: requests}
+func milliseconds(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
+
+// newCampusDay starts the day. watts is -mock-watts, requests is -requests, xray is -xray.
+func newCampusDay(began time.Time, watts float64, requests, xray bool) (*campusDay, error) {
+	d := &campusDay{began: began, watts: watts, requests: requests, xray: xray}
 	const app = "github.com/AkileshD/Eco-BPF-real-/demo/app/"
 	replace := strings.NewReplacer("@", app,
 		"web|", "runtime.goexit|net/http.(*Server).Serve.gowrap3|net/http.(*conn).serve|net/http.serverHandler.ServeHTTP|net/http.(*ServeMux).ServeHTTP|net/http.HandlerFunc.ServeHTTP|",
@@ -272,7 +313,7 @@ func (d *campusDay) at(t time.Time) campusSecond {
 			prog := campusPrograms[st.program]
 			for _, p := range st.pages {
 				now.records = append(now.records, sampler.Record{Sample: attrib.Sample{TGID: prog.pid, PID: prog.pid, CgroupID: uint64(st.program),
-					User: st.user, Kernel: st.kernel, Weight: uint64(w * p.part * 1e9), Tag: p.tag}})
+					User: st.user, Kernel: st.kernel, Weight: uint64(w * p.part * 1e9), Tag: p.tag, Step: p.step}})
 			}
 		}
 	}

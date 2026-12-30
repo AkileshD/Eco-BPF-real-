@@ -263,6 +263,41 @@ class CheckTest(unittest.TestCase):
         bad = json.loads(vc.read(self.f.dir + "/v32-requests.json").replace("/timetable/{id}", "/timetable/101"))
         self.assertResult(vc.cmd_requests(self.requested(requests=bad)), "FAIL", "numbers are left in")
 
+    def xrayed(self, **change):
+        """A results folder for V35 as a good run leaves it, with some files changed."""
+        work = lambda kind, name, j, by="": {"kind": kind, "name": name, "started_by": by, "energy_j": j}
+        phase = lambda samples, own, beside, *others: {"energy_j": own + beside, "samples": samples, "work": [work("request", "", own)] + list(others),
+                                                       "steps": [{"request_j": own, "beside_j": 0}, {"request_j": 0, "beside_j": beside}]}
+        page = lambda before, after: {"pages": [{"requests": 1000, "before": before, "after": after}]}
+        guess = lambda j: work("function", "github.com/x/search.prefetchGuess", j, "github.com/x/search.rankPrefetch")
+        gc = work("other", "Go's garbage collector", 0.5)
+        asked = lambda j: {"servers": [{"pages": [{"method": "GET", "path": "/", "energy_j": 9, "requests": 9}, {"method": "GET", "path": "/search", "energy_j": j, "requests": 1000}]}]}
+        files = {
+            "prefetch": page(phase(600, 2.0, 1.0, guess(1.0)), phase(900, 0.1, 5.5, guess(5.0), gc)), "prefetch-requests": asked(2.1),
+            "optimized": page(phase(500, 2.5, 0.0), phase(70, 0.1, 0.5, gc)), "optimized-requests": asked(2.6),
+        }
+        files.update(change)
+        for name, data in files.items():
+            self.f.put("v35-%s.json" % name, json.dumps(data))
+        self.f.put("v35-cost.txt", "-requests 60000 ns per request\n-xray 63000 ns per request\n")
+        return self.f.dir, page, phase, guess, gc
+
+    def test_xray(self):
+        out, page, phase, guess, gc = self.xrayed()
+        good = vc.cmd_xray(out)
+        self.assertResult(good, "PASS", "prefetch: 1000 searches, 1500 samples, each 3.00 mJ before its answer and 5.60 mJ after it; 58.1% of all is late work of On Campus's own; its guesses are 70%")
+        self.assertResult(good, "PASS", "optimized: 1000 searches, 570 samples, each 2.50 mJ before its answer and 0.60 mJ after it; 0.0% of all")
+        self.assertResult(good, "PASS", "the second probe costs about 3.0 µs per request (On Campus: 60.0 µs with -requests, 63.0 µs with -xray)")
+        change = lambda **files: vc.cmd_xray(self.xrayed(**files)[0])
+        self.assertResult(change(prefetch={"error": "start it with -xray"}), "FAIL", "prefetch: no search has an X-ray")
+        self.assertResult(change(optimized=page(phase(500, 2.5, 0.0), phase(70, 0.1, 0.6, gc))), "FAIL", "after the answer: the steps add up to 0.700000 J and the work to 0.600000 J")
+        self.assertResult(change(prefetch=page(phase(600, 2.0, 6.0, guess(6.0)), phase(900, 0.1, 0.5, gc))), "FAIL", "prefetchGuess is not in what ran after the answer")
+        self.assertResult(change(prefetch=page(phase(600, 2.1, 6.0, guess(6.0)), phase(900, 0.0, 0.1, guess(0.1)))), "CHECK", "check: Prefetch: only 1.2% of a search's energy is late work")
+        self.assertResult(change(prefetch=page(phase(600, 2.1, 0.0), phase(900, 0.0, 0.1, guess(0.1)))), "FAIL", "only 4.5% of a search's energy is search.prefetchGuess")
+        self.assertResult(change(optimized=page(phase(500, 2.5, 0.0), phase(70, 0.1, 0.5, guess(0.5)))), "FAIL", "Optimized: 16.1% of a search's energy is its own late work, want none: search.prefetchGuess")
+        self.assertResult(change(**{"prefetch-requests": {"servers": []}}), "FAIL", "but /requests has 0.000000 J and 0")
+        self.assertResult(change(), "PASS")
+
     def installed(self, **change):
         """A results folder for V18 as a good run leaves it, with some files changed."""
         files = {

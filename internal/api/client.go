@@ -35,6 +35,8 @@ type Query struct {
 
 	BySite bool // only for /requests: one row for each host
 
+	Method, Host, Path string // only for /xray: the page; "" = all
+
 	// Only for /functions:
 	Functions []string // full names; none = all
 	Points    int      // with curves of at most this many points
@@ -63,6 +65,11 @@ func (q Query) values() url.Values {
 	}
 	if q.BySite {
 		v.Set("by", "site")
+	}
+	for k, value := range map[string]string{"method": q.Method, "host": q.Host, "path": q.Path} {
+		if value != "" {
+			v.Set(k, value)
+		}
 	}
 	for _, name := range q.Functions {
 		v.Add("function", name)
@@ -118,6 +125,12 @@ func (c *Client) Services(ctx context.Context, q Query) (ServicesResponse, error
 func (c *Client) Requests(ctx context.Context, q Query) (RequestsResponse, error) {
 	var r RequestsResponse
 	return r, c.get(ctx, PathRequests, q.values(), &r)
+}
+
+// Xray returns when the requests for a page use their energy, summed over a window.
+func (c *Client) Xray(ctx context.Context, q Query) (XrayResponse, error) {
+	var r XrayResponse
+	return r, c.get(ctx, PathXray, q.values(), &r)
 }
 
 // History returns the summaries of the minutes saved in a window (DefaultHistory if none

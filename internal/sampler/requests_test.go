@@ -93,6 +93,8 @@ func (f *fakeOS) inspect(pid uint32) (gohttp.Server, error) {
 	case strings.HasPrefix(name, "future"):
 		return gohttp.Server{}, errors.New("built with go9.9")
 	case strings.HasPrefix(name, "server"), name == "locked":
+		return gohttp.Server{Entry: 0x100, Answers: []uint64{0x200}}, nil
+	case name == "profiled":
 		return gohttp.Server{Entry: 0x100}, nil
 	}
 	return gohttp.Server{}, gohttp.ErrNotServer
@@ -120,7 +122,7 @@ func (f *fakeOS) forget(pid uint32) error                        { delete(f.serv
 func TestFollower(t *testing.T) {
 	sys := &fakeOS{runs: map[uint32]string{1: "init", 7: "server", 8: "server", 9: "future", 10: "locked"}, probes: map[string]int{}, servers: map[uint32]uint32{}}
 	var warnings []string
-	f := newFollower(sys, func(s string) { warnings = append(warnings, s) })
+	f := newFollower(sys, false, func(s string) { warnings = append(warnings, s) })
 	check := func(what string, active []uint32, probes, otherProbes, servers int) {
 		t.Helper()
 		f.update(active)
@@ -154,5 +156,21 @@ func TestFollower(t *testing.T) {
 	f.close()
 	if sys.probes["server"] != 0 || sys.probes["server2"] != 0 || len(sys.servers) != 0 {
 		t.Errorf("after close: probes %v, servers %v", sys.probes, sys.servers)
+	}
+}
+
+// Only who asks for an X-ray is told that a server can't have one.
+func TestFollowerXray(t *testing.T) {
+	for _, xray := range []bool{false, true} {
+		sys := &fakeOS{runs: map[uint32]string{7: "server", 8: "profiled", 9: "profiled"}, probes: map[string]int{}, servers: map[uint32]uint32{}}
+		var warnings []string
+		f := newFollower(sys, xray, func(s string) { warnings = append(warnings, s) })
+		f.update([]uint32{7, 8, 9})
+		if len(sys.servers) != 3 || sys.probes["profiled"] != 1 {
+			t.Errorf("xray %v: its requests can still be told apart: probes %v, servers %v", xray, sys.probes, sys.servers)
+		}
+		if want := map[bool]int{true: 1}[xray]; len(warnings) != want || want == 1 && !strings.Contains(warnings[0], "no X-ray of the requests of profiled") {
+			t.Errorf("xray %v: warnings %q", xray, warnings)
+		}
 	}
 }

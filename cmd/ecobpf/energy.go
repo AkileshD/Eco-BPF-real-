@@ -203,6 +203,7 @@ func openEnergySampler(o pipelineFlags, stderr io.Writer) (sampler.Sampler, ener
 			Warn:   func(msg string) { fmt.Fprintf(stderr, "warn: %s\n", msg) },
 
 			Requests: o.requests,
+			Xray:     o.xray,
 		})
 		if err == nil {
 			return s, openEnergySymbolizer(), processes{top.ProcComm(procFS), top.ProcFile(procFS), service.New(procFS).Service}, nil
@@ -215,7 +216,7 @@ func openEnergySampler(o pipelineFlags, stderr io.Writer) (sampler.Sampler, ener
 		fmt.Fprintf(stderr, "note: a fake workload (-mock-workload %s), so this says nothing about this machine\n", o.workload)
 	}
 	if o.workload == workloadCampus {
-		d, err := newCampusDay(time.Now(), o.sf.mockWatts, o.requests)
+		d, err := newCampusDay(time.Now(), o.sf.mockWatts, o.requests, o.xray)
 		if err != nil {
 			return nil, nil, processes{}, err
 		}

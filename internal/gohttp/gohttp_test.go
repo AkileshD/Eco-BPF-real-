@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"unsafe"
@@ -89,38 +90,47 @@ func TestLayout(t *testing.T) {
 		t.Errorf("Method, URL, ProtoMajor, Host, Path at %d, %d, %d, %d, %d: sampler.bpf.c wants 0, 16, 40, 128, 56", a, b, c, d, e)
 	}
 
-	// Where ServeHTTP starts in the file, stripped or not.
+	// Where ServeHTTP starts in the file, stripped or not, and where an answer is out: for
+	// HTTP/1, and for the HTTP/2 of this Go version.
 	syms, err := f.Symbols()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var entry uint64
+	text := f.Section(".text")
+	entry := map[string]uint64{}
 	for _, s := range syms {
-		if s.Name == ServeHTTP {
-			entry = s.Value - f.Section(".text").Addr + f.Section(".text").Offset
-		}
+		entry[s.Name] = s.Value - text.Addr + text.Offset
 	}
+	http2 := entry["net/http.(*http2responseWriter).handlerDone"] + entry["net/http/internal/http2.(*responseWriter).handlerDone"] // only one of them is there
+	answers := []uint64{entry["net/http.(*connReader).abortPendingRead"], http2}
 	for name, b := range map[string][]byte{"as built": data, "stripped": build(t, server, "-ldflags=-s -w")} {
 		s, err := Inspect(bytes.NewReader(b))
-		if err != nil || s.GoVersion != runtime.Version() || s.Layout != want || s.TLS != -8 {
+		if err != nil || s.GoVersion != runtime.Version() || s.Layout != want || s.TLS != -8 || len(s.Answers) != 2 {
 			t.Errorf("%s: %+v, %v", name, s, err)
 		}
-		if name == "as built" && s.Entry != entry {
-			t.Errorf("ServeHTTP starts at %#x of the file, the symbol table says %#x", s.Entry, entry)
+		if name == "as built" && (s.Entry != entry[ServeHTTP] || !slices.Equal(s.Answers, answers)) {
+			t.Errorf("ServeHTTP starts at %#x of the file and the ends of answers at %#x, the symbol table says %#x and %#x", s.Entry, s.Answers, entry[ServeHTTP], answers)
 		}
 	}
-	if s, err := Inspect(bytes.NewReader(build(t, server, "-buildmode=pie"))); err != nil || s.TLS != -8 || s.Entry == 0 {
+	if s, err := Inspect(bytes.NewReader(build(t, server, "-buildmode=pie"))); err != nil || s.TLS != -8 || s.Entry == 0 || len(s.Answers) != 2 {
 		t.Errorf("PIE: %+v, %v", s, err)
 	}
 
-	// A compiler that merges ServeHTTP into its caller leaves no call to it.
-	calls := 0
-	for i := f.Section(".text").Offset; i < f.Section(".text").Offset+f.Section(".text").Size-5; i++ {
-		if data[i] == 0xe8 && i+5+uint64(int64(int32(binary.LittleEndian.Uint32(data[i+1:])))) == entry {
-			data[i] = 0x90
-			calls++
+	// A compiler that merges a function into its caller leaves no call to it.
+	uncall := func(at uint64) (calls int) {
+		for i := text.Offset; i < text.Offset+text.Size-5; i++ {
+			if data[i] == 0xe8 && i+5+uint64(int64(int32(binary.LittleEndian.Uint32(data[i+1:])))) == at {
+				data[i] = 0x90
+				calls++
+			}
 		}
+		return calls
 	}
+	calls := uncall(http2)
+	if s, err := Inspect(bytes.NewReader(data)); calls == 0 || err != nil || s.Entry == 0 || s.Answers != nil {
+		t.Errorf("HTTP/2 without its %d calls to handlerDone: %+v, %v; want no answers", calls, s, err)
+	}
+	calls = uncall(entry[ServeHTTP])
 	if _, err := Inspect(bytes.NewReader(data)); calls == 0 || err == nil || !strings.Contains(err.Error(), "PGO") {
 		t.Errorf("without its %d calls: %v", calls, err)
 	}

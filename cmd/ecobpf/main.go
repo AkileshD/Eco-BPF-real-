@@ -32,6 +32,7 @@ var commands = map[string]command{
 	"tui":       {session: "S19", run: runTUI},
 	"services":  {session: "S30", run: runServices},
 	"requests":  {session: "S34", run: runRequests},
+	"xray":      {session: "S35", run: runXray},
 	"record":    {session: "S20", run: runRecord},
 	"compare":   {session: "S20", run: runCompare},
 	"history":   {session: "S28", run: runHistory},
@@ -55,6 +56,7 @@ var summaries = map[string]string{
 	"tui":       "watts and top functions of a running agent, live in the terminal",
 	"services":  "energy per container, pod and systemd service, from a running agent",
 	"requests":  "energy per site and page of Go web servers, such as Caddy, from an agent with -requests",
+	"xray":      "when a page uses its energy: before its answer or after it, from an agent with -xray",
 	"record":    "save the next 20 s of a running agent, or a time in the past, to a file for compare",
 	"compare":   "what changed between two recorded runs: a list, and flamegraphs with -svg",
 	"history":   "past spikes: the minutes that used the most power, and the function behind each",
@@ -68,10 +70,10 @@ var summaries = map[string]string{
 }
 
 // arguments names what a command needs besides flags.
-var arguments = map[string]string{"record": "FILE", "compare": "BEFORE AFTER", "whatif": "FUNCTION PERCENT"}
+var arguments = map[string]string{"xray": "PAGE", "record": "FILE", "compare": "BEFORE AFTER", "whatif": "FUNCTION PERCENT"}
 
 // order fixes the order subcommands appear in the usage text.
-var order = []string{"power", "calibrate", "top", "energy", "serve", "tui", "services", "requests", "record", "compare", "history", "odd", "ghosts", "whatif", "doctor", "install", "uninstall", "version"}
+var order = []string{"power", "calibrate", "top", "energy", "serve", "tui", "services", "requests", "xray", "record", "compare", "history", "odd", "ghosts", "whatif", "doctor", "install", "uninstall", "version"}
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "usage: ecobpf <command> [flags]")
