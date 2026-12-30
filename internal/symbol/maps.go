@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"io/fs"
 	"sort"
 	"strconv"
 	"strings"
@@ -99,6 +100,19 @@ func parseMapsLine(line string) (Mapping, error) {
 	}
 	m.Path = strings.TrimLeft(rest, " ")
 	return m, nil
+}
+
+// ReadCode returns where a running process has code in its memory, from proc/<pid>/maps in
+// fsys. The kernel's own threads have none, and neither has a process that has ended but
+// still waits for its parent to notice.
+func ReadCode(fsys fs.FS, pid uint32) ([]Mapping, error) {
+	f, err := fsys.Open(fmt.Sprintf("proc/%d/maps", pid))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	all, err := ParseMaps(f)
+	return ExecMappings(all), err
 }
 
 // ExecMappings keeps only the executable mappings, in order.

@@ -1103,6 +1103,33 @@ def cmd_chance(out):
     return v
 
 
+# ---- V36: programs that end within a moment ----
+
+def cmd_ended(out):
+    v = Verdict()
+    ivs = jsonl(out + "/v36-energy.json")
+    if not v.need(len(ivs) >= 10, "only %d intervals (see v36-warnings.txt)" % len(ivs)):
+        return v
+    joules, short, functions = {}, set(), 0  # by program
+    for iv in ivs:
+        for p in iv["processes"]:
+            joules[p["comm"]] = joules.get(p["comm"], 0) + p["energy_j"]
+            if p["comm"] == "sha256sum":
+                short.add(p["pid"])
+        functions += sum(r["self_j"] for r in iv["rows"] if not r["function"].startswith("[unknown]"))
+    total = sum(joules.values())
+    pct = lambda j: 100 * j / total
+    v.note("%d programs called sha256sum used %.1f%% of the energy" % (len(short), pct(joules.get("sha256sum", 0))))
+    v.need(pct(joules.get("?", 0)) < 1, "%.1f%% of the energy is of programs without a name, want < 1%%" % pct(joules.get("?", 0)))
+    v.need(all(iv["invariant_ok"] for iv in ivs), "the sums differ from the active energy")
+    if len(short) < 200:
+        v.check("only %d short programs had a sample, too few to say anything" % len(short))
+    v.note("%.1f%% is in functions with a name; the agent itself used %.1f%%" % (pct(functions), pct(joules.get("ecobpf", 0))))
+    lost = [w for w in warns(out + "/v36-warnings.txt") if "reports about programs" in w]
+    v.need(not lost, " ".join(lost))
+    return v
+
+
 COMMANDS = {
     "doctor": cmd_doctor, "power": cmd_power, "calibrate": cmd_calibrate, "sampler": cmd_sampler, "top": cmd_top,
     "energy": cmd_energy, "frames": cmd_frames, "serve": cmd_serve, "race": cmd_race, "loadgen": cmd_loadgen,
@@ -1110,7 +1137,7 @@ COMMANDS = {
     "ghosts": cmd_ghosts, "served": cmd_served, "cheaper": cmd_cheaper, "predictions": cmd_predictions,
     "predicted": cmd_predicted, "whatif-table": cmd_whatif_table, "whatif": cmd_whatif, "names": cmd_names,
     "lab": cmd_lab, "services": cmd_services, "metrics": cmd_metrics, "blame": cmd_blame, "dashboard": cmd_dashboard, "chance": cmd_chance,
-    "requests": cmd_requests, "xray": cmd_xray,
+    "requests": cmd_requests, "xray": cmd_xray, "ended": cmd_ended,
 }
 
 

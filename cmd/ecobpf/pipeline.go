@@ -8,6 +8,7 @@ import (
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
 	"github.com/AkileshD/Eco-BPF-real-/internal/gohttp"
+	"github.com/AkileshD/Eco-BPF-real-/internal/proclog"
 	"github.com/AkileshD/Eco-BPF-real-/internal/rapl"
 	"github.com/AkileshD/Eco-BPF-real-/internal/sampler"
 	"github.com/AkileshD/Eco-BPF-real-/internal/service"
@@ -76,6 +77,7 @@ type processes struct {
 	comm     top.CommFunc
 	file     func(pid uint32) string // the file it runs
 	services service.Namer           // of its cgroup
+	log      *proclog.Log            // knows those that have ended, too
 }
 
 // openPipeline opens the sampler and the meter, and drains what the sampler collected
@@ -99,14 +101,17 @@ func openPipeline(f pipelineFlags, stderr io.Writer) (*pipeline, error) {
 		_, err = p.s.Read()
 	}
 	if err != nil {
-		p.s.Close()
+		p.Close()
 		return nil, err
 	}
 	return p, nil
 }
 
 // Close stops the sampler.
-func (p *pipeline) Close() error { return p.s.Close() }
+func (p *pipeline) Close() error {
+	p.who.log.Close()
+	return p.s.Close()
+}
 
 // next reads one interval (meter and sampler back to back, so both cover almost the
 // same window) and attributes it with energy.Compute. An error that wraps
@@ -120,6 +125,7 @@ func (p *pipeline) next(opt energy.Options) (energyInterval, error) {
 	if err != nil {
 		return energyInterval{}, err
 	}
+	readPrograms(p.who.log, p.warn)
 	if errors.Is(merr, rapl.ErrImplausible) {
 		fmt.Fprintf(p.stderr, "warn: interval skipped: %v\n", merr)
 		return energyInterval{}, merr

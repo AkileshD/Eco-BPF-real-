@@ -74,6 +74,7 @@ internal/bpf/        sampler.bpf.c, vmlinux.h, bpf2go generated files (committed
 internal/sampler/    loader (linux build tag) + stub (other OSes)
 internal/gohttp/     Go web servers: where their memory says which request is running (S34)
 internal/symbol/     ELF symtab + Go pclntab, cached per binary
+internal/proclog/    which programs ran, also after they have ended
 internal/attrib/     attribution engine (pure)
 internal/chance/     the ± of a number, from its samples (pure)
 internal/export/     table, JSON API, (later) Prometheus

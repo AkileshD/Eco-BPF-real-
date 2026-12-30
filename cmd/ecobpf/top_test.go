@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
+	"github.com/AkileshD/Eco-BPF-real-/internal/proclog"
 	"github.com/AkileshD/Eco-BPF-real-/internal/sampler"
 	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
 )
@@ -193,8 +195,9 @@ func busySym(kernelErr error) *fakeTopSym {
 
 // The full view end to end: fake sampler → fake symbolizer → table or JSON.
 func TestTopFullView(t *testing.T) {
-	realS, realSym, realFS := openSampler, openSymbolizer, procFS
-	defer func() { openSampler, openSymbolizer, procFS = realS, realSym, realFS }()
+	realS, realSym, realLog, realFS := openSampler, openSymbolizer, openLog, procFS
+	defer func() { openSampler, openSymbolizer, openLog, procFS = realS, realSym, realLog, realFS }()
+	openLog = func(fs.FS, []int) (*proclog.Log, error) { return &proclog.Log{}, nil }
 	fake := &fakeSampler{batch: busyBatch()}
 	openSampler = func(sampler.Config) (sampler.Sampler, error) { return fake, nil }
 	procFS = fstest.MapFS{
@@ -202,7 +205,7 @@ func TestTopFullView(t *testing.T) {
 		"proc/7/comm":  {Data: []byte("other\n")},
 	}
 	var sym *fakeTopSym
-	openSymbolizer = func() topSymbolizer { return sym }
+	openSymbolizer = func(*proclog.Log) topSymbolizer { return sym }
 
 	run1 := func(args ...string) (string, string, int) {
 		var out, errOut bytes.Buffer
@@ -299,7 +302,7 @@ func TestTopFullView(t *testing.T) {
 }
 
 func TestTopJSONWriteError(t *testing.T) {
-	v := &topView{o: topOptions{json: true}, sym: busySym(nil), stdout: failWriter{}, stderr: &bytes.Buffer{}, warner: newWarner(&bytes.Buffer{})}
+	v := &topView{o: topOptions{json: true}, sym: busySym(nil), programs: &proclog.Log{}, stdout: failWriter{}, stderr: &bytes.Buffer{}, warner: newWarner(&bytes.Buffer{})}
 	if err := v.interval(time.Unix(0, 0), busyBatch()); err == nil {
 		t.Error("write error not returned")
 	}

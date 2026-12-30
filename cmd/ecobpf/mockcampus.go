@@ -11,6 +11,7 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
 	"github.com/AkileshD/Eco-BPF-real-/internal/export"
 	"github.com/AkileshD/Eco-BPF-real-/internal/gohttp"
+	"github.com/AkileshD/Eco-BPF-real-/internal/proclog"
 	"github.com/AkileshD/Eco-BPF-real-/internal/rapl"
 	"github.com/AkileshD/Eco-BPF-real-/internal/sampler"
 	"github.com/AkileshD/Eco-BPF-real-/internal/service"
@@ -285,6 +286,7 @@ func newCampusDay(began time.Time, watts float64, requests, xray bool) (*campusD
 		comm:     func(pid uint32) string { return campusPrograms[byPID[pid]].comm },
 		file:     func(pid uint32) string { return campusPrograms[byPID[pid]].file },
 		services: func(id uint64) service.Service { return campusPrograms[id].service },
+		log:      &proclog.Log{},
 	}
 	var err error
 	d.now = d.at(began)

@@ -26,11 +26,11 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
 	"github.com/AkileshD/Eco-BPF-real-/internal/export"
 	"github.com/AkileshD/Eco-BPF-real-/internal/gohttp"
+	"github.com/AkileshD/Eco-BPF-real-/internal/proclog"
 	"github.com/AkileshD/Eco-BPF-real-/internal/rapl"
 	"github.com/AkileshD/Eco-BPF-real-/internal/sampler"
 	"github.com/AkileshD/Eco-BPF-real-/internal/service"
 	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
-	"github.com/AkileshD/Eco-BPF-real-/internal/top"
 )
 
 // energySymbolizer is what `energy` needs from symbol.Resolver. Only -kernel-detail needs
@@ -42,7 +42,7 @@ type energySymbolizer interface {
 
 // Replaced by tests.
 var (
-	openEnergySymbolizer = func() energySymbolizer { return symbol.NewHost(symbol.Config{}) }
+	openEnergySymbolizer = func(l *proclog.Log) energySymbolizer { return symbol.NewHost(symbol.Config{Ended: l.Code}) }
 	openEnergyMeter      = func(sf *sourceFlags) (*rapl.Meter, string, error) { return sf.meter() }
 	getenv               = os.Getenv
 )
@@ -247,7 +247,8 @@ func openEnergySampler(o pipelineFlags, stderr io.Writer) (sampler.Sampler, ener
 			Xray:     o.xray,
 		})
 		if err == nil {
-			return s, openEnergySymbolizer(), processes{top.ProcComm(procFS), top.ProcFile(procFS), service.New(procFS).Service}, nil
+			log := openPrograms(s, newWarner(stderr))
+			return s, openEnergySymbolizer(log), processes{commOf(log), fileOf(log), service.New(procFS).Service, log}, nil
 		}
 		if !errors.Is(err, sampler.ErrUnsupported) || o.sf.mockWatts <= 0 {
 			return nil, nil, processes{}, err

@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -273,6 +274,49 @@ func TestResolverDeleted(t *testing.T) {
 	addr := expectedFuncs(t, variants[0])["main.burnCPU"][0]
 	if fn, mod, ok := r.Resolve(42, addr); !ok || fn != "main.burnCPU" || mod != testPath {
 		t.Errorf("Resolve = %q %q %v", fn, mod, ok)
+	}
+}
+
+// A process that is gone has names if somebody knows its memory and its file is still there.
+func TestResolverEnded(t *testing.T) {
+	const host = "opt/app/server" // testPath
+	bin := buildVariant(t, "exe")
+	addr := expectedFuncs(t, variants[0])["main.burnCPU"][0]
+	all, err := ParseMaps(strings.NewReader(fakeMaps(t, bin, 0, testPath)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := func(pid uint32) []Mapping {
+		if pid != testPID {
+			return nil
+		}
+		return ExecMappings(all)
+	}
+	file := func(inode uint64) *fstest.MapFile {
+		return &fstest.MapFile{Data: readFile(t, bin), ModTime: t0, Sys: &syscall.Stat_t{Ino: inode}}
+	}
+	running := procFS(t, "exe", 0)
+	inContainer := fstest.MapFS{ // another process has the same file, and the host has another one
+		"proc/43/maps": running["proc/42/maps"], "proc/43/root" + testPath: running["proc/42/root"+testPath], host: file(5),
+	}
+	for name, tc := range map[string]struct {
+		fsys fstest.MapFS
+		want string
+	}{
+		"the host's file":                   {fstest.MapFS{host: file(4242)}, "main.burnCPU"},
+		"its parent has not noticed yet":    {fstest.MapFS{host: file(4242), "proc/42/maps": {}}, "main.burnCPU"},
+		"a file of another container":       {fstest.MapFS{host: file(5)}, "[unknown] server+"},
+		"no file":                           {fstest.MapFS{"proc/uptime": {}}, "[unknown] server+"},
+		"a file that another process loads": {inContainer, "main.burnCPU"},
+	} {
+		r := New(tc.fsys, Config{Ended: ended})
+		r.Resolve(43, addr)
+		if fn, mod, ok := r.Resolve(testPID, addr); !strings.HasPrefix(fn, tc.want) || mod != testPath || ok != (fn == tc.want) {
+			t.Errorf("%s: %q %q %v, want %s", name, fn, mod, ok, tc.want)
+		}
+		if fn, mod, ok := r.Resolve(99, addr); ok || mod != "" {
+			t.Errorf("%s: a process that nobody knows: %q %q %v", name, fn, mod, ok)
+		}
 	}
 }
 

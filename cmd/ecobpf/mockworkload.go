@@ -5,6 +5,7 @@ import (
 	"math/rand"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
+	"github.com/AkileshD/Eco-BPF-real-/internal/proclog"
 	"github.com/AkileshD/Eco-BPF-real-/internal/sampler"
 	"github.com/AkileshD/Eco-BPF-real-/internal/service"
 	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
@@ -119,7 +120,7 @@ func mockProcesses(comms map[uint32]string, services service.Namer) processes {
 		}
 		return "?"
 	}
-	return processes{comm, func(pid uint32) string { return "/mock/" + comm(pid) }, services}
+	return processes{comm, func(pid uint32) string { return "/mock/" + comm(pid) }, services, &proclog.Log{}}
 }
 
 // mockWorkload is the fake sampler data for `ecobpf energy -mock-watts` on a system

@@ -301,6 +301,21 @@ class CheckTest(unittest.TestCase):
         self.assertResult(change(**{"prefetch-requests": {"servers": []}}), "FAIL", "but /requests has 0.000000 J and 0")
         self.assertResult(change(), "PASS")
 
+    def test_ended(self):
+        def run(short=300, nameless=0.0, warnings="", count=20, ok=True):
+            ivs = [{"invariant_ok": ok, "rows": [{"function": "sha256_process", "self_j": 6.0}, {"function": "[unknown] sha256sum+0x1", "self_j": 4.0 + nameless}],
+                    "processes": [{"pid": 1000 + p, "comm": "sha256sum", "energy_j": 9.0 / (short / count)} for p in range(i, short, count)] +
+                                 [{"pid": 7, "comm": "ecobpf", "energy_j": 1.0}, {"pid": 8, "comm": "?", "energy_j": nameless}]} for i in range(count)]
+            self.f.put("v36-energy.json", "\n".join(json.dumps(iv) for iv in ivs))
+            self.f.put("v36-warnings.txt", warnings)
+            return vc.cmd_ended(self.f.dir)
+        self.assertResult(run(), "PASS", "300 programs called sha256sum used 90.0% of the energy; 60.0% is in functions with a name; the agent itself used 10.0%")
+        self.assertResult(run(nameless=5.0), "FAIL", "33.3% of the energy is of programs without a name")
+        self.assertResult(run(short=100), "CHECK", "only 100 short programs")
+        self.assertResult(run(count=5), "FAIL", "only 5 intervals")
+        self.assertResult(run(ok=False), "FAIL", "the sums differ")
+        self.assertResult(run(warnings="warn: 12 reports about programs that started or ended were lost, so some may have no names (shown once)\n"), "FAIL", "12 reports about programs")
+
     def installed(self, **change):
         """A results folder for V18 as a good run leaves it, with some files changed."""
         files = {

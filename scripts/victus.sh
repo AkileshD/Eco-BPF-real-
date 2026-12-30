@@ -20,6 +20,7 @@
 #   sudo scripts/victus.sh V31         # the same work 30 times: are the values inside their ± (~2.5 min)
 #   sudo scripts/victus.sh V32         # energy per site and page behind Caddy (~2 min; needs caddy)
 #   sudo scripts/victus.sh V35         # the X-ray of a search: before and after its answer (~2 min)
+#   sudo scripts/victus.sh V36         # programs that end within a moment: do they have names (under a minute)
 #   sudo scripts/victus.sh V2 V4       # any subset, in the order given
 #
 # Every command's output goes to victus/results/<UTC time>-<commit>/, plus summary.md:
@@ -742,6 +743,14 @@ V31() { # the ±: 30 looks at work that never changes, and On Campus recorded tw
 	record V31 "$($CHECK chance "$OUT")"
 }
 
+V36() { # programs that end within a moment: their names, and what the agent uses itself
+	start_bg v36-load.txt timeout 26 bash -c 'while :; do find /usr/bin -type f | xargs -P 4 -n 1 sha256sum; done >/dev/null 2>&1'
+	sleep 2
+	ecobpf energy -count 20 -n 100000 -json >"$OUT/v36-energy.json" 2>"$OUT/v36-warnings.txt"
+	wait "$LAST" 2>/dev/null
+	record V36 "$($CHECK ended "$OUT")"
+}
+
 V10() { record V10 $'CHECK	that dashboard is gone, V30 checks the new one: victus/tasks/V30-dashboard.md'; }
 V13() { record V13 $'CHECK	that dashboard is gone, V30 checks the new one: victus/tasks/V30-dashboard.md'; }
 V15() { record V15 $'CHECK	needs a browser, only steps 1 and 6: victus/tasks/V15-usability.md (the rest is in V30)'; }
@@ -875,7 +884,7 @@ V22() { # the check: the same pairs at the same request rate, and what RAPL show
 }
 # ---- run ----
 for t in $TASKS; do
-	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 to V27, V29 to V32, V35; V16 and V28 are done by hand)"
+	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 to V27, V29 to V32, V35, V36; V16 and V28 are done by hand)"
 done
 {
 	echo "# Victus run $(date -u +%Y-%m-%dT%H:%M:%SZ), commit $COMMIT"

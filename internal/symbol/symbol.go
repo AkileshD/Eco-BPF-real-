@@ -7,7 +7,9 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
 )
@@ -46,6 +48,9 @@ type Config struct {
 	// MaxBinaries is how many loaded binaries are kept. When the cache is full it is
 	// emptied and refilled on demand (simple, and rebuilt binaries leave old entries).
 	MaxBinaries int
+	// Ended says where a process that is gone had code in its memory (package proclog). nil
+	// means that nobody knows, and then its functions have no names.
+	Ended func(pid uint32) []Mapping
 }
 
 // Resolver is the Symbolizer for a live Linux system. It reads everything through an
@@ -65,6 +70,7 @@ type Config struct {
 type Resolver struct {
 	fsys        fs.FS
 	maxBinaries int
+	ended       func(pid uint32) []Mapping
 
 	mu    sync.Mutex
 	procs map[uint32]*procState
@@ -110,6 +116,7 @@ func New(fsys fs.FS, cfg Config) *Resolver {
 	return &Resolver{
 		fsys:        fsys,
 		maxBinaries: cfg.MaxBinaries,
+		ended:       cfg.Ended,
 		procs:       map[uint32]*procState{},
 		bins:        map[binKey]*binEntry{},
 	}
@@ -224,14 +231,12 @@ func (r *Resolver) mapping(pid uint32, addr uint64) (*procState, Mapping, bool) 
 
 func (r *Resolver) readMaps(pid uint32) *procState {
 	ps := &procState{links: map[uint64]*binEntry{}}
-	f, err := r.fsys.Open(fmt.Sprintf("proc/%d/maps", pid))
-	if err != nil {
-		ps.err = err // process gone, or no permission
-		return ps
+	ps.maps, ps.err = ReadCode(r.fsys, pid)
+	if len(ps.maps) == 0 && r.ended != nil { // it is gone, or a thread of the kernel
+		if ps.maps = r.ended(pid); len(ps.maps) > 0 {
+			ps.err = nil
+		}
 	}
-	defer f.Close()
-	all, err := ParseMaps(f)
-	ps.maps, ps.err = ExecMappings(all), err
 	return ps
 }
 
@@ -249,6 +254,17 @@ func (r *Resolver) binaryFor(pid uint32, ps *procState, m Mapping) *binEntry {
 func (r *Resolver) loadCached(pid uint32, m Mapping) *binEntry {
 	p := filePath(pid, m)
 	info, err := fs.Stat(r.fsys, p)
+	if err != nil && r.ended != nil { // no way through a process that is gone
+		for key, e := range r.bins {
+			if key.path == m.File() && key.dev == m.Dev && key.inode == m.Inode {
+				return e
+			}
+		}
+		p = strings.TrimPrefix(m.File(), "/") // the host's file, if it is the same one
+		if info, err = fs.Stat(r.fsys, p); err == nil && !isInode(info, m.Inode) {
+			err = fs.ErrNotExist // another file at the same path in a container
+		}
+	}
 	if err != nil {
 		r.stats.LoadErrors++
 		return &binEntry{err: err}
@@ -291,6 +307,12 @@ func (r *Resolver) debugFile(pid uint32, buildID string) (openFile, error) {
 		return f, nil
 	}
 	return r.open(p)
+}
+
+// isInode reports whether a file has this number in its file system.
+func isInode(info fs.FileInfo, inode uint64) bool {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && st.Ino == inode
 }
 
 // open opens a regular file. Anything can lie at a path inside a container, and opening

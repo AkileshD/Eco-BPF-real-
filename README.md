@@ -454,6 +454,8 @@ sudo systemctl restart ecobpf
 
 For the names in the C library, add `/usr/lib/x86_64-linux-gnu/libc.so.6`. Debug packages (`-dbgsym` on Debian and Ubuntu, `-debuginfo` on Fedora) work too, if they are of exactly the installed version. Callers need frame pointers, which Ubuntu's packages have since 24.04.
 
+Programs that end within a moment, such as a compiler or `grep`, have names too: the kernel reports every program that starts, loads code or ends, so EcoBPF still knows them when it counts. Only one that ends in a container can miss its function names, if nothing else there uses the same files.
+
 ## Build
 
 Needs Go (see `go.mod` for the version).
@@ -490,6 +492,7 @@ Under `sudo`, `~` is usually root's home.
 | `internal/sampler/` | Linux loader plus a stub for other OSes |
 | `internal/gohttp/` | Go web servers: where their memory says which request is running, and where an answer is out |
 | `internal/symbol/` | Address to function name (ELF, Go pclntab) |
+| `internal/proclog/` | Which programs ran, with their names and files, also after they have ended |
 | `internal/doctor/` | Hardware and permission checks behind `ecobpf doctor` |
 | `internal/attrib/` | Pure attribution engine |
 | `internal/chance/` | The ± of a number: how far chance can move it, from its samples |

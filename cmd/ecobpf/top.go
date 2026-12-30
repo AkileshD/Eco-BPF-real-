@@ -16,6 +16,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/AkileshD/Eco-BPF-real-/internal/proclog"
 	"github.com/AkileshD/Eco-BPF-real-/internal/sampler"
 	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
 	"github.com/AkileshD/Eco-BPF-real-/internal/top"
@@ -31,7 +32,7 @@ type topSymbolizer interface {
 // Replaced by tests: the sampler, the symbolizer and the /proc root for comm names.
 var (
 	openSampler    = sampler.Open
-	openSymbolizer = func() topSymbolizer { return symbol.NewHost(symbol.Config{}) }
+	openSymbolizer = func(l *proclog.Log) topSymbolizer { return symbol.NewHost(symbol.Config{Ended: l.Code}) }
 	procFS         = os.DirFS("/")
 )
 
@@ -122,7 +123,9 @@ func runTop(args []string, stdout, stderr io.Writer) int {
 
 	var v *topView
 	if !o.raw {
-		v = newTopView(o, s, openSymbolizer(), stdout, stderr)
+		programs := openPrograms(s, newWarner(stderr))
+		defer programs.Close()
+		v = newTopView(o, s, programs, stdout, stderr)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -160,17 +163,18 @@ type topView struct {
 	event          string
 	cpus           int
 	sym            topSymbolizer
+	programs       *proclog.Log
 	comm           top.CommFunc
 	stdout, stderr io.Writer
 	warner
 }
 
-func newTopView(o topOptions, s sampler.Sampler, sym topSymbolizer, stdout, stderr io.Writer) *topView {
+func newTopView(o topOptions, s sampler.Sampler, programs *proclog.Log, stdout, stderr io.Writer) *topView {
 	v := &topView{
-		o: o, event: s.Event().String(), cpus: len(s.CPUs()), sym: sym,
-		comm: top.ProcComm(procFS), stdout: stdout, stderr: stderr, warner: newWarner(stderr),
+		o: o, event: s.Event().String(), cpus: len(s.CPUs()), sym: openSymbolizer(programs), programs: programs,
+		comm: commOf(programs), stdout: stdout, stderr: stderr, warner: newWarner(stderr),
 	}
-	if _, err := sym.Kernel(); err != nil {
+	if _, err := v.sym.Kernel(); err != nil {
 		what := "kernel frames still count as [kernel]"
 		if o.kernelDetail {
 			what = "-kernel-detail will show them as [unknown]"
@@ -194,6 +198,7 @@ type topInterval struct {
 
 // interval symbolizes and prints one Read.
 func (v *topView) interval(at time.Time, b sampler.Batch) error {
+	readPrograms(v.programs, v.warner)
 	v.sym.Refresh() // processes come and go: re-read their maps once per interval
 	tb := top.Aggregate(b.Samples(), v.sym, v.comm, top.Options{
 		KernelDetail: v.o.kernelDetail, PID: v.o.pid, Comm: v.o.comm, N: v.o.n, ByTotal: v.o.sort == sortTotal,

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"math"
 	"path/filepath"
 	"regexp"
@@ -15,6 +16,7 @@ import (
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
 	"github.com/AkileshD/Eco-BPF-real-/internal/calibrate"
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
+	"github.com/AkileshD/Eco-BPF-real-/internal/proclog"
 	"github.com/AkileshD/Eco-BPF-real-/internal/rapl"
 	"github.com/AkileshD/Eco-BPF-real-/internal/sampler"
 	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
@@ -38,10 +40,11 @@ func steps(n int) (uint64, error) { return uint64(n) * 2_000_000, nil }
 // test and restores them afterwards.
 func energyEnv(t *testing.T, s sampler.Sampler, read func(int) (uint64, error)) *fakeTopSym {
 	t.Helper()
-	realS, realSym, realMeter, realFS, realEnv := openSampler, openEnergySymbolizer, openEnergyMeter, procFS, getenv
+	realS, realSym, realMeter, realLog, realFS, realEnv := openSampler, openEnergySymbolizer, openEnergyMeter, openLog, procFS, getenv
 	t.Cleanup(func() {
-		openSampler, openEnergySymbolizer, openEnergyMeter, procFS, getenv = realS, realSym, realMeter, realFS, realEnv
+		openSampler, openEnergySymbolizer, openEnergyMeter, openLog, procFS, getenv = realS, realSym, realMeter, realLog, realFS, realEnv
 	})
+	openLog = func(fs.FS, []int) (*proclog.Log, error) { return &proclog.Log{}, nil }
 	openSampler = func(sampler.Config) (sampler.Sampler, error) {
 		if s == nil {
 			return nil, sampler.ErrUnsupported
@@ -49,7 +52,7 @@ func energyEnv(t *testing.T, s sampler.Sampler, read func(int) (uint64, error)) 
 		return s, nil
 	}
 	sym := busySym(nil)
-	openEnergySymbolizer = func() energySymbolizer { return sym }
+	openEnergySymbolizer = func(*proclog.Log) energySymbolizer { return sym }
 	openEnergyMeter = func(sf *sourceFlags) (*rapl.Meter, string, error) {
 		if read == nil {
 			return sf.meter()
