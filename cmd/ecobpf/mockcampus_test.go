@@ -117,6 +117,11 @@ func TestDashboardPages(t *testing.T) {
 	energyEnv(t, nil, nil)
 	r := startServe(t, "-mock-watts", "15.6", "-idle-watts", "3.6", "-mock-workload", "campus", "-requests", "-history", dir)
 	r.waitSeq(t, 8)
+	// go test repeats a passed test only when a file that the test itself opened has changed. It
+	// can't see what node reads.
+	if _, err := os.ReadFile("../../web/pages_test.js"); err != nil {
+		t.Fatal(err)
+	}
 	out, err := exec.Command(node, "../../web/pages_test.js", r.base).CombinedOutput()
 	if err != nil {
 		t.Errorf("pages_test.js: %v\n%s", err, out)

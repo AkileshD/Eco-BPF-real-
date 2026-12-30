@@ -50,7 +50,10 @@ def load(path):
 
 
 def span(window):
-    """Seconds between the two times of a window in the API's answers."""
+    """The seconds that a window in the API's answers covers."""
+    if window.get("covered_s"):
+        return window["covered_s"]
+
     def when(s):  # older Pythons read 6 digits after the dot, no more and no fewer
         s = re.sub(r"\.(\d+)", lambda m: "." + m.group(1)[:6].ljust(6, "0"), s)
         return datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))

@@ -165,6 +165,6 @@ func (p *pipeline) next(opt energy.Options) (energyInterval, error) {
 	}
 	return energyInterval{
 		Time: r.At, IntervalMS: r.Dt.Milliseconds(), Event: p.s.Event().String(), CPUs: len(p.s.CPUs()),
-		Source: p.source, IdleWatts: p.idleWatts, health: h, Result: res, requests: b.Requests,
+		Source: p.source, IdleWatts: p.idleWatts, health: h, Result: res, requests: b.Requests, clockSet: r.ClockSet,
 	}, nil
 }

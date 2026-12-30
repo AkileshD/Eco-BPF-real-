@@ -49,7 +49,7 @@ func runServices(args []string, stdout, stderr io.Writer) int {
 }
 
 func printServices(w io.Writer, r api.ServicesResponse, source string) {
-	seconds := r.Window.To.Sub(r.Window.From).Seconds() // what there is, which can be less than asked for
+	seconds := r.Window.Covered() // what there is, which can be less than asked for
 	if seconds <= 0 {
 		fmt.Fprintln(w, "The agent has nothing yet. Try again in a few seconds.")
 		return

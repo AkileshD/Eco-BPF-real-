@@ -34,6 +34,16 @@ func (r *Ring[T]) Push(v T) {
 	r.mu.Unlock()
 }
 
+// Change changes every value held. A copy that a reader has stays as it is, so f must not
+// change what the copies share, such as the elements of a slice.
+func (r *Ring[T]) Change(f func(*T)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := range r.n {
+		f(&r.buf[(r.next-1-i+len(r.buf))%len(r.buf)])
+	}
+}
+
 // Snapshot returns a copy of the values held, oldest first.
 func (r *Ring[T]) Snapshot() []T {
 	r.mu.RLock()

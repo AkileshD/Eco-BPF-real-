@@ -53,7 +53,7 @@ type Change struct {
 // Where one of the functions calls another, both make the work cheaper, but nothing is saved
 // twice: 50% and then 50% of the rest leaves 25%.
 func Predict(flame api.FlameResponse, comm string, changes ...Cheaper) (Prediction, error) {
-	p := Prediction{Note: Note, Seconds: flame.Window.To.Sub(flame.Window.From).Seconds()}
+	p := Prediction{Note: Note, Seconds: flame.Window.Covered()}
 	for _, c := range changes {
 		var err error
 		if comm, c.Function, err = find(flame.Stacks, comm, c.Function); err != nil {

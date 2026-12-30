@@ -180,7 +180,7 @@ func (v *view) frame(width, height int) string {
 
 	// The list gets what is left, without the last line.
 	list := v.last.lists[v.kind]
-	seconds := list.window.To.Sub(list.window.From).Seconds()
+	seconds := list.window.Covered()
 	title := add().put(bold, " ESTIMATED watts per %s", words[v.kind].one)
 	switch {
 	case list.note != "":

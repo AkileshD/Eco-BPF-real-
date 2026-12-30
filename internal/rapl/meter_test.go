@@ -97,6 +97,52 @@ func TestMeterSleep(t *testing.T) {
 	}
 }
 
+// The clock of a laptop can be hours off when it starts, until the network corrects it.
+func TestMeterClockSet(t *testing.T) {
+	clk := NewManualClock(time.Unix(1e9, 0))
+	power := NewManualClock(time.Unix(0, 0)) // it goes on when the other one is set
+	mock, _ := NewMock(MockConfig{Watts: 10, Now: power.Now})
+	m, err := NewMeter(mock, clk.Now, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var slept, set time.Duration
+	start := clk.Now()
+	m.asleep = func() time.Duration { return slept }
+	total := time.Duration(0) // how far the clock was set at each time
+	at := map[time.Time]time.Duration{start: 0}
+	m.awake = func(from, to time.Time) time.Duration {
+		return to.Sub(from) - (at[to] - at[from])
+	}
+	for i, c := range []struct {
+		set, sleep, want time.Duration
+	}{{0, 0, 0}, {-330 * time.Minute, 0, -330 * time.Minute}, {0, 0, -330 * time.Minute}, {40 * time.Millisecond, 0, -330 * time.Minute}, {0, 8 * time.Hour, 0}, {time.Hour, 0, -270*time.Minute + 40*time.Millisecond}} {
+		clk.Advance(time.Second + c.set + c.sleep)
+		power.Advance(time.Second)
+		slept += c.sleep
+		set += c.set
+		total += c.set + c.sleep // to the clock that stands still in a sleep, both look the same
+		at[clk.Now()] = total
+		r, err := m.Next()
+		if c.sleep > 0 {
+			if !errors.Is(err, ErrImplausible) {
+				t.Errorf("interval %d: %+v, %v", i, r, err)
+			}
+			continue
+		}
+		if err != nil || r.Dt != time.Second || r.Watts != 10 || r.ClockSet != c.want {
+			t.Errorf("interval %d: %+v, %v, want the clock set by %v", i, r, err, c.want)
+		}
+	}
+	m.asleep = nil // a system that does not say when it slept
+	clk.Advance(time.Hour)
+	power.Advance(time.Second)
+	at[clk.Now()] = total + time.Hour - time.Second
+	if r, err := m.Next(); err != nil || r.ClockSet != set-40*time.Millisecond && r.ClockSet != set {
+		t.Errorf("without a clock for sleep: %+v, %v", r, err)
+	}
+}
+
 func TestNewMeter(t *testing.T) {
 	if _, err := NewMeter(nil, nil, 0); err == nil {
 		t.Error("nil source: want error")

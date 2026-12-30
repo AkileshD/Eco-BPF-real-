@@ -58,7 +58,16 @@
     if (!n) return { line: [[x1, Y(now.total)]], x: function () { return x1; }, from: 0, colour: function () { return "ink"; } };
     const t1 = c.times[n - 1], t0 = c.times[0] - (t1 - long) < 0.02 * long ? c.times[0] : t1 - long;
     const x = function (t) { return x0 + (x1 - plate - x0) * (t - t0) / (t1 - t0 || 1); };
-    const layer = function (list, last) { return list.map(function (w, i) { return [x(c.times[i]), Y(w)]; }).concat([[x1, Y(last)]]); };
+    // Where something is missing, the layers drop to the floor and the line ends.
+    const gaps = F.runs(c.times).slice(1).reverse(), floorAt = function (t) { return [x(t), Y(0)]; };
+    const layer = function (list, last, line) {
+      const out = list.map(function (w, i) { return [x(c.times[i]), Y(w)]; }).concat([[x1, Y(last)]]);
+      gaps.forEach(function (r) {
+        const again = [x(r.start), Y(list[r.from])];
+        out.splice.apply(out, [r.from, 0].concat(line ? [null, again] : [floorAt(c.times[r.from - 1]), floorAt(r.start), again]));
+      });
+      return out;
+    };
     const total = F.into(F.smooth(c.total), now.total);
     const under = function (list, w) { // the top of what lies below a part that hangs from the top
       const l = list ? F.into(F.smooth(list), w) : null;
@@ -66,7 +75,7 @@
     };
     const idle = c.idle.map(function (w, i) { return Math.min(w, total[i]); }), pw = d.s ? d.s.program.w : 0, mw = d.main ? d.main.w : 0;
     const others = under(c.program, pw).map(function (w, i) { return Math.max(w, idle[i]); }), rest = under(c.main, mw);
-    const left = layer([0], 0)[0][0], floor = [[left, Y(0)], [x1, Y(0)]];
+    const floor = [floorAt(c.times[0]), [x1, Y(0)]];
     const most = total.indexOf(Math.max.apply(null, total));
     if (Y(total[most]) < 0) { // the picture cuts it off, so its height stands beside it
       let a = most, b = most;
@@ -84,7 +93,7 @@
       const i = high.findIndex(function (p) { return p[0] >= px; });
       return i >= 0 && py >= high[i][1] - 4 && py <= low[i][1] ? "onmark" : "ink";
     };
-    return { line: high, x: x, from: t0, colour: colour };
+    return { line: layer(total, now.total, true), x: x, from: t0, colour: colour };
   }
 
   // sized says how the picture is divided. The highest moment of the last minutes should fit

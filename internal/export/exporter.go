@@ -21,6 +21,12 @@ func (Memory) Name() string { return "memory" }
 
 // Export implements Exporter.
 func (m Memory) Export(meta Meta, res energy.Result) error {
+	if last, ok := m.Last(); ok && last.clockSet != meta.ClockSet {
+		m.Change(func(iv *Interval) {
+			by := meta.ClockSet - iv.clockSet
+			iv.Start, iv.Time, iv.clockSet = iv.Start.Add(by), iv.Time.Add(by), meta.ClockSet
+		})
+	}
 	m.Push(NewInterval(meta, res))
 	return nil
 }

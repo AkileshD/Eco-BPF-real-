@@ -210,6 +210,7 @@ type energyInterval struct {
 	energy.Result
 
 	requests []gohttp.Request // what the samples' tags mean
+	clockSet time.Duration    // see rapl.Reading
 }
 
 // idleWatts picks the idle baseline: the -idle-watts flag, else the calibration file

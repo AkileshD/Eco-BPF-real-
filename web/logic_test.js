@@ -307,6 +307,25 @@ test("two times and a load that comes and goes", () => {
   assert.deepEqual(F.leaves(gone[0].programs[0].steps[0]).map((x) => x.curve.length), [10, 10]);
 });
 
+test("a curve with something missing", () => {
+  const m = (list) => list.map((x) => T0 + 60000 * x);
+  assert.deepEqual(F.runs(m([1, 2, 3, 4])), [{ from: 0, to: 4, start: T0 }]);
+  // The computer slept from minute 3 to minute 480, and later the agent did not run for a while.
+  assert.deepEqual(F.runs(m([1, 2, 3, 481, 482, 483, 484, 500])), [{ from: 0, to: 3, start: T0 }, { from: 3, to: 7, start: T0 + 480 * 60000 }, { from: 7, to: 8, start: T0 + 499 * 60000 }]);
+  assert.deepEqual(F.runs(m([1, 2, 4, 7])).length, 1, "a minute or two is no gap");
+  assert.deepEqual([F.runs([]), F.runs([T0])], [[], [{ from: 0, to: 1, start: T0 - 60000 }]]);
+  assert.deepEqual(F.begins(m([1, 2, 481, 482])), m([0, 1, 480, 481]));
+  // A step across the gap begins after it, and the first part after it is as long as the others.
+  const night = m([...Array(24).keys()].map((i) => (i < 12 ? i : 480 + i))), step = (at) => F.change(night, night.map((_, i) => (i < at ? 5 : 9))).t;
+  assert.deepEqual([step(11), step(12), step(13)], [night[10], night[12] - 60000, night[12]]);
+  const slept = F.read(Object.assign(answer(), { window: win({ from: iso(T0), curve: { times: m([1, 2, 481]).map(iso), package_w: [5, 5, 9], idle_w: [3, 3, 3] } }) }));
+  assert.deepEqual(slept.parts, [60, 60, 60]);
+  // Watts are joules by the time that was recorded, not by the time that went by.
+  const w = win({ to: iso(T0 + 8 * 3600000), covered_s: 10 });
+  assert.equal(F.secondsOf(w), 10);
+  near(F.read(Object.assign(answer(), { window: w })).total, 15.6);
+});
+
 test("a day", () => {
   const m = (min, watts, cause) => ({ from: iso(T0 + 60000 * min), to: iso(T0 + 60000 * (min + 1)), watts: watts, cause: cause && { comm: cause, function: "f", caller: cause + ".g", watts: watts - 5, usual_watts: 0 } });
   const spikes = { usual: { watts: 5 }, minutes: [m(0, 9, "restic"), m(1, 11, "restic"), m(100, 12, "app"), m(105, 14, "app"), m(102, 6, "db"), m(300, 5.2, "db"), m(400, 9)] };
@@ -576,8 +595,14 @@ test("a picture", () => {
   P.label(0, 0, 120, 60, { name: "search.rankNaive", value: "5.7" }).label(0, 0, 120, 40, { name: "search.rankNaive", value: "5.7" });
   assert.match(P.texts[2].attrs.class, /two/, "the value goes below a long name");
   assert.doesNotMatch(P.texts[3].attrs.class, /two/, "too low for two lines");
+  P.label(0, 0, 110, 40, { name: "runtime.mapassign_faststr", value: "0.63", title: "runtime.mapassign_faststr" });
+  const long = P.texts[4];
+  assert.deepEqual([long.kids[0].kids[0].kids[0], long.attrs.title], ["…mapassign_faststr", "runtime.mapassign_faststr"], "the end of a long name says more than its beginning");
+  P.label(0, 0, 60, 40, { name: "work that the kernel does", value: "1" }).label(0, 0, 60, 40, { name: "python3.12 [kernel]", value: "1" });
+  assert.deepEqual([5, 6].map((i) => P.texts[i].kids[0].kids[0].kids[0]), ["work that the kernel does", "python3.12 [kernel]"], "only names of functions");
   assert.ok(widthOf("mm", 10) > 0);
   assert.equal(P.node({ title: "t" }).kids[0].tag, "svg");
+  assert.equal(new Picture(9, 9).line([[0, 1], [2, 3], null, [4, 5], [6, 7]]).shapes[0].d, "M0 1L2 3M4 5L6 7", "a line with a gap");
 });
 
 // --- app.js ---

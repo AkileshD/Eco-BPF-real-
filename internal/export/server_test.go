@@ -355,7 +355,7 @@ var windowKeys = []string{
 	"window", "window.active_j", "window.filter", "window.filter.comm", "window.filter.pid", "window.filter.service", "window.first_seq",
 	"window.from", "window.idle_j", "window.intervals", "window.invariant_err_uj", "window.invariant_ok",
 	"window.last_seq", "window.node", "window.package_j", "window.seconds", "window.shown_j", "window.to", "window.unattributed_j",
-	"window.samples", "window.variance_j2",
+	"window.samples", "window.variance_j2", "window.covered_s",
 }
 
 // phaseKeys are the keys of an api.XrayPhase.

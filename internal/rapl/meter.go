@@ -16,18 +16,24 @@ type Reading struct {
 	Dt      time.Duration // interval length
 	DeltaUJ uint64        // energy used in the interval, wrap-fixed
 	Watts   float64
+	// ClockSet is how far the clock has been set since the first reading, by a person or over
+	// the network. A time from before that is wrong by the difference. Off Linux it is 0.
+	ClockSet time.Duration
 }
 
 // Meter turns successive counter readings into watts. Every interval goes through
 // Delta (wraparound) and CheckPlausible (resets, bogus values).
 type Meter struct {
-	src       EnergySource
-	now       func() time.Time
-	asleep    func() time.Duration // how long the computer has slept so far
-	maxWatts  float64
-	prevUJ    uint64
-	prevT     time.Time
-	prevSlept time.Duration
+	src      EnergySource
+	now      func() time.Time
+	asleep   func() time.Duration                   // how long the computer has slept so far; nil if the system does not say
+	awake    func(from, to time.Time) time.Duration // the time between two readings without sleep, also if the clock was set
+	maxWatts float64
+
+	prevUJ                uint64
+	prevT, firstT         time.Time
+	prevSlept, firstSlept time.Duration
+	clockSet              time.Duration
 }
 
 // shortestSleep is less than any real sleep, and more than two clocks can differ that are read
@@ -47,12 +53,33 @@ func NewMeter(src EnergySource, now func() time.Time, maxWatts float64) (*Meter,
 		maxWatts = DefaultMaxWatts
 	}
 	m := &Meter{src: src, now: now, asleep: asleep, maxWatts: maxWatts}
+	m.awake = func(from, to time.Time) time.Duration { return to.Sub(from) } // Go uses the clock that nobody can set
 	uj, err := src.ReadUJ()
 	if err != nil {
 		return nil, err
 	}
-	m.prevUJ, m.prevT, m.prevSlept = uj, now(), asleep()
+	m.prevUJ, m.prevT, m.prevSlept = uj, now(), m.slept()
+	m.firstT, m.firstSlept = m.prevT, m.prevSlept
 	return m, nil
+}
+
+func (m *Meter) slept() time.Duration {
+	if m.asleep == nil {
+		return 0
+	}
+	return m.asleep()
+}
+
+// readClock finds out if the clock was set: it then shows more or less time since the first
+// reading than there was.
+func (m *Meter) readClock(t time.Time, slept time.Duration) {
+	if m.asleep == nil {
+		return // a sleep would look the same
+	}
+	set := t.Round(0).Sub(m.firstT.Round(0)) - m.awake(m.firstT, t) - (slept - m.firstSlept)
+	if (set - m.clockSet).Abs() > shortestSleep {
+		m.clockSet = set
+	}
 }
 
 // Next reads the counter and returns the power since the previous call.
@@ -66,7 +93,8 @@ func (m *Meter) Next() (Reading, error) {
 	if err != nil {
 		return Reading{}, err
 	}
-	t, slept := m.now(), m.asleep()
+	t, slept := m.now(), m.slept()
+	m.readClock(t, slept)
 	prevUJ, prevT, prevSlept := m.prevUJ, m.prevT, m.prevSlept
 	m.prevUJ, m.prevT, m.prevSlept = uj, t, slept
 
@@ -78,9 +106,9 @@ func (m *Meter) Next() (Reading, error) {
 	if err != nil {
 		return Reading{}, err
 	}
-	dt := t.Sub(prevT)
+	dt := m.awake(prevT, t)
 	if err := CheckPlausible(d, dt, m.maxWatts); err != nil {
 		return Reading{}, err
 	}
-	return Reading{At: t, Dt: dt, DeltaUJ: d, Watts: float64(d) / 1e6 / dt.Seconds()}, nil
+	return Reading{At: t, Dt: dt, DeltaUJ: d, Watts: float64(d) / 1e6 / dt.Seconds(), ClockSet: m.clockSet}, nil
 }

@@ -5,6 +5,8 @@
   const h = root.EcoView ? root.EcoView.h : function (tag, attrs, ...kids) { return { tag: tag, attrs: attrs || {}, kids: kids.flat(Infinity) }; };
   const px = function (x) { return Math.round(x * 10) / 10; };
 
+  const SMALLEST = 10.5; // pixels, of a label's letters
+
   // widthOf is the width of a text in the narrow letters of the labels.
   let pen = null;
   const known = new Map();
@@ -59,11 +61,12 @@
         "C" + m + " " + px(yb + end) + " " + m + " " + px(ya + h) + " " + px(xa) + " " + px(ya + h) + "z", colour);
     }
 
-    // line draws through points. o.w is its width, o.dash its dashes, o.colour ink or hair.
+    // line draws through points. null ends it, and the next point begins it anew. o.w is its
+    // width, o.dash its dashes, o.colour ink or hair.
     line(points, o) {
       const s = o || {};
       this.shapes.push({ line: true, colour: s.colour || "ink", w: s.w || 1, dash: s.dash,
-        d: "M" + points.map(function (q) { return px(q[0]) + " " + px(q[1]); }).join("L") });
+        d: points.map(function (q, i) { return q ? (i && points[i - 1] ? "L" : "M") + px(q[0]) + " " + px(q[1]) : ""; }).join("") });
       return this;
     }
 
@@ -87,17 +90,20 @@
     }
 
     label(x, y, w, height, o) {
-      const tall = height > 46, left = o.left === undefined ? 12 : o.left;
-      let size = height < 17 ? Math.max(10.5, 0.92 * height) : o.size || 15;
-      const name = widthOf(o.name, size, o.on), room = w - left - (o.right === undefined ? 12 : o.right);
-      let need = name + (o.value ? widthOf(o.value, size, o.on) + 0.7 * size : 0);
+      const tall = height > 46, left = o.left === undefined ? 12 : o.left, room = w - left - (o.right === undefined ? 12 : o.right);
+      const most = height < 17 ? Math.max(SMALLEST, 0.92 * height) : o.size || 15, value = o.value ? widthOf(o.value, most, o.on) + 0.7 * most : 0;
+      let name = o.name, need = widthOf(name, most, o.on) + value;
       const two = tall && o.value && need > 1.15 * room; // a long name gets the line for itself, the value goes below
-      if (two) need = name;
-      if (need > room) size = Math.max(10.5, size * room / need);
+      if (two) need -= value;
+      if (need * SMALLEST > room * most && /^[^[\]]*\.[^.[\]]+$/.test(name)) { // too long in any size: the end says more than the beginning
+        name = "…" + name.slice(name.lastIndexOf(".") + 1);
+        need += widthOf(name, most, o.on) - widthOf(o.name, most, o.on);
+      }
+      const size = need > room ? Math.max(SMALLEST, most * room / need) : most;
       const cls = ["band", tall ? "tall" : "", two ? "two" : "", o.on ? "on" : "", o.few ? "few" : "", o.ink || "", o.cls || ""].filter(Boolean).join(" ");
       this.texts.push(h_(o, { key: o.key, class: cls, title: o.title, href: o.href, onclick: o.onclick,
         style: "left:" + px(x) + "px;top:" + px(y) + "px;width:" + px(w) + "px;height:" + px(height) + "px;padding-left:" + left + "px;padding-right:" + (o.right === undefined ? 12 : o.right) + "px" + (size !== 15 ? ";font-size:" + px(size) + "px" : "") },
-      [h("span", { class: "n" }, h("span", null, o.name), o.value ? h("b", null, o.value) : null), o.note && height > (two ? 94 : 74) ? h("small", null, o.note) : null]));
+      [h("span", { class: "n" }, h("span", null, name), o.value ? h("b", null, o.value) : null), o.note && height > (two ? 94 : 74) ? h("small", null, o.note) : null]));
       return this;
     }
 

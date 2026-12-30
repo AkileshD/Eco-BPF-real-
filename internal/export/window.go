@@ -23,9 +23,10 @@ import (
 // and filter can be summed later. What is known about a process is in Processes only.
 type Interval struct {
 	api.Interval
-	Start  time.Time
-	Funcs  []Func
-	Stacks []Stack
+	Start    time.Time
+	clockSet time.Duration // see Meta
+	Funcs    []Func
+	Stacks   []Stack
 
 	Requests []Request // which page a web server's energy was for; nil if nobody looked
 
@@ -89,14 +90,20 @@ type Meta struct {
 	Services  service.Namer           // says which service a cgroup is; may be nil
 	File      func(pid uint32) string // says which file a process runs; may be nil
 	Requests  []gohttp.Request        // what the samples' tags mean; nil if nobody looked
+	// ClockSet is how far the clock has been set since the agent started (rapl.Reading). What
+	// was kept with another value gets the time it would have now.
+	ClockSet time.Duration
 }
 
 // NewInterval builds the kept form of one interval. res must come from
 // energy.Compute with zero Options (no filter, no row cut), so every function is kept.
 func NewInterval(m Meta, res energy.Result) Interval {
+	// Round takes away the clock that Go keeps besides the time. That one stands still while the
+	// computer sleeps, so the last 10 seconds would begin before the sleep.
+	start, end := m.End.Add(-m.Dt).Round(0), m.End.Round(0)
 	iv := Interval{
 		Interval: api.Interval{
-			Seq: m.Seq, Time: m.End, IntervalMS: m.Dt.Milliseconds(),
+			Seq: m.Seq, Time: end, IntervalMS: m.Dt.Milliseconds(),
 			Event: m.Event, Source: m.Source, CPUs: m.CPUs, IdleWatts: m.IdleWatts, Health: m.Health,
 			PackageJ: res.PackageJ, IdleJ: res.IdleJ, ActiveJ: res.ActiveJ, UnattributedJ: res.UnattributedJ,
 			IdleExceedsPackage: res.IdleExceedsPackage,
@@ -104,10 +111,11 @@ func NewInterval(m Meta, res energy.Result) Interval {
 			Functions: res.Functions,
 			Processes: make([]api.ProcessEnergy, 0, len(res.Processes)),
 		},
-		Start:  m.End.Add(-m.Dt),
-		Funcs:  make([]Func, 0, len(res.Rows)),
-		Stacks: make([]Stack, 0, len(res.Report.Stacks)),
-		Basis:  res.Report.Basis.In(1e-6), // the report is in µJ
+		Start:    start,
+		clockSet: m.ClockSet,
+		Funcs:    make([]Func, 0, len(res.Rows)),
+		Stacks:   make([]Stack, 0, len(res.Report.Stacks)),
+		Basis:    res.Report.Basis.In(1e-6), // the report is in µJ
 	}
 	for _, p := range res.Processes {
 		pe := api.ProcessEnergy{PID: p.PID, Comm: p.Comm, Service: api.Service(m.Services.Of(p.CgroupID)), EnergyJ: p.EnergyJ}
@@ -186,6 +194,7 @@ func windowOf(sel []Interval, span Span, f api.Filter) api.Window {
 	var selfs []float64
 	counted := true
 	for _, iv := range sel {
+		w.CoveredS += iv.Time.Sub(iv.Start).Seconds()
 		w.Basis.Add(iv.Basis)
 		counted = counted && (iv.Basis.Samples > 0 || iv.ActiveJ <= iv.UnattributedJ)
 		w.PackageJ += iv.PackageJ

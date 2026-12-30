@@ -350,6 +350,120 @@ func TestHistoryMinutes(t *testing.T) {
 	}
 }
 
+// setClock is the interval seq of an agent whose clock was wrong by the first value when it
+// started, and has been set by the second one since.
+func setClock(seq int, wrong, set time.Duration) (Meta, energy.Result) {
+	m, res := resultOf(scriptedInput(seq))
+	m.End, m.ClockSet = m.End.Add(wrong+set), set
+	return m, res
+}
+
+// A laptop that starts with a clock that is hours off, and gets the right time from the network
+// some minutes later: everything it kept gets the right time, too.
+func TestClockSet(t *testing.T) {
+	const wrong = 330 * time.Minute // India's time, taken for UTC
+	dir := t.TempDir()
+	older := openHistory(t, dir, 1<<20) // yesterday, with the right time
+	for seq := 1; seq <= 60; seq++ {
+		m, res := resultOf(scriptedInput(seq))
+		m.End = m.End.Add(-24 * time.Hour)
+		older.Export(m, res)
+	}
+	h, memory := openHistory(t, dir, 1<<20), Memory{NewRing[Interval](200)}
+	for seq := 1; seq <= 300; seq++ {
+		m, res := setClock(seq, wrong, 0)
+		if seq > 150 {
+			m, res = setClock(seq, wrong, -wrong)
+		}
+		h.Export(m, res)
+		memory.Export(m, res)
+		if last, ok := memory.Last(); !ok || last.Seq != uint64(seq) || !last.Time.Equal(m.End) {
+			t.Fatalf("interval %d is kept as %+v", seq, last.Interval)
+		}
+	}
+
+	check := func(name string, ivs []Interval, first, last int) {
+		t.Helper()
+		if len(ivs) != last-first+1 {
+			t.Errorf("%s: %d intervals, want %d to %d", name, len(ivs), first, last)
+			return
+		}
+		for i, iv := range ivs {
+			if want := scripted(first + i); iv.Seq != want.Seq || iv.Time.Sub(want.Time).Abs() > time.Millisecond || iv.Start.Sub(want.Start).Abs() > time.Millisecond || !near(iv.ActiveJ, want.ActiveJ) {
+				t.Errorf("%s: interval %d is %d at %v, want %v", name, first+i, iv.Seq, iv.Time, want.Time)
+				return
+			}
+		}
+	}
+	between := Span{From: at(120), To: at(180)}
+	check("memory", Select(memory.Snapshot(), between), 121, 180)
+	check("memory, the last 100 s", Select(memory.Snapshot(), Last(100*time.Second)), 201, 300)
+	for _, name := range []string{"history", "history after a restart"} {
+		ivs, err := h.Between(between.From, between.To)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(name, ivs, 121, 180)
+		minutes, unreadable := h.Minutes(at(0), at(3600*24))
+		if len(minutes) != 5 || unreadable != 0 || minutes[0].From.Sub(at(0)).Abs() > time.Millisecond || minutes[4].To.Sub(at(300)).Abs() > time.Millisecond {
+			t.Errorf("%s: %d minutes, %d unreadable: %+v", name, len(minutes), unreadable, minutes)
+		}
+		if p := h.Programs(at(0), at(3600*24), 0); p.Seconds != 300 {
+			t.Errorf("%s: %g s of programs", name, p.Seconds)
+		}
+		if old, _ := h.Minutes(at(-24*3600), at(-24*3600+60)); len(old) != 1 || !old[0].From.Equal(at(-24*3600)) {
+			t.Errorf("%s: yesterday is %+v", name, old)
+		}
+		if err := h.Close(); err != nil {
+			t.Fatal(err)
+		}
+		h = openHistory(t, dir, 1<<20)
+	}
+
+	// An agent that never learned the right time leaves minutes in the future. The next one
+	// goes on before them.
+	for seq := 301; seq <= 360; seq++ {
+		h.Export(setClock(seq, wrong, 0))
+	}
+	h = openHistory(t, dir, 1<<20)
+	for seq := 361; seq <= 480; seq++ {
+		h.Export(resultOf(scriptedInput(seq)))
+	}
+	ivs, err := h.Between(at(400), at(450))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("minutes in the future", ivs, 401, 450)
+}
+
+// A minute never goes on after a sleep, and watts only count the time that was recorded.
+func TestSleep(t *testing.T) {
+	const slept = 8 * time.Hour
+	h, memory := openHistory(t, t.TempDir(), 1<<20), Memory{NewRing[Interval](200)}
+	for seq := 1; seq <= 90; seq++ {
+		m, res := resultOf(scriptedInput(seq))
+		if seq > 30 {
+			m.End = m.End.Add(slept)
+		}
+		h.Export(m, res)
+		memory.Export(m, res)
+	}
+	minutes, _ := h.Minutes(at(0), at(3600*24))
+	if len(minutes) != 2 || minutes[0].Seconds != 30 || !minutes[0].To.Equal(at(30)) || minutes[1].Seconds != 60 || !minutes[1].From.Equal(at(30).Add(slept)) {
+		t.Errorf("minutes: %+v", minutes)
+	}
+	all := Functions(memory.Snapshot(), Last(24*time.Hour), Pick{}, 0).Window
+	if all.Intervals != 90 || all.CoveredS != 90 || all.Covered() != 90 || all.To.Sub(all.From) != slept+90*time.Second {
+		t.Errorf("window: %+v", all)
+	}
+	if w := Functions(memory.Snapshot(), Last(70*time.Second), Pick{}, 0).Window; w.Intervals != 60 || w.Covered() != 60 {
+		t.Errorf("the last 70 s, 60 of them after the sleep: %+v", w)
+	}
+	if old := (api.Window{From: at(0), To: at(10)}); old.Covered() != 10 {
+		t.Errorf("from an older agent: %g s", old.Covered())
+	}
+}
+
 // /programs sums up the saved minutes: every program with its file, how long it ran and
 // where, all kernel threads as one.
 func TestHistoryPrograms(t *testing.T) {

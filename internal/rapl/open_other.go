@@ -10,4 +10,4 @@ func Open() (EnergySource, error) {
 }
 
 // asleep is not known off Linux, where the energy is made up anyway.
-func asleep() time.Duration { return 0 }
+var asleep func() time.Duration

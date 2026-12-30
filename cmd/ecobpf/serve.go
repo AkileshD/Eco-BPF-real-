@@ -223,7 +223,7 @@ func collect(ctx context.Context, p *pipeline, every time.Duration, exporters []
 		meta := export.Meta{
 			Seq: seq, End: iv.Report.End, Dt: iv.Report.End.Sub(iv.Report.Start),
 			Event: iv.Event, Source: iv.Source, CPUs: iv.CPUs, IdleWatts: iv.IdleWatts,
-			Health: api.Health(iv.health), Services: p.who.services, File: p.who.file, Requests: iv.requests,
+			Health: api.Health(iv.health), Services: p.who.services, File: p.who.file, Requests: iv.requests, ClockSet: iv.clockSet,
 		}
 		for _, x := range exporters {
 			if err := x.Export(meta, iv.Result); err != nil { // a full disk must not stop the agent

@@ -745,6 +745,11 @@ func TestStaffRoomLogicJS(t *testing.T) {
 		}
 		t.Skip("node not installed")
 	}
+	// go test repeats a passed test only when a file that the test itself opened has changed. It
+	// can't see what node reads.
+	if _, err := os.ReadFile("staffroom_logic_test.js"); err != nil {
+		t.Fatal(err)
+	}
 	out, err := exec.Command(node, "staffroom_logic_test.js").CombinedOutput()
 	if err != nil {
 		t.Fatalf("staffroom_logic_test.js: %v\n%s", err, out)

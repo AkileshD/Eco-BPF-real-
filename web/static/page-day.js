@@ -57,15 +57,15 @@
     if (!n) return null;
     const t0 = Date.parse(d.programs.from), t1 = Math.max(now, times[n - 1]), x = function (t) { return clamp((t - t0) / (t1 - t0) * w, 0, w); };
     const flags = v.phone ? (chosen ? [chosen] : []) : events, room = v.phone ? 34 : 34 + 27 * Math.min(4, flags.length), K = (bottom - room) / (max(c.package_w) || 1), Y = function (q) { return bottom - q * K; };
-    const row = function (list) { return list.map(function (q, i) { return [x(times[i]), Y(q)]; }); }, floor = [[x(times[0]), bottom], [x(times[n - 1]), bottom]];
-    P.area(row(c.package_w), floor, "p2").area(row(c.idle_w.map(function (q, i) { return Math.min(q, c.package_w[i]); })), floor, "p3");
     const own = chosen && d.programs.programs.find(function (p) { return p.comm === chosen.comm && p.curve; });
-    if (own) {
-      const part = times.map(function (t, i) { return t >= chosen.from - 60000 && t <= chosen.to + 180000 ? i : -1; }).filter(function (i) { return i >= 0; });
-      const from = Math.max(0, (part[0] || 0) - 1), to = Math.min(n, (part[part.length - 1] || 0) + 2), cut = function (list) { return list.slice(from, to); };
-      if (part.length) P.area(cut(row(c.package_w)), cut(row(c.package_w.map(function (q, i) { return q - own.curve[i]; }))), "mark");
-    }
-    P.line(row(c.package_w), { w: 1.25 });
+    const part = times.map(function (t, i) { return own && t >= chosen.from - 60000 && t <= chosen.to + 180000 ? i : -1; }).filter(function (i) { return i >= 0; });
+    F.runs(times).forEach(function (r) {
+      const row = function (list) { return [[x(r.start), Y(list[r.from])]].concat(list.slice(r.from, r.to).map(function (q, i) { return [x(times[r.from + i]), Y(q)]; })); }, floor = [[x(r.start), bottom], [x(times[r.to - 1]), bottom]];
+      P.area(row(c.package_w), floor, "p2").area(row(c.idle_w.map(function (q, i) { return Math.min(q, c.package_w[i]); })), floor, "p3");
+      const from = Math.max(r.from, part[0] - 1), to = Math.min(r.to, part[part.length - 1] + 2), cut = function (list) { return row(list).slice(from - r.from + 1, to - r.from + 1); };
+      if (to > from) P.area(cut(c.package_w), cut(c.package_w.map(function (q, i) { return q - own.curve[i]; })), "mark");
+      P.line(row(c.package_w), { w: 1.25 });
+    });
 
     // Flags, from left to right. Each one stands on the lowest level where there is room.
     const marks = flags.slice().sort(function (a, b) { return a.from - b.from; }).map(function (e) {
@@ -145,12 +145,12 @@
         sub: one ? one.name + " ran " + W.at(Date.parse(one.odd.first), Date.now()) + " for the first time in " + W.span(1000 * d.odd.learned_seconds) + ". All others were here before." : most ? "About " + W.hours(most.p.energy_j) + " of " + W.hours(d.day.package_j) + " watt hours, " + W.count(rows.length, "program") + " ran." : "",
         body: function (w) {
           const lane = v.phone ? 0 : Math.round(w - Math.max(0.486 * w, 500)), // from here to the right edge
-             c = d.day.curve, times = (c && c.times || []).map(Date.parse), t0 = times[0], t1 = times[times.length - 1], K = Math.min(12, 130 / (max(rows.map(function (r) { return max(r.p.curve || []); })) || 1));
+             c = d.day.curve, times = (c && c.times || []).map(Date.parse), runs = F.runs(times), t0 = times[0], t1 = times[times.length - 1], K = Math.min(12, 130 / (max(rows.map(function (r) { return max(r.p.curve || []); })) || 1));
           const hours = [];
           if (lane && d.saved) for (let t = new Date(t0).setMinutes(0, 0, 0); t < t1; t += HOUR) if (new Date(t).getHours() % 6 === 0 && t > t0 && (t - t0) / (t1 - t0) * lane < lane - 40) hours.push(h("span", { style: "left:" + ((t - t0) / (t1 - t0) * lane).toFixed(0) + "px" }, W.clock(t)));
           return h("div", { class: "programs", style: "--lane:" + (lane + 48) + "px" },
             h("div", { class: "row head" }, h("span", null, young ? young.charAt(0).toUpperCase() + young.slice(1) : d.saved ? "Last 24 hours" : "Last " + W.span(v.long)), h("span", null, "Watt hours"), h("span", null, "Watts now"), lane ? h("div", null, hours) : null),
-            some.map(function (r) { return programRow(r, d, v, lane, K, times); }),
+            some.map(function (r) { return programRow(r, d, v, lane, K, times, runs); }),
             h("div", { class: "row last" }, h("div", null, h("b", null, "Idle"), h("small", null, "What the processor uses when nothing runs")), h("i", null, W.hours(F.sum(c && c.idle_w || []) / (times.length || 1) * d.day.seconds)), h("i", null, W.watts(d.now.window.idle_j / sec)), null),
             some.length < rows.length ? h("p", { class: "more" }, h("button", { onclick: function () { m.all = true; v.redraw(); } }, "Show all " + rows.length + " programs")) : null);
         },
@@ -158,11 +158,13 @@
     },
   };
 
-  function programRow(r, d, v, lane, K, times) {
+  function programRow(r, d, v, lane, K, times, runs) {
     const m = v.memory, open = m.open === r.key, p = r.p, line = p.curve || [], high = Math.max(60, max(line) * K + 12), n = line.length;
     const about = [p.services.filter(function (s) { return s !== "/"; }).join(", "), r.odd || !p.services.length ? p.file : "", !p.services.length && p.comm !== "[kernel]" ? "no service" : "", p.comm === "[kernel]" ? "work that the kernel does for itself" : ""].filter(Boolean).join(", ");
-    const x = function (i) { return (i / (n - 1 || 1) * lane).toFixed(1); }, y = function (q) { return (high - Math.max(q > 0 ? 0.8 : 0, q * K)).toFixed(1); };
-    const path = n > 1 ? "M0 " + high + "L" + line.map(function (q, i) { return x(i) + " " + y(q); }).join("L") + "L" + lane + " " + high + "z" : "";
+    const x = function (t) { return clamp((t - times[0]) / (times[times.length - 1] - times[0]) * lane, 0, lane).toFixed(1); }, y = function (q) { return (high - Math.max(q > 0 ? 0.8 : 0, q * K)).toFixed(1); };
+    const path = n > 1 ? runs.map(function (r) {
+      return "M" + x(r.start) + " " + high + "V" + y(line[r.from]) + line.slice(r.from, r.to).map(function (q, i) { return "L" + x(times[r.from + i]) + " " + y(q); }).join("") + "V" + high + "z";
+    }).join("") : "";
     return h("div", { key: r.key, class: "program" },
       h("div", { class: "row", style: lane ? "min-height:" + high + "px" : "" },
         h("button", { "aria-expanded": open ? "true" : "false", onclick: function () { m.open = open ? "" : r.key; v.refresh(); v.redraw(); } }, h("b", null, h("span", { class: r.odd ? "hl" : "" }, r.name)), h("small", null, about)),

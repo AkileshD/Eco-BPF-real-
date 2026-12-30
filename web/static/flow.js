@@ -28,14 +28,24 @@
     return STUDENT[Math.min(n - 1, STUDENT.length - 1)] * Math.sqrt(squares * n / (n - 1)) / time;
   }
 
+  // begins is when each part of a curve begins; times is when it ends. That is where the part
+  // before it ends. Where something is missing, because the computer slept or the agent did not
+  // run, it is one usual step before its own end.
+  function begins(times) {
+    const steps = times.slice(1).map(function (t, i) { return t - times[i]; }).sort(function (a, b) { return a - b; });
+    const usual = steps[Math.floor((steps.length - 1) / 2)] || 60000;
+    return times.map(function (t, i) { return i && t - times[i - 1] <= 3 * usual ? times[i - 1] : t - usual; });
+  }
+
   // plus adds two curves, or takes away the second one (sign -1). A curve can be missing.
   function plus(a, b, sign) {
     return a && b ? a.map(function (x, i) { return x + (sign || 1) * b[i]; }) : a || b;
   }
 
-  // secondsOf is the time that a window really covers.
+  // secondsOf is the time that a window's energy is from. It is less than from..to if something
+  // in between is missing, for example because the computer slept.
   function secondsOf(win) {
-    const s = (Date.parse(win.to) - Date.parse(win.from)) / 1000;
+    const s = win.covered_s || (Date.parse(win.to) - Date.parse(win.from)) / 1000;
     return s > 0 ? s : win.seconds || 1;
   }
 
@@ -64,8 +74,8 @@
       out.pids = p.pids;
       return out;
     });
-    const curve = win.curve || { times: [] }, from = [win.from].concat(curve.times);
-    const seconds = curve.times.map(function (t, i) { return (Date.parse(t) - Date.parse(from[i])) / 1000; });
+    const times = (win.curve || { times: [] }).times.map(Date.parse), curve = win.curve || {};
+    const seconds = begins(times).map(function (t, i) { return (times[i] - (i ? t : Date.parse(win.from))) / 1000; });
     return {
       parts: seconds, swing: spread(curve.package_w, seconds), // with points= only: the length of each part, and the ± of total
       total: win.package_j / sec, idle: win.idle_j / sec, active: win.active_j / sec, unsplit: win.unattributed_j / sec,
@@ -322,7 +332,7 @@
       const step = Math.abs(b - a);
       if (step < 0.1 * Math.max(a, b) || step < 2.5 * spread) continue;
       const clear = step - spread;
-      if (!best || clear > best.clear) best = { i: i, t: times[i - 1], before: a, after: b, clear: clear };
+      if (!best || clear > best.clear) best = { i: i, t: begins(times)[i], before: a, after: b, clear: clear };
     }
     return best;
   }
@@ -460,6 +470,17 @@
     return flags.map(function (f) { return levels.get(f); });
   }
 
+  // runs splits a curve where something is missing: the numbers of the parts in each run, and
+  // when it begins.
+  function runs(times) {
+    const out = [];
+    begins(times).forEach(function (t, i) {
+      if (i && t === times[i - 1]) out[out.length - 1].to = i + 1;
+      else out.push({ from: i, to: i + 1, start: t });
+    });
+    return out;
+  }
+
   // programsOf makes an answer like that of /programs from the intervals in the agent's
   // memory, for an agent that saves no history.
   function programsOf(intervals) {
@@ -477,7 +498,7 @@
       curve: { times: times, idle_w: intervals.map(function (iv) { return iv.idle_j / (iv.interval_ms / 1000); }) } };
   }
 
-  const F = { eventsOf, highest, levelsOf, programsOf, sum, both, byChance, spread, secondsOf, steady, read, settle, pieces, leaves, group, to, subject, callsOf, calls, stackBoxes, smooth, into, change, started, parts, compare };
+  const F = { eventsOf, highest, levelsOf, begins, runs, programsOf, sum, both, byChance, spread, secondsOf, steady, read, settle, pieces, leaves, group, to, subject, callsOf, calls, stackBoxes, smooth, into, change, started, parts, compare };
   if (typeof module !== "undefined" && module.exports) module.exports = F;
   else root.EcoFlow = F;
 })(typeof window !== "undefined" ? window : globalThis);

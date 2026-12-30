@@ -122,6 +122,7 @@ type Filter struct {
 type Window struct {
 	Node      string    `json:"node"`      // the machine; see serve -node
 	Seconds   float64   `json:"seconds"`   // requested window length
+	CoveredS  float64   `json:"covered_s"` // length of all intervals summed; see Covered
 	Intervals int       `json:"intervals"` // intervals summed
 	FirstSeq  uint64    `json:"first_seq"`
 	LastSeq   uint64    `json:"last_seq"`
@@ -144,6 +145,16 @@ type Window struct {
 	chance.Basis
 
 	Curve *Curve `json:"curve,omitempty"` // only with points=
+}
+
+// Covered is the time that the window's energy is from, in seconds: divide joules by it to get
+// watts. It is less than From to To if something in between is missing, for example because the
+// computer slept.
+func (w Window) Covered() float64 {
+	if w.CoveredS > 0 {
+		return w.CoveredS
+	}
+	return w.To.Sub(w.From).Seconds() // from an agent or a file from before 2026-12-30
 }
 
 // Margin is the ± of a part of the window's energy, such as a few of its stacks. Samples and

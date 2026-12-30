@@ -241,7 +241,10 @@ func (r Race) lap(ctx context.Context, program string, n int) (lap Lap, _ []api.
 	w := got.Window
 	lap = Lap{
 		Requests: countAt(counts, w.To) - countAt(counts, w.From), Errors: after.Errors - before.Errors,
-		Seconds: w.To.Sub(w.From).Seconds(), EnergyJ: w.ShownJ, MsMean: mean(before, after),
+		Seconds: w.Covered(), EnergyJ: w.ShownJ, MsMean: mean(before, after),
+	}
+	if whole := w.To.Sub(w.From).Seconds(); whole > lap.Seconds {
+		lap.Requests *= lap.Seconds / whole // the agent left something out, and its energy too
 	}
 	if lap.Requests <= 0 || lap.EnergyJ <= 0 {
 		return lap, nil, fmt.Errorf("the agent saw %.2f J of it in %.0f requests, too little to compare", lap.EnergyJ, lap.Requests)

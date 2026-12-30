@@ -22,9 +22,7 @@ type Run struct {
 }
 
 // Seconds is the time the run covers.
-func (r Run) Seconds() float64 {
-	return r.Flame.Window.To.Sub(r.Flame.Window.From).Seconds()
-}
+func (r Run) Seconds() float64 { return r.Flame.Window.Covered() }
 
 // Save writes the run to a file.
 func (r Run) Save(path string) error {

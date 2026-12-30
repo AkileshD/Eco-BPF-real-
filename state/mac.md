@@ -4,7 +4,7 @@
 
 **In progress** _(claim here before starting, commit + push the claim, clear it when done)_: `scripts/victus.sh todo`, one command for every hardware task that has no result yet, and an hour of `serve` to see what grows (both in the cloud; claimed 2026-12-30).
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `scripts/`, `internal/export/`, `cmd/ecobpf/`
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `scripts/`, `internal/`, `cmd/ecobpf/`, `web/`
 
 **Next session (Mac):** every session on the road for the Mac is built. The owner decides when to open a first real pull request to try S38, and whether the X-ray gets a page of the dashboard (mockup first). Until then: bugs, and lines from `state/backlog.md` that need no decision.
 
@@ -530,3 +530,10 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
 - **On Campus refuses changes that another site asks for (2026-12-30, Mac):** Go's own `http.CrossOriginProtection`, in front of all pages. A page on another port of the same computer counts as another site too, which the session cookie alone does not stop. Links from other sites still work.
 - **The dashboard's page "Compare" judges like `ecobpf compare` (2026-12-30, Mac):** it knew only the ± of chance. It asks for `/flow?points=10` now, so every step has its power in ten parts of the time, and the larger ± counts. If the whole processor's power changes less than it does anyway, the title says "No clear change since 15:30".
   - The browser works out the ± itself, because it adds up functions from several steps. Go and JavaScript have a test with the same numbers.
+- **Sleeps, gaps and a clock that is set (2026-12-30, Mac):** the agent went on after a sleep, but several numbers and pictures around it were wrong.
+  - Watts were joules divided by the time from the first to the last interval, with the sleep in it: nearly 0 W right after waking up. The API's `window` has `covered_s` now, the time that was recorded, and everything divides by that. A saved minute ends where a sleep begins, so none spans a night.
+  - The clock of a laptop with two systems can be 5:30 h off until the network corrects it. The meter sees that (the clock against the time since the start, without sleeps), and the kept intervals and this run's saved minutes get the right times. Before, "the last minute" was empty or in the wrong order for hours.
+  - In the dashboard, the curves of "History", "Programs" and "Now" ended a night with a straight line to the morning. They have a gap there now. The rows of "Programs" went by position and not by time, so they did not match the hours above them.
+  - On a tablet, a long name such as `runtime.mapaccess2_faststr` ran under its watts. It loses its beginning now, not its end.
+  - `go test` did not run the dashboard's three JavaScript tests again if only the test file had changed, because Go can't see what node reads. It does now.
+  - **Tried in the cloud** (Ubuntu 24.04, mock watts): NTP off, the clock 330 minutes ahead, set back after 75 s. The last minute had its 60 intervals at once, and the saved minutes their right names. A real sleep is V37's part, on the Victus.

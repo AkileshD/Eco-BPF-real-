@@ -46,18 +46,21 @@ type History struct {
 	dir   string
 	limit int64
 
-	mu     sync.Mutex
-	files  []historyFile // oldest first
-	used   int64
-	minute *minute // being collected
-	err    error   // why the last minute could not be saved
+	mu       sync.Mutex
+	files    []historyFile // oldest first
+	used     int64
+	minute   *minute       // being collected
+	err      error         // why the last minute could not be saved
+	clockSet time.Duration // see Meta
 }
 
-// historyFile is one saved minute. Its name is the time it starts at, in UTC.
+// historyFile is one saved minute. Its name is the time it starts at, in UTC. If the times in
+// it are different, the clock was set after it was written, and all of them are off by that.
 type historyFile struct {
 	name  string
 	start time.Time
 	size  int64
+	ours  bool // saved since the agent started
 }
 
 const (
@@ -67,6 +70,9 @@ const (
 	historyEach  = 3            // and as many of each of the historyTop biggest programs
 	historyMost  = 200          // programs in a summary; hardly any minute has more
 	historyPages = 50           // pages of each web server; a bot can ask for any number of them
+
+	// A minute ends early if nothing was recorded for this long: the computer slept.
+	historyGap = 30 * time.Second
 )
 
 // OpenHistory uses dir for the history, and never more than limit bytes of it. It keeps
@@ -86,7 +92,7 @@ func OpenHistory(dir string, limit int64) (*History, error) {
 		if notOurs != nil || err != nil {
 			continue
 		}
-		h.files = append(h.files, historyFile{e.Name(), start, onDisk(info.Size())})
+		h.files = append(h.files, historyFile{name: e.Name(), start: start, size: onDisk(info.Size())})
 		h.used += onDisk(info.Size())
 	}
 	// Find out now, not in a minute, whether the folder can be written.
@@ -104,14 +110,45 @@ func (h *History) Name() string { return "history" }
 func (h *History) Export(m Meta, res energy.Result) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.minute.add(m, res)
-	if h.minute.summary.Seconds < 60 {
-		return nil
+	if m.ClockSet != h.clockSet {
+		h.move(m.ClockSet - h.clockSet)
+		h.clockSet = m.ClockSet
 	}
-	if err := h.save(); err != nil {
+	var err error
+	if len(h.minute.Intervals) > 0 && m.End.Add(-m.Dt).Round(0).Sub(h.minute.summary.To) > historyGap {
+		err = h.save()
+	}
+	h.minute.add(m, res)
+	if h.minute.summary.Seconds >= 60 {
+		err = errors.Join(err, h.save())
+	}
+	if err != nil {
 		return fmt.Errorf("a minute was not saved: %w", err)
 	}
 	return nil
+}
+
+// move gives everything from this run the time it would have now, after the clock was set.
+func (h *History) move(by time.Duration) {
+	m := h.minute
+	m.summary.From, m.summary.To = m.summary.From.Add(by), m.summary.To.Add(by)
+	m.Intervals = slices.Clone(m.Intervals) // Between can be reading the old ones
+	m.moveIntervals(by)
+	for i := range h.files {
+		f := &h.files[i]
+		if !f.ours {
+			continue
+		}
+		start := f.start.Add(by)
+		if name := start.UTC().Format(historyName); os.Rename(filepath.Join(h.dir, f.name), filepath.Join(h.dir, name)) == nil {
+			f.name, f.start = name, start
+		}
+	}
+	h.sort()
+}
+
+func (h *History) sort() {
+	slices.SortStableFunc(h.files, func(a, b historyFile) int { return a.start.Compare(b.start) })
 }
 
 // Close writes the last minute, full or not.
@@ -140,7 +177,7 @@ func (h *History) save() error {
 
 // write makes room first, so the folder stays under the limit all the time.
 func (h *History) write(start time.Time, data []byte) error {
-	f := historyFile{start.UTC().Format(historyName), start, onDisk(int64(len(data)))}
+	f := historyFile{name: start.UTC().Format(historyName), start: start, size: onDisk(int64(len(data))), ours: true}
 	if f.size > h.limit {
 		return fmt.Errorf("a minute of history needs %d bytes, and the limit is %d", f.size, h.limit)
 	}
@@ -157,6 +194,9 @@ func (h *History) write(start time.Time, data []byte) error {
 	}
 	h.files = append(h.files, f)
 	h.used += f.size
+	if n := len(h.files); n > 1 && start.Before(h.files[n-2].start) {
+		h.sort() // an earlier run had another clock
+	}
 	return nil
 }
 
@@ -317,8 +357,8 @@ func (h *History) overlapping(from, to time.Time) []historyFile {
 	return out
 }
 
-// read reads a file's summary (a savedSummary, or the part of it that is needed) and,
-// unless m is nil, the minute itself.
+// read reads a file's summary (a *savedSummary, or the *api.HistoryMinute in it if that is all
+// that is needed) and, unless m is nil, the minute itself.
 func (h *History) read(f historyFile, summary any, m *minute) error {
 	file, err := os.Open(filepath.Join(h.dir, f.name))
 	if err != nil {
@@ -338,6 +378,16 @@ func (h *History) read(f historyFile, summary any, m *minute) error {
 	}
 	if err != nil {
 		return fmt.Errorf("%s: %w", file.Name(), err)
+	}
+	s, ok := summary.(*api.HistoryMinute)
+	if !ok {
+		s = &summary.(*savedSummary).HistoryMinute
+	}
+	if by := f.start.Sub(s.From); by.Abs() >= time.Millisecond { // a name has no more than milliseconds
+		s.From, s.To = s.From.Add(by), s.To.Add(by)
+		if m != nil {
+			m.moveIntervals(by)
+		}
 	}
 	return nil
 }
@@ -426,13 +476,20 @@ func newMinute() *minute {
 	return &minute{names: map[[2]string]int{}, services: map[service.Service]int{}, stacks: map[string]int{}, pages: map[savedPage]int{}, programs: map[[2]string]*savedProgram{}}
 }
 
+func (m *minute) moveIntervals(by time.Duration) {
+	for i := range m.Intervals {
+		iv := &m.Intervals[i]
+		iv.Start, iv.End = iv.Start.Add(by), iv.End.Add(by)
+	}
+}
+
 func (m *minute) add(meta Meta, res energy.Result) {
-	start := meta.End.Add(-meta.Dt)
+	start, end := meta.End.Add(-meta.Dt).Round(0), meta.End.Round(0) // see NewInterval
 	s := &m.summary
 	if len(m.Intervals) == 0 {
 		s.From = start
 	}
-	s.To = meta.End
+	s.To = end
 	s.PackageJ += res.PackageJ
 	s.ActiveJ += res.ActiveJ
 	if secs := meta.Dt.Seconds(); secs > 0 {
@@ -459,7 +516,7 @@ func (m *minute) add(meta Meta, res energy.Result) {
 		m.addProgram(p.Comm, file, svc.Name, p.EnergyJ)
 	}
 	iv := savedInterval{
-		Seq: meta.Seq, Start: start, End: meta.End, PackageUJ: uint64(res.Report.PackageUJ), IdleWatts: meta.IdleWatts,
+		Seq: meta.Seq, Start: start, End: end, PackageUJ: uint64(res.Report.PackageUJ), IdleWatts: meta.IdleWatts,
 		Event: meta.Event, Source: meta.Source, CPUs: meta.CPUs, Health: meta.Health,
 		Stacks: make([][3]uint64, 0, len(res.Report.Stacks)),
 	}

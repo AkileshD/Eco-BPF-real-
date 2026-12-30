@@ -56,6 +56,18 @@ func TestRing(t *testing.T) {
 	}
 }
 
+func TestRingChange(t *testing.T) {
+	r := NewRing[int](3)
+	for v := range 5 {
+		r.Push(v)
+	}
+	before := r.Snapshot()
+	r.Change(func(v *int) { *v *= 10 })
+	if got := r.Snapshot(); !equalInts(got, []int{20, 30, 40}) || !equalInts(before, []int{2, 3, 4}) {
+		t.Errorf("changed %v into %v", before, got)
+	}
+}
+
 func TestRingCapacityPanics(t *testing.T) {
 	defer func() {
 		if recover() == nil {
