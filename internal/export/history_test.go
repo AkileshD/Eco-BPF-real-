@@ -618,7 +618,7 @@ func BenchmarkHistoryMinute(b *testing.B) {
 	rng := rand.New(rand.NewSource(5))
 	names := make([]symbol.StaticSym, 1500)
 	for i := range names {
-		names[i] = symbol.StaticSym{Addr: uint64(i) * 64, Size: 64, Name: fmt.Sprintf("example.com/shop/part%d.(*Server).function%d", i%40, i), Module: "/usr/bin/shop"}
+		names[i] = symbol.StaticSym{Addr: uint64(i) * 64, Size: 64, Name: fmt.Sprintf("example.com/shop/part%d.(*Server).step%dOfMany", i%40, i), Module: "/usr/bin/shop"}
 	}
 	stacks := make([][]uint64, 2000)
 	for i := range stacks {

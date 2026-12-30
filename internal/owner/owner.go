@@ -186,13 +186,20 @@ func Kind(function string) string {
 // "search.Tokenize.func1" is part of search.Tokenize. One that belongs to a variable of
 // the package ("web.init.func2") keeps its name.
 func WrittenIn(function string) string {
-	for {
+	for endsLikeNameless(function) {
 		cut := nameless.FindStringIndex(function)
 		if cut == nil || strings.HasSuffix(function[:cut[0]], ".init") {
-			return function
+			break
 		}
 		function = notInlined(function[:cut[0]])
 	}
+	return function
+}
+
+// endsLikeNameless is a quick look before the slow one, which every frame of every stack would
+// need: Go's names for functions without a name end in a digit or in "-fm".
+func endsLikeNameless(function string) bool {
+	return function != "" && '0' <= function[len(function)-1] && function[len(function)-1] <= '9' || strings.HasSuffix(function, "-fm")
 }
 
 // notInlined leaves out the function that Go has built another one into: the nameless parts of
