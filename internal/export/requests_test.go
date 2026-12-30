@@ -2,6 +2,7 @@ package export
 
 import (
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -127,6 +128,31 @@ func TestRequestsEndpoint(t *testing.T) {
 	var h api.HealthResponse
 	if get(t, srv, api.PathHealth, 200, &h); !h.Requests {
 		t.Error("/health does not say that requests are told apart")
+	}
+
+	// The saved minutes hold no requests. So a time that is only in them is unknown, and not a
+	// time when nobody asked for a page.
+	dir := t.TempDir()
+	saved := openHistory(t, dir, 1<<20)
+	for seq := 1; seq <= 5; seq++ {
+		if err := saved.Export(resultOf(scriptedInput(seq))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved.Close()
+	info.Xray = true
+	later := httptest.NewServer(NewServer(NewRing[Interval](10), openHistory(t, dir, 1<<20), info, nil))
+	defer later.Close()
+	past := "?from=" + url.QueryEscape(at(0).Format(time.RFC3339Nano)) + "&to=" + url.QueryEscape(at(5).Format(time.RFC3339Nano))
+	var f api.FunctionsResponse
+	if get(t, later, api.PathFunctions+past, 200, &f); f.Window.Intervals != 5 {
+		t.Errorf("the history has %d intervals, want 5", f.Window.Intervals)
+	}
+	for _, path := range []string{api.PathRequests, api.PathXray} {
+		var r struct{ Window api.Window }
+		if get(t, later, path+past, 200, &r); r.Window.Intervals != 0 {
+			t.Errorf("%s knows about %d saved intervals", path, r.Window.Intervals)
+		}
 	}
 
 	plain, _ := newTestServer(t, 10, 2)

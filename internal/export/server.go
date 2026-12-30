@@ -185,8 +185,8 @@ func (s *Server) requests(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "by: want site, or leave it out to get every page")
 		return
 	}
-	if q, ivs, ok := s.ask(w, r, true); ok {
-		resp := Requests(ivs, q.span, q.filter, q.n, by == "site")
+	if q, ok := s.read(w, r, true); ok {
+		resp := Requests(s.ring.Snapshot(), q.span, q.filter, q.n, by == "site") // the history has no requests
 		resp.Window.Node = s.info.Node
 		writeJSON(w, resp)
 	}
@@ -197,23 +197,30 @@ func (s *Server) xray(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "this agent does not look into requests; start it with -xray")
 		return
 	}
-	if q, ivs, ok := s.ask(w, r, true); ok {
+	if q, ok := s.read(w, r, true); ok {
 		v := r.URL.Query()
-		resp := Xray(ivs, q.span, q.filter, page{v.Get("method"), v.Get("host"), v.Get("path")}, q.n)
+		resp := Xray(s.ring.Snapshot(), q.span, q.filter, page{v.Get("method"), v.Get("host"), v.Get("path")}, q.n)
 		resp.Window.Node = s.info.Node
 		writeJSON(w, resp)
 	}
 }
 
-// ask reads a request and gets the intervals it asks about (and some around them; Select
-// picks). It answers a bad request itself, and then ok is false.
-func (s *Server) ask(w http.ResponseWriter, r *http.Request, withN bool) (q query, ivs []Interval, ok bool) {
+// read reads what a request asks about. It answers a bad request itself, and then ok is false.
+func (s *Server) read(w http.ResponseWriter, r *http.Request, withN bool) (q query, ok bool) {
 	q, err := parseQuery(r.URL.Query(), withN)
 	if err == nil {
 		err = s.tooLong(q.span)
 	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+	}
+	return q, err == nil
+}
+
+// ask is read, and then gets the intervals from the memory and the history (and some around
+// them; Select picks).
+func (s *Server) ask(w http.ResponseWriter, r *http.Request, withN bool) (q query, ivs []Interval, ok bool) {
+	if q, ok = s.read(w, r, withN); !ok {
 		return q, nil, false
 	}
 	ivs = s.ring.Snapshot()

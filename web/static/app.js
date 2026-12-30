@@ -170,7 +170,7 @@
     words.hidden = full;
     patch(words, h("div", null, full ? null : [h("h1", null, p.title),
       p.kinds ? h("nav", { class: "kinds" }, p.kinds.map(function (k) { return h("a", { href: k.href, "aria-current": k.on && "page" }, k.name); })) : null,
-      h("p", { class: "sub" }, p.sub), p.find ? search(p.find) : null]).kids);
+      h("p", { class: p.find ? "sub short" : "sub" }, p.sub), p.find ? search(p.find) : null]).kids);
     const top = full ? 0 : box.getBoundingClientRect().top + window.scrollY;
     patch(box, h("div", null, p.body ? p.body(document.documentElement.clientWidth, Math.max(full ? 300 : 440, window.innerHeight - top)) : null).kids);
     if (state.find && document.querySelector("input[type=search]")) {
@@ -188,9 +188,9 @@
   function drawTop(view, hidden) {
     const r = view.route, here = state.shown && state.shown.page.nav || r.page, hl = view.health, dark = document.documentElement.dataset.theme === "dark";
     const nav = NAV.map(function (n) { return h("a", { href: link(n[0]), "aria-current": n[0] === here && "page" }, n[1]); });
-    const trouble = L.trouble(hl, state.down);
+    const trouble = L.trouble(hl, state.down), node = hl ? hl.node : "", est = trouble || (view.mock ? "Mock watts, and an estimated split" : "The split is an estimate");
     const more = [
-      h("a", { class: "est" + (trouble ? " bad" : ""), href: link("sure"), key: "est" }, trouble || (view.mock ? "Mock watts, and an estimated split" : "The split is an estimate")),
+      h("a", { class: "est" + (trouble ? " bad" : ""), href: link("sure"), key: "est" }, est),
       h("a", { href: link("functions", { find: 1 }), key: "find" }, "Find a function", h("kbd", null, "/")),
       h("a", { href: link("present"), key: "present" }, "Present"),
       h("button", { onclick: theme, key: "theme" }, dark ? "Light" : "Dark"),
@@ -206,10 +206,11 @@
       view.past && hold("at", W.clock(view.past.from) + " to " + W.clock(view.past.to), "back to now", { at: null }),
     ].filter(Boolean);
     // What is held stands in the header, or in a line of its own if there is too little room.
-    const width = document.documentElement.clientWidth, tight = held.length > 1 || width < 1160 + 7.5 * letters, tidy = held.length > 0 && !tight || width < 1280 && width >= MENU;
+    // The name of the machine is only there if everything fits into one line with it.
+    const width = document.documentElement.clientWidth, tight = held.length > 1 || width < 1160 + 7.5 * letters, tidy = held.length > 0 && !tight || width >= MENU && width < 880 + 7 * est.length + 8.3 * node.length;
     $("top").hidden = hidden;
     patch($("top"), h("div", null,
-      h("a", { class: "brand", href: L.makeHash("now", {}) }, "EcoBPF"), tidy ? null : h("span", { class: "node" }, hl ? hl.node : ""), held.length && tight ? h("i", { class: "break", key: "break" }) : null, held,
+      h("a", { class: "brand", href: L.makeHash("now", {}) }, "EcoBPF"), tidy ? null : h("span", { class: "node", title: node }, node), held.length && tight ? h("i", { class: "break", key: "break" }) : null, held,
       width < MENU ? [h("span", { class: "sp" }), h("button", { "aria-expanded": state.menu ? "true" : "false", onclick: function () { state.menu = !state.menu; draw(); }, key: "menu" }, state.menu ? "Close" : "Menu"),
         state.menu ? h("nav", { class: "menu", key: "nav" }, nav, more) : null] :
         [h("nav", { key: "nav" }, nav), h("span", { class: "sp" }), more]).kids);

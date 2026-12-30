@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: small faults of the dashboard since S47 (backlog, from S49): the Functions table, the Stacks sentence, the times on Compare, the names on What if (claimed 2026-12-30).
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: nothing.
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `web/`, `internal/export/server.go`
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: none.
 
 **Next session (Mac):** every session on the road for the Mac is built. The owner decides when to open a first real pull request to try S38, and whether the X-ray gets a page of the dashboard (mockup first). Until then: bugs, and lines from `state/backlog.md` that need no decision.
 
@@ -442,3 +442,11 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - **No X-ray** for a server that was built with a profile (PGO) which merged that place into another function. `serve` prints a warning; its pages still work.
   - The made-up server (`-mock-workload campus -xray`) has an X-ray too, for a demo without the Victus.
   - Not checked: real watts and real overhead (V35), and a server under heavy load with many different pages at once.
+- **After S35 (2026-12-30, Mac):** small faults of the dashboard, four from the backlog and the others found on the way.
+  - **From the backlog:** no page is wider than its window any more (Functions, What if). The sentence on Stacks ends before the search field. Compare takes "9:15" and refuses "99:99". On What if, the names of very thin steps no longer cover each other.
+  - **Names in the dark theme:** a name on a very thin yellow strip was black on black. Now it stands on the yellow if there is room, or else below it (`spot` in `page-now.js`, and the page of what runs outside requests).
+  - **History:** a flag's pole ran through the text of its neighbour. `levelsOf` in `flow.js` gives every flag a height where nothing crosses.
+  - **Functions:** the list "All programs" was empty, so the sentence began with a comma. `view.js` set a list's value before the list had its choices.
+  - **The header** stays in one line: a long machine name only stands there if it has room.
+  - **A wrong answer of the API, not only of the page:** for a time that is only in the saved history, `/requests` and `/xray` said that nobody asked for a page. The history holds no requests, so now they answer that nothing is known (`window.intervals` is 0).
+  - **Checked:** in a browser 266 pages (19 pages, 14 widths from 375 to 1920 px) and 320 more of What if (10 positions of the slider): no text covers another one, and no page is too wide. Looked at in both themes. New tests: names in every drawn picture, the slider at 8 positions, flags in 500 random days, and the lists. They fail with the old files.

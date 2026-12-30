@@ -175,16 +175,16 @@
           v.past ? W.clock(v.past.from) + " to " + W.clock(v.past.to) : S.pick(m.window || "10s", S.WINDOWS, function (x) { m.window = x; v.refresh(); }, "Time"), ", sorted by ", S.pick(sort, SORT, function (x) { set("sort", x)(); }, "Order"), ". " + W.count(d.rows.length, "function") + " ran."],
         find: { value: q, hint: "Find a function", said: q ? W.count(found.length, "function") + ", " + watt(F.sum(found, by("self"))) + " by themselves" : "", set: function (x) { m.q = x; v.redraw(); } },
         body: function (w) {
-          const bw = clamp(0.2 * w, 0, 420), sw = Math.round(clamp(0.19 * w, 0, 380)), K = (bw - 20) / all;
+          const bw = clamp(0.2 * w, 0, 420), sw = Math.round(clamp(0.19 * w, 0, 380)), K = (bw - 20) / all, bars = w > 1000, curves = !v.past && w > 1200;
           const head = function (key, words, cls) { return h("th", { class: cls, "aria-sort": sort === key ? "descending" : null }, h("button", { onclick: set("sort", key) }, words)); };
           return [!found.length ? null : h("table", { class: "functions" }, h("thead", null, h("tr", null, head("name", "Function"), head("program", "Program", "prog"), head("self", "Itself", "num"), head("total", "With callees", "num wide"),
-              bw > 120 && w > 1000 ? h("th", { class: "bars" }, h("i", { class: "key burn" }), "burned itself", h("i", { class: "key" }), "with callees") : null, !v.past && sw > 120 && w > 1000 ? h("th", { class: "line" }, "Last five minutes") : null)),
+              bars ? h("th", { class: "bars", style: "width:" + Math.round(bw + 16) + "px" }, h("i", { class: "key burn" }), "burned itself", h("i", { class: "key" }), "with callees") : null, curves ? h("th", { class: "line", style: "width:" + sw + "px" }, "Last five minutes") : null)),
             h("tbody", null, shown.map(function (r) {
               const on = top && r.key === top.key, line = d.lines && d.lines.get(r.key);
               return h("tr", { key: r.key }, h("td", null, h("a", { href: v.link("function", { fn: r.name, comm: r.comm, service: r.service, pid: v.route.pid }), title: r.name + (r.module ? "\n" + r.module : ""), class: on ? "hl" : "" }, W.fn(r.name)), h("small", null, W.program(r, v.oc))),
                 h("td", { class: "prog" }, W.program(r, v.oc)), h("td", { class: "num" }, W.watts(r.self), h("small", null, W.plusMinus(r.self, r.selfPm))), h("td", { class: "num wide" }, W.watts(r.total), h("small", null, W.plusMinus(r.total, r.totalPm))),
-                bw > 120 && w > 1000 ? h("td", { class: "bars" }, spark(bw, [["f-p3", box(0, r.total * K)], ["f-burn", box(0, r.self * K)]], 14)) : null,
-                sw > 120 && w > 1000 ? h("td", { class: "line" }, line ? spark(sw, [[on ? "f-mark" : "f-p3", shape(line, sw)]], 24) : null) : null);
+                bars ? h("td", { class: "bars" }, spark(bw, [["f-p3", box(0, r.total * K)], ["f-burn", box(0, r.self * K)]], 14)) : null,
+                curves ? h("td", { class: "line" }, line ? spark(sw, [[on ? "f-mark" : "f-p3", shape(line, sw)]], 24) : null) : null);
             }))),
           found.length > shown.length ? h("p", { class: "more" }, h("button", { onclick: function () { m.all = true; v.redraw(); } }, "Show all " + found.length)) : null,
           found.length ? null : h("p", { class: "note" }, q ? "No function has “" + q + "” in its name." : "Nothing of this ran in the time you chose.")];

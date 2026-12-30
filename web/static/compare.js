@@ -37,7 +37,7 @@
 
   // lastTime is the last moment at which the clock showed "15:48" or "15:48:10".
   function lastTime(text, now) {
-    const m = /^(\d\d):(\d\d)(?::(\d\d))?/.exec(text);
+    const m = /^\s*([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?\s*$/.exec(text);
     if (!m) return null;
     const d = new Date(now);
     d.setHours(+m[1], +m[2], +(m[3] || 0), 0);

@@ -4,7 +4,7 @@
 // height everywhere on a page, and yellow is what the headline talks about.
 (function (root) {
   "use strict";
-  const F = root.EcoFlow, W = root.EcoWords, h = root.EcoView.h, Picture = root.EcoDraw.Picture;
+  const F = root.EcoFlow, W = root.EcoWords, h = root.EcoView.h, Picture = root.EcoDraw.Picture, widthOf = root.EcoDraw.widthOf;
   const pages = root.EcoPages = root.EcoPages || {};
   const clamp = function (x, a, b) { return Math.max(a, Math.min(b, x)); };
 
@@ -115,13 +115,22 @@
     P.band(g.x0, y, g.col, flow.idle * K, "p3", { name: "Idle", value: W.watts(flow.idle), note: "What this processor uses when nothing runs", href: v.link("sure"), title: "Idle: known from ecobpf calibrate or -idle-watts", key: "idle" });
     if (!s) return { right: g.x0 + g.col, low: g.top };
 
+    // The first piece of every column is what the subject flows through, so its top is yellow.
+    // spot is the place for its name: in the yellow if there is room, else in what is below that,
+    // else under the piece. The program has the next one there, so its name goes above.
+    const spot = function (x, c) {
+      const yellow = mainH - saved, rest = x === d.main ? 0 : x.w * K - mainH;
+      if (rest >= 18 && (cut || yellow < 18)) return { from: mainH, height: rest };
+      if (yellow >= 18) return { from: saved, height: yellow, ink: "onmark" };
+      return c ? { from: mainH, height: 19 } : { from: -25, height: 20 };
+    };
+    const main = function (x, c, more) {
+      const at = spot(x, c);
+      P.label(X(c), g.top + at.from, g.col, at.height, about(x, Object.assign({ on: true, key: "m" + c, value: W.watts(x.w - d.main.w * cut), ink: at.ink }, more)));
+    };
+
     // The chosen program, and column by column what it is made of. A piece that is too low for
     // a text gets it below.
-    const main = function (x, c, at, more) {
-      const top = at + saved, height = x.w * K - saved, o = about(x, Object.assign({ on: true, key: "m" + c, value: W.watts(x.w - d.main.w * cut) }, more));
-      if (cut) P.label(X(c), x === d.main ? top : at + mainH, g.col, x === d.main ? Math.max(20, height) : Math.max(18, x.w * K - mainH), o);
-      else P.label(X(c), top, g.col, Math.max(15, height), Object.assign({ ink: "onmark" }, o));
-    };
     P.rect(g.x0, g.top + saved, g.col, s.program.w * K - saved, "p2");
     s.way.forEach(function (column, i) {
       const c = i + 1, parent = i ? s.way[i - 1][0] : s.program, items = [column[0]].concat(F.group(column.slice(1), Math.max(0.04 * parent.w, 3 / K)));
@@ -131,8 +140,9 @@
         P.ribbon(X(c) - g.rib, from + off, X(c), to + off, height - off, j ? "p1" : "p2");
         if (j) P.rect(X(c), to, g.col, height, "p1").label(X(c), thin ? to + height : to, g.col, thin ? 17 : height, about(x, { key: "c" + c + x.kind + x.name }));
         else if (cut || x !== d.main) P.rect(X(c), to + off, g.col, height - off, "p2");
+        const name = j ? null : spot(x, c);
         from += height;
-        to += (thin ? height + 17 : height) + (thin ? 4 : g.gap);
+        to += Math.max(thin ? height + 21 : height + g.gap, name ? name.from + name.height + 4 : 0);
       });
       low = Math.max(low === g.bottom ? 0 : low, to);
     });
@@ -141,8 +151,8 @@
     const end = X(s.way.length) + g.col;
     P.rect(g.x0, g.top + saved, end - g.x0, mainH - saved, "mark");
     const service = s.program.service && s.program.service !== W.program(s.program, oc) ? s.program.service : "";
-    main(s.program, 0, g.top, { note: cut ? "" : service, href: v.link("functions", { comm: s.program.comm, service: s.program.service }) });
-    s.way.forEach(function (column, i) { main(column[0], i + 1, g.top, { note: !cut && column[0].kind === "request" ? W.fn(column[0].name) : "" }); });
+    main(s.program, 0, { note: cut ? "" : service, href: v.link("functions", { comm: s.program.comm, service: s.program.service }) });
+    s.way.forEach(function (column, i) { main(column[0], i + 1, { note: !cut && column[0].kind === "request" ? W.fn(column[0].name) : "" }); });
     if (!cut) low = Math.max(low, burned(P, d.main, end, v, s.program, g, flow.total));
     return { right: end, low: low };
   }
@@ -337,7 +347,7 @@
         const past = minutes(P, d, 0, g.x0, function (x) { return g.bottom - x * g.K; }, 16, v.past ? 3600000 : v.long), at = stream(P, d, v, g, cut);
         frame(P, Object.assign({}, past, { line: past.line.slice() }), g, d, v, g.x0);
         P.line([[g.x0, g.top], [w, g.top]], { dash: "4 4", w: 1.25 }).line([[g.x0, g.top + saved], [w, g.top + saved]], { w: 1.75 });
-        P.text(w - 32, saved > 150 ? g.top + saved - 26 : g.top + saved + 8, watt(d.flow.total - less) + " predicted", { right: true, cls: "ink strong" });
+        if (cut) P.text(w - 32, saved > 150 ? g.top + saved - 26 : g.top + saved + 8, watt(d.flow.total - less) + " predicted", { right: true, cls: "ink strong" });
         if (!small) { // the result stands in the gap
           const size = clamp(0.62 * (saved - 8), 18, 64), one = say(size);
           one.attrs.class += saved < 120 ? " short" : "";
@@ -403,16 +413,18 @@
         const past = minutes(P, small, 0, x0, function (x) { return bottom - x * K; }, 16, v.past ? 3600000 : v.long);
         const x1 = x0 + col + rib, x2 = x1 + col + rib, oh = out.w * K, rest = p.w - out.w, gap = 30;
         P.rect(x0, top + oh, col, rest * K, "p2").rect(x0, top, x1 + col - x0, oh, "mark");
-        P.label(x0, top, col, Math.max(oh, 50), { name: name, value: W.watts(p.w), on: true, ink: "onmark", key: "p", href: v.link("now", { comm: p.comm, service: p.service }) });
-        P.label(x1, top, col, Math.max(20, oh), { name: "Outside requests", value: W.watts(out.w), on: true, ink: "onmark", key: "o" });
+        const thin = oh < 20, at = thin ? top + oh : top, ink = thin ? "" : "onmark"; // the names stand on the yellow, or below it
+        P.label(x0, at, col, thin ? Math.max(20, rest * K) : oh, { name: name, value: W.watts(p.w), on: true, ink: ink, key: "p", href: v.link("now", { comm: p.comm, service: p.service }) });
+        P.label(x1, at, col, thin ? 20 : oh, { name: "Outside requests", value: W.watts(out.w), on: true, ink: ink, key: "o" });
         P.ribbon(x0 + col, top + oh, x1, top + oh + gap, rest * K, "p1", Math.max(4, rest * K - gap)).band(x1, top + oh + gap, col, Math.max(4, rest * K - gap), "p1", { name: "Answering requests", value: W.watts(rest), key: "r", href: v.link("now", { comm: p.comm, service: p.service }) });
         let from = top, to = top;
+        const room = w - x2 - 70, linesOf = function (text, size, bold, room) { return Math.ceil(1.1 * widthOf(text, size, bold) / room); };
         items.forEach(function (x) {
-          const height = x.w * K, why = outsideWords(x);
+          const height = x.w * K, why = outsideWords(x), high = 21 * linesOf(W.step(x, v.oc), 16, true, room - 40) + 21 * linesOf(why, 17, false, room); // of its text
           P.ribbon(x1 + col, from, x2, to, height, "mark").rect(x2, to, 24, height, "burn");
           P.texts.push(h(link(x) ? "a" : "div", { class: "why", key: x.kind + x.name, href: link(x), title: x.name, style: "left:" + (x2 + 38) + "px;top:" + Math.round(to + height / 2 - 11) + "px" }, h("b", null, W.step(x, v.oc)), h("i", null, W.watts(x.w)), h("small", null, why)));
           from += height;
-          to += Math.max(height + 44, 66);
+          to += Math.max(height + 44, height / 2 + high, 66);
         });
         P.line(past.line.concat([[x1 + col, top]]), { w: 1.75 }).line([[x0, top - 26], [x0, bottom]], { w: 1.75 });
         P.text(32, bottom + 10, past.from ? W.clock(past.from) : "").text(x0 + 12, bottom + 10, "Now", { cls: "ink" });

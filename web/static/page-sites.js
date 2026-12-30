@@ -161,7 +161,7 @@
   function table(d, v, w) {
     const m = v.memory, sort = m.sort || "w", text = sort === "name" || sort === "site", down = text ? !!m.up : !m.up;
     const all = L.sortRows(E.pagesOf(d.sites, v.route.site), sort, down, function (p) { return p.site + p.key; }), shown = m.all ? all : all.slice(0, 40);
-    const bars = w > 1000 ? clamp(0.24 * w, 0, 420) : 0, K = (bars - 20) / all.reduce(function (a, p) { return Math.max(a, p.w); }, 0.01);
+    const bars = w > 1200 ? clamp(0.24 * w, 0, 420) : 0, K = (bars - 20) / all.reduce(function (a, p) { return Math.max(a, p.w); }, 0.01);
     const bar = function (x, colour) { return bars ? h("td", { class: "bars" }, h("svg", { width: bars, height: 14, "aria-hidden": "true" }, h("path", { class: "f-" + colour, d: "M0 0h" + clamp(x * K, 0.5, bars).toFixed(1) + "v14H0z" }))) : null; };
     const head = function (key, name, cls) {
       return h("th", { class: cls, "aria-sort": sort === key ? (down ? "descending" : "ascending") : null }, h("button", { onclick: function () { m.up = sort === key && !m.up; m.sort = key; v.redraw(); } }, name));
@@ -169,7 +169,7 @@
     const rest = function (name, program, x) { // what belongs to no page of the list
       return x > 0.004 ? h("tr", { key: name + program.comm, class: "rest" }, h("td", null, name, h("small", null, "in " + W.program(program, v.oc))), h("td", { class: "prog" }, "in " + W.program(program, v.oc)), h("td", { class: "num" }), h("td", { class: "num wide" }), h("td", { class: "num" }, W.watts(x), h("small")), bar(x, "p1")) : null;
     };
-    return [h("table", { class: "functions sites" }, h("thead", null, h("tr", null, head("name", "Page"), head("site", "Site", "prog"), head("each", "One request", "num"), head("rate", "Requests a second", "num wide"), head("w", "Watts", "num"), bars ? h("th", { class: "bars" }) : null)),
+    return [h("table", { class: "functions sites" }, h("thead", null, h("tr", null, head("name", "Page"), head("site", "Site", "prog"), head("each", "One request", "num"), head("rate", "Requests a second", "num wide"), head("w", "Watts", "num"), bars ? h("th", { class: "bars", style: "width:" + Math.round(bars + 16) + "px" }) : null)),
       h("tbody", null, shown.map(function (p) {
         return h("tr", { key: p.site + p.key }, h("td", null, h("a", { class: p === d.page ? "hl" : "", title: p.site + "\n" + p.name, href: v.link("sites", { site: v.route.site, of: v.route.site ? null : p.site, path: p.key, kind: "list" }) }, p.name), h("small", null, p.site)), h("td", { class: "prog" }, p.site),
           h("td", { class: "num" }, p.each ? E.joules(p.each) : "–"), h("td", { class: "num wide" }, E.often(p.rate)), h("td", { class: "num" }, W.watts(p.w), h("small", null, W.plusMinus(p.w, p.pm))), bar(p.w, p === d.page ? "mark" : "p3"));

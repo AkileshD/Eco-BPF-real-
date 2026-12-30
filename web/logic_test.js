@@ -292,6 +292,23 @@ test("a day", () => {
   assert.deepEqual([day.package_j, day.seconds, day.programs[0].energy_j], [20, 2, 3]);
 });
 
+test("flags never cross", () => {
+  let seed = 11;
+  const chance = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 500; i++) {
+    const flags = Array.from({ length: 1 + Math.floor(9 * chance()) }, () => { const x = 1200 * chance(), w = 60 + 120 * chance(); return x + w > 1190 ? { x: x, a: x - w, b: x + 7 } : { x: x, a: x - 7, b: x + w }; });
+    const chosen = flags[Math.floor(flags.length * chance())], levels = F.levelsOf(flags, 4, chosen), where = "case " + i + ": ";
+    assert.ok(levels[flags.indexOf(chosen)] >= 0, where + "the chosen one has no place");
+    flags.forEach((f, j) => flags.forEach((g, k) => {
+      if (j === k || levels[j] < 0 || levels[k] < 0) return;
+      if (levels[j] === levels[k]) assert.ok(f.b < g.a || f.a > g.b, where + "two texts cover each other");
+      if (levels[j] > levels[k]) assert.ok(f.x < g.a || f.x > g.b, where + "a pole goes through a text");
+    }));
+  }
+  assert.deepEqual(F.levelsOf([{ x: 10, a: 3, b: 90 }, { x: 60, a: 53, b: 150 }, { x: 300, a: 293, b: 400 }], 4), [1, 0, 0], "the left one is higher");
+  assert.deepEqual(F.levelsOf([], 4), []);
+});
+
 test("the headline", () => {
   const f = F.read(answer()), oc = campus(naive), say = (flow, s, o) => W.now(flow, s, Object.assign({ oc: oc }, o));
   assert.equal(say(f, F.subject(f.programs)).title, "search.rank uses about 5.7 of 15.6 watts");
@@ -316,7 +333,8 @@ test("which two times", () => {
   const now = new Date(2026, 11, 26, 9, 30).getTime();
   assert.equal(C.lastTime("09:15:20", now), new Date(2026, 11, 26, 9, 15, 20).getTime());
   assert.equal(C.lastTime("23:00", now), new Date(2026, 11, 25, 23, 0).getTime());
-  assert.equal(C.lastTime("soon", now), null);
+  assert.equal(C.lastTime(" 9:15 ", now), new Date(2026, 11, 26, 9, 15).getTime());
+  for (const no of ["soon", "99:99", "24:00", "12:60", "12:30:61", "9:5", "12:3045", ""]) assert.equal(C.lastTime(no, now), null, no + " is no time");
 });
 
 test("a race", () => {
@@ -492,6 +510,22 @@ test("patch changes only what differs", () => {
   document.activeElement = field;
   patch(box, [h("input", { value: "y" }), h("b", null, 6)]);
   assert.deepEqual([box.kids[0], field.value, field.attrs, box.text], [field, "x", {}, " 6"], "what somebody is typing stays");
+  // A list picks its value among its choices, as a browser does it.
+  class Select extends Node {
+    get options() { return this.kids.map((o) => ({ value: o.attrs.value === undefined ? o.kids.map((t) => t.data).join("") : o.attrs.value })); }
+    get value() { return this.at === undefined ? (this.options[0] || { value: "" }).value : (this.options[this.at] || { value: "" }).value; }
+    set value(v) { this.at = this.options.findIndex((o) => o.value === v); }
+  }
+  class Option extends Node {
+    get value() { return this.attrs.value === undefined ? this.kids.map((t) => t.data).join("") : this.attrs.value; }
+    set value(v) { this.attrs.value = v; }
+  }
+  document.createElement = (n) => (n === "select" ? new Select(1, n) : n === "option" ? new Option(1, n) : new Node(1, n));
+  const choice = (value) => [h("select", { value: value }, h("option", { value: "" }, "All"), h("option", { value: "a" }, "Only a"))];
+  for (const value of ["", "", "a", ""]) {
+    patch(box, choice(value));
+    assert.equal(box.kids[0].options[box.kids[0].at || 0].value, value, "a list shows the choice " + JSON.stringify(value));
+  }
   delete globalThis.document;
 });
 

@@ -27,7 +27,7 @@
           events.length ? h("table", null, h("tbody", null, events.map(function (e) {
             return h("tr", { key: e.key, class: e === chosen ? "sel" : "", onclick: function () { m.chosen = e.key; v.redraw(); } },
               h("td", null, W.clock(e.from)), h("td", null, h("button", { "aria-pressed": e === chosen ? "true" : "false" }, W.program(e, v.oc))), h("td", { class: "what" }, (e.name ? W.fn(e.name) : "no name") + ", " + W.span(e.minutes * 60000)),
-              h("td", { class: "num" }, watt(e.watts)), h("td", { class: "say" }, e.isNew ? "New here" : watt(e.more) + (v.phone ? " more" : " more than usual")));
+              h("td", { class: "num" }, watt(e.watts)), h("td", { class: "say" }, e.isNew ? "New here" : [watt(e.more) + " more", h("span", null, " than usual")]));
           }))) : h("p", { class: "note" }, "No minute stood out."), chosen ? details(d, v, chosen, now) : null)];
       } };
     },
@@ -68,16 +68,15 @@
     P.line(row(c.package_w), { w: 1.25 });
 
     // Flags, from left to right. Each one stands on the lowest level where there is room.
-    const ends = [];
-    flags.slice().sort(function (a, b) { return a.from - b.from; }).forEach(function (e) {
-      const text = W.clock(e.from) + " " + W.program(e, v.oc), wide = 7.2 * text.length + 20, at = x((e.from + Math.min(e.to, t1)) / 2), left = at + wide > w - 8, start = left ? at - wide : at;
-      let level = ends.findIndex(function (end) { return end < start; });
-      if (level < 0) level = ends.length;
-      ends[level] = left ? at + 4 : at + wide;
-      const y = room - 34 - 27 * level, i = Math.max(0, times.findIndex(function (t) { return t >= (e.from + e.to) / 2; })), top = Y(max(c.package_w.slice(Math.max(0, i - 2), i + 3)));
-      if (y < 0) return;
-      P.line([[at, y + 21], [at, Math.max(y + 21, top - 5)]]);
-      P.text(at, y, text, { right: left, cls: "flag " + (e === chosen ? "on" : ""), href: v.hash || "#history", onclick: function (ev) { ev.preventDefault(); v.memory.chosen = e.key; v.redraw(); } });
+    const marks = flags.slice().sort(function (a, b) { return a.from - b.from; }).map(function (e) {
+      const text = W.clock(e.from) + " " + W.program(e, v.oc), wide = 7.2 * text.length + 20, at = x((e.from + Math.min(e.to, t1)) / 2), left = at + wide > w - 8;
+      return { e: e, text: text, left: left, x: at, a: left ? at - wide : at - 7, b: left ? at + 7 : at + wide };
+    });
+    F.levelsOf(marks, Math.min(4, flags.length), marks.find(function (m) { return m.e === chosen; })).forEach(function (level, j) {
+      if (level < 0) return;
+      const m = marks[j], e = m.e, y = room - 34 - 27 * level, i = Math.max(0, times.findIndex(function (t) { return t >= (e.from + e.to) / 2; })), top = Y(max(c.package_w.slice(Math.max(0, i - 2), i + 3)));
+      P.line([[m.x, y + 21], [m.x, Math.max(y + 21, top - 5)]]);
+      P.text(m.x, y, m.text, { right: m.left, cls: "flag " + (e === chosen ? "on" : ""), href: v.hash || "#history", onclick: function (ev) { ev.preventDefault(); v.memory.chosen = e.key; v.redraw(); } });
     });
 
     // The hours, or the days if it is longer than two.

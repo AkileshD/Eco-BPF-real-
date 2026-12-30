@@ -407,6 +407,31 @@
 
   const highest = function (events) { return events.reduce(function (a, b) { return !a || b.more > a.more ? b : a; }, null); };
 
+  // levelsOf finds a height for each flag of a picture: 0 is the lowest, high the highest, -1 is
+  // no place. A flag has its pole at x and its text from a to b. No text covers another one, and
+  // no pole goes through a text. The chosen flag gets a place even if others lose theirs.
+  function levelsOf(flags, high, chosen) {
+    const place = function (order) {
+      const levels = new Map();
+      for (const f of order) {
+        const free = function (level) {
+          return Array.from(levels).every(function (one) {
+            const g = one[0], l = one[1];
+            return l < 0 || (l === level ? f.b < g.a || f.a > g.b : l < level ? f.x < g.a || f.x > g.b : g.x < f.a || g.x > f.b);
+          });
+        };
+        let level = 0;
+        while (level <= high && !free(level)) level++;
+        if (!levels.has(f)) levels.set(f, level > high ? -1 : level);
+      }
+      return levels;
+    };
+    const order = flags.slice().sort(function (f, g) { return g.x - f.x; }); // most texts stand to the right of their pole
+    let levels = place(order);
+    if (chosen && levels.get(chosen) < 0) levels = place([chosen].concat(order));
+    return flags.map(function (f) { return levels.get(f); });
+  }
+
   // programsOf makes an answer like that of /programs from the intervals in the agent's
   // memory, for an agent that saves no history.
   function programsOf(intervals) {
@@ -424,7 +449,7 @@
       curve: { times: times, idle_w: intervals.map(function (iv) { return iv.idle_j / (iv.interval_ms / 1000); }) } };
   }
 
-  const F = { eventsOf, highest, programsOf, sum, both, byChance, secondsOf, steady, read, settle, pieces, leaves, group, to, subject, callsOf, calls, stackBoxes, smooth, into, change, started, parts, compare };
+  const F = { eventsOf, highest, levelsOf, programsOf, sum, both, byChance, secondsOf, steady, read, settle, pieces, leaves, group, to, subject, callsOf, calls, stackBoxes, smooth, into, change, started, parts, compare };
   if (typeof module !== "undefined" && module.exports) module.exports = F;
   else root.EcoFlow = F;
 })(typeof window !== "undefined" ? window : globalThis);

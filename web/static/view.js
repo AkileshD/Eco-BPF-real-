@@ -30,10 +30,12 @@
     }
     const old = node.ecoAttrs || {}, now = want.attrs;
     for (const name in old) if (!(name in now)) set(node, name, null);
-    // Somebody can change the value of a field, so it is always compared with the field itself.
-    for (const name in now) if (old[name] !== now[name] || name === "value") set(node, name, now[name]);
+    for (const name in now) if (old[name] !== now[name] && name !== "value") set(node, name, now[name]);
     node.ecoAttrs = now;
     patch(node, want.kids);
+    // Somebody can change the value of a field, so it is always compared with the field itself.
+    // It comes last, because a list needs its choices before one of them can be its value.
+    if ("value" in now) set(node, "value", now.value);
   }
 
   function set(node, name, value) {
