@@ -349,6 +349,56 @@ func TestAttendance(t *testing.T) {
 	}
 }
 
+// A page of another site can't change anything with the cookie of somebody who is signed in, or
+// sign them in as somebody else. "Same site" isn't enough: that is any port of this computer.
+func TestOtherSites(t *testing.T) {
+	ts, db := newTestServer(t)
+	st := newClient(t, ts)
+	st.login(store.StudentUser(3), store.StudentPassword)
+	var course int
+	db.QueryRow(`SELECT course_id FROM enrollments e JOIN students s ON s.id = e.student_id JOIN users u ON u.id = s.user_id
+		WHERE u.username = ? ORDER BY course_id LIMIT 1`, store.StudentUser(3)).Scan(&course)
+	ask := func(method, path string, form url.Values, header, value string) (int, string) {
+		req, _ := http.NewRequest(method, st.base+path, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if header != "" {
+			req.Header.Set(header, value)
+		}
+		resp, err := st.c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(body)
+	}
+	checkIn := url.Values{"course": {fmt.Sprint(course)}}
+	for _, from := range [][2]string{{"Sec-Fetch-Site", "cross-site"}, {"Sec-Fetch-Site", "same-site"}, {"Origin", "https://evil.example"}, {"Origin", "null"}} {
+		for path, form := range map[string]url.Values{
+			"/attendance/checkin": checkIn,
+			"/login":              {"username": {store.StudentUser(4)}, "password": {store.StudentPassword}},
+			"/logout":             nil,
+		} {
+			if code, body := ask("POST", path, form, from[0], from[1]); code != http.StatusForbidden || !strings.Contains(body, "another site") {
+				t.Errorf("%s: %s, POST %s: %d", from[0], from[1], path, code)
+			}
+		}
+		if code, _ := ask("GET", "/attendance", nil, from[0], from[1]); code != http.StatusOK {
+			t.Errorf("%s: %s, a link to a page: %d", from[0], from[1], code)
+		}
+	}
+	marked := 0
+	db.QueryRow(`SELECT count(*) FROM attendance WHERE date = ? AND present = 1 AND course_id = ?`, today.Format(time.DateOnly), course).Scan(&marked)
+	if _, body := ask("GET", "/attendance", nil, "", ""); marked != 0 || !strings.Contains(body, "My Attendance") {
+		t.Errorf("refused requests marked %d students, or signed the student out", marked)
+	}
+	for _, from := range [][2]string{{"Sec-Fetch-Site", "same-origin"}, {"Origin", ts.URL}, {"", ""}} {
+		if code, _ := ask("POST", "/attendance/checkin", checkIn, from[0], from[1]); code != http.StatusSeeOther {
+			t.Errorf("%q %q: the check-in of this site's own page: %d", from[0], from[1], code)
+		}
+	}
+}
+
 // Feature 4: reports with charts.
 func TestReports(t *testing.T) {
 	ts, _ := newTestServer(t)

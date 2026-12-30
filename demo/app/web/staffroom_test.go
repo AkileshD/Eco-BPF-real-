@@ -149,8 +149,10 @@ func TestStaffRoomPostGuards(t *testing.T) {
 	if code, _, _ := c.post("/staff-room/api/variant", url.Values{"slot": {"search"}, "variant": {"cached"}}); code != http.StatusUnsupportedMediaType {
 		t.Errorf("form post: %d", code)
 	}
-	if code, msg := c.sendJSON("/staff-room/api/variant", swap, http.Header{"Origin": {"https://evil.example"}}); code != http.StatusForbidden || !strings.Contains(msg, "another site") {
-		t.Errorf("cross-site: %d %q", code, msg)
+	for _, from := range []http.Header{{"Origin": {"https://evil.example"}}, {"Sec-Fetch-Site": {"same-site"}}} {
+		if code, msg := c.sendJSON("/staff-room/api/variant", swap, from); code != http.StatusForbidden || !strings.Contains(msg, "another site") {
+			t.Errorf("%v: %d %q", from, code, msg)
+		}
 	}
 	if code, msg := c.postJSON("/staff-room/api/variant", map[string]string{"slot": "search", "variant": "cached", "x": "1"}); code != http.StatusBadRequest || !strings.Contains(msg, "unknown field") {
 		t.Errorf("unknown field: %d %q", code, msg)

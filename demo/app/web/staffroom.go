@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -190,19 +189,12 @@ func (s *Server) staffGet(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// staffPost wraps a change. Besides the admin session it needs a JSON body and, when
-// the browser sends an Origin, this site's own: a form on another site cannot send
-// either, so it cannot drive the Staff Room with the admin's cookie.
+// staffPost wraps a change. Besides the admin session it needs a JSON body, which no form can
+// send.
 func (s *Server) staffPost(h func(r *http.Request) (string, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.adminAPI(w, r) {
 			return
-		}
-		if o := r.Header.Get("Origin"); o != "" {
-			if u, err := url.Parse(o); err != nil || u.Host != r.Host {
-				writeJSON(w, http.StatusForbidden, map[string]string{"error": "Request from another site refused."})
-				return
-			}
 		}
 		if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 			writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Send JSON."})

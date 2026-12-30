@@ -73,8 +73,9 @@ type Server struct {
 	reseeding atomic.Bool
 	gate      sync.RWMutex
 
-	staff staffRoom
-	swaps swapLog // variant swaps, for the status endpoint
+	origins http.CrossOriginProtection
+	staff   staffRoom
+	swaps   swapLog // variant swaps, for the status endpoint
 }
 
 const sessionCookie = "oncampus_session"
@@ -161,7 +162,23 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusNotFound, "There is no page at "+r.URL.Path+". It may have moved, or the link is wrong.")
 	})
-	return s.gated(mux)
+	return s.sameSite(s.gated(mux))
+}
+
+// sameSite refuses every change that a page of another site asks for. The browser would send
+// it with the cookie of whoever is signed in here. Reading is fine: another site can link to a
+// page, but it never sees the answer.
+func (s *Server) sameSite(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch err := s.origins.Check(r); {
+		case err == nil:
+			h.ServeHTTP(w, r)
+		case strings.HasPrefix(r.URL.Path, "/staff-room/api/"):
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "Request from another site refused."})
+		default:
+			s.fail(w, r, http.StatusForbidden, "This request came from a page of another site, so nothing was changed.")
+		}
+	})
 }
 
 // gated answers 503 while a reseed runs, and otherwise holds the gate for reading
