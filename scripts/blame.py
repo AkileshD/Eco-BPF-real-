@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Energy git blame (S37): which commit made On Campus use more energy?
+"""Energy git blame (S37): which commit made a server use more energy?
 
   make build loadgen
   sudo bin/ecobpf serve                  # in another terminal, or the installed service
@@ -12,6 +12,11 @@ compares it with the version before (`ecobpf compare`). A commit is blamed if fu
 clearly use more with it: more in each of its runs than in any run of the version before,
 and together at least 5% of what a request costs. All energy is an ESTIMATE.
 
+For another server, say how to build it, how to start it, and what sends it requests:
+
+  scripts/blame.py -repo ~/shop -rate 40 -build 'go build -o "$PROGRAM" ./cmd/shop' \
+    -start '"$PROGRAM" -listen 127.0.0.1:$PORT' -load 'hey -z 1h -c 4 -q 10 http://127.0.0.1:$PORT/' v1.4..v1.5
+
 Nothing here needs root. The agent does, and it runs on its own.
 """
 import argparse
@@ -20,6 +25,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import statistics
@@ -31,7 +37,13 @@ import urllib.request
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ECOBPF, LOADGEN = REPO + "/bin/ecobpf", REPO + "/bin/loadgen"
-APP = "blame-oncampus"  # its name while it runs, so that another On Campus doesn't count
+# What the shell runs for each version. $PROGRAM is the file that BUILD makes, $PORT where the
+# server has to listen, $DATA an empty folder for it, and $RATE and $MIX are the options.
+# -trimpath: the same code gives the same program, wherever it was built.
+BUILD = 'go build -trimpath -buildvcs=false -o "$PROGRAM" ./demo/app'
+START = '"$PROGRAM" -addr 127.0.0.1:$PORT -db "$DATA/oncampus.db"'
+LOAD = '"$REPO/bin/loadgen" -url http://127.0.0.1:$PORT -mix "$MIX" -rate $RATE -users 8 -seed 1 -duration 0 -every 0'
+NAME = "blame-server"  # its name while it runs, so that the one you have running doesn't count
 SETTLE = 3  # seconds of load before a recording starts
 NOISE = 0.01  # a function that changed by less than this share of the total is left out
 ENOUGH = 4  # runs of each version. With 5, "all above all others" happens by chance once in 252 times, with 3 once in 20
@@ -61,17 +73,47 @@ def commits(repo, span):
     return [say(c) for c in [listed[0] + "^"] + listed]
 
 
-def build(repo, commit, folder):
-    """Builds On Campus as it was at a commit. Returns the program, or None if it doesn't build."""
-    program = os.path.join(folder, commit, APP)
-    with tempfile.TemporaryDirectory(dir=folder) as src:
-        subprocess.run(["tar", "-x", "-C", src], input=git(repo, "archive", commit), check=True)
-        # -trimpath: the same code gives the same program, wherever it was built.
-        p = subprocess.run(["go", "build", "-trimpath", "-buildvcs=false", "-o", program, "./demo/app"], cwd=src,
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    if p.returncode:
-        print("  %s does not build: %s" % (commit, p.stdout.decode().strip()[-300:]), file=sys.stderr)
-        return None
+def shell(command, out, cwd=None, **names):
+    """Starts a command with these variables. It gets a group of its own, so that stop() ends all that it started."""
+    return subprocess.Popen(["sh", "-c", command], cwd=cwd, env=dict(os.environ, REPO=REPO, **names),
+                            stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
+
+
+def stop(p, how=signal.SIGKILL):
+    """Ends a command and everything that it started."""
+    for sig in (how, signal.SIGKILL):
+        try:
+            os.killpg(p.pid, sig)
+        except OSError:
+            pass  # all of it has ended
+        try:
+            p.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def end_of(out):
+    """The last words of a command, for a message."""
+    out.seek(0)
+    return out.read().strip()[-300:] or "it said nothing"
+
+
+def build(repo, commit, folder, command=BUILD):
+    """Builds the server as it was at a commit. Returns the program, or None if it doesn't build."""
+    program, src = os.path.join(folder, commit, NAME), os.path.join(folder, "source")
+    os.makedirs(os.path.dirname(program), exist_ok=True)
+    os.mkdir(src)  # the same path for every commit, because many programs have it in them
+    subprocess.run(["tar", "-x", "-C", src], input=git(repo, "archive", commit), check=True)
+    with tempfile.TemporaryFile("w+", errors="replace") as out:
+        p = shell(command, out, cwd=src, PROGRAM=program)
+        try:
+            p.wait()
+        finally:
+            stop(p)
+        shutil.rmtree(src)
+        if p.returncode or not os.access(program, os.X_OK):
+            print("  %s does not build: %s" % (commit, end_of(out)), file=sys.stderr)
+            return None
     return program
 
 
@@ -85,47 +127,56 @@ def free_port():
 
 def run(program, load, agent, file):
     """Starts a version, gives it load and records it to a file. Returns its requests per second."""
-    address = "127.0.0.1:%d" % free_port()
-    with tempfile.TemporaryDirectory() as data, open(data + "/log", "w+") as log:
-        app = subprocess.Popen([program, "-addr", address, "-db", data + "/oncampus.db"], stdout=log, stderr=log)
+    port = free_port()
+    with tempfile.TemporaryDirectory() as data, tempfile.TemporaryFile("w+", errors="replace") as log, tempfile.TemporaryFile("w+", errors="replace") as said:
+        names = dict(PROGRAM=program, PORT=str(port), DATA=data, RATE="%g" % load["rate"], MIX=load["mix"])
+        server = shell(load.get("start", START), log, **names)
         try:
-            for _ in range(300):  # it fills its database first
+            for _ in range(600):  # On Campus fills its database first
                 try:
-                    urllib.request.urlopen("http://%s/login" % address, timeout=30).close()
+                    socket.create_connection(("127.0.0.1", port), timeout=1).close()
                     break
                 except OSError:
                     time.sleep(0.1)
-                if app.poll() is not None:
-                    log.seek(0)
-                    raise Stop("On Campus did not start: " + log.read()[-300:])
+                if server.poll() is not None:
+                    raise Stop("the server did not start: " + end_of(log))
             else:
-                raise Stop("On Campus did not answer within 30 s")
+                raise Stop("nothing listens on port %d ($PORT) after a minute: %s" % (port, end_of(log)))
             # The same seed and rate: every version gets the same requests in the same order.
-            users = subprocess.Popen([LOADGEN, "-url", "http://" + address, "-mix", load["mix"], "-rate", str(load["rate"]),
-                                      "-users", "8", "-seed", "1", "-duration", "0", "-every", "0"],
-                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            users = shell(load.get("load", LOAD), said, **names)
             try:
                 time.sleep(SETTLE)
                 p = subprocess.run([ECOBPF, "record", "-agent", agent, "-for", "%ds" % load["seconds"], file],
                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                for name, x, out in ("server", server, log), ("load", users, said):
+                    if x.poll() is not None:
+                        raise Stop("the %s ended before the recording did: %s" % (name, end_of(out)))
             finally:
-                users.send_signal(signal.SIGINT)
-                said = users.communicate()[0].decode()
+                stop(users, signal.SIGINT)
             if p.returncode:
                 raise Stop(p.stderr.decode().strip())
         finally:
-            app.kill()
-            app.wait()
-    m = re.search(r"\(([\d.]+) req/s\), (\d+) errors", said)
-    if not m or m.group(2) != "0":
+            stop(server)
+        said.seek(0)
+        return rate_of(said.read(), load["rate"])
+
+
+def rate_of(said, wanted):
+    """The requests per second that a load had, as loadgen, hey, wrk and ab say it at their end. wanted if it says nothing."""
+    errors = re.findall(r", (\d+) errors", said)
+    if errors and errors[-1] != "0":
         raise Stop("the load had errors: " + said.strip()[-300:])
-    if float(m.group(1)) < 0.9 * load["rate"]:
-        raise Stop("On Campus answered %s of %g requests per second. Use a lower -rate" % (m.group(1), load["rate"]))
-    return float(m.group(1))
+    rates = re.findall(r"([\d.]+) req/s|Requests(?:/sec| per second):\s*([\d.]+)", said)
+    if not rates:
+        return wanted
+    rate = float("".join(rates[-1]))
+    if rate < 0.9 * wanted:
+        raise Stop("the server answered %g of %g requests per second. Use a lower -rate" % (rate, wanted))
+    return rate
 
 
 def compare(before, after, rates):
-    p = subprocess.run([ECOBPF, "compare", "-json", "-comm", APP, "-rps", "%g,%g" % rates, before, after],
+    p = subprocess.run([ECOBPF, "compare", "-json", "-comm", NAME, "-rps", "%g,%g" % rates, before, after],
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if p.returncode:
         raise Stop(p.stderr.decode().strip())
@@ -139,13 +190,13 @@ def record(o):
             health = json.load(r)
     except (OSError, ValueError) as e:
         raise Stop("no agent answers at %s (sudo bin/ecobpf serve): %s" % (o.agent, e))
-    load = {"mix": o.mix, "rate": o.rate, "seconds": o.seconds}
+    load = {"mix": o.mix, "rate": o.rate, "seconds": o.seconds, "build": o.build, "start": o.start, "load": o.load}
     log = {"version": 1, "agent": {k: health.get(k) for k in ("source", "event", "idle_watts")}, "load": load, "commits": [], "diffs": {}}
     with tempfile.TemporaryDirectory(prefix="ecobpf-blame-") as tmp:
         versions = {}  # what is in the program: where it is
         for commit, subject in commits(o.repo, o.range):
             print("building %s %s" % (commit, subject), file=sys.stderr)
-            program, version = build(o.repo, commit, tmp), None
+            program, version = build(o.repo, commit, tmp, o.build), None
             if program:
                 with open(program, "rb") as f:
                     version = hashlib.sha256(f.read()).hexdigest()[:12]
@@ -277,14 +328,17 @@ def opened(name, mode):
 
 
 def main(args):
-    p = argparse.ArgumentParser(description="Which commit made On Campus use more energy? All energy is estimated.", allow_abbrev=False)
+    p = argparse.ArgumentParser(description="Which commit made a server use more energy? All energy is estimated.", allow_abbrev=False)
     p.add_argument("range", nargs="?", help="the commits to check, such as HEAD~10..HEAD")
     p.add_argument("-again", metavar="FILE", help="answer from the log of an earlier run")
     p.add_argument("-out", metavar="FILE", default="blame.json", help="where the log goes (default: blame.json; .gz makes it smaller)")
     p.add_argument("-runs", type=int, default=5, help="how often each version runs (default: 5)")
     p.add_argument("-seconds", type=int, default=10, help="how long each run is recorded (default: 10)")
     p.add_argument("-rate", type=float, default=40, help="requests per second (default: 40)")
-    p.add_argument("-mix", default="notices=2,login=1,search=5,attendance=3,report=1", help="what the requests ask for (default: %(default)s)")
+    p.add_argument("-mix", default="notices=2,login=1,search=5,attendance=3,report=1", help="what the requests ask On Campus for (default: %(default)s)")
+    p.add_argument("-build", metavar="COMMAND", default=BUILD, help="how to build another server than On Campus, in the folder of a commit; the program goes to $PROGRAM")
+    p.add_argument("-start", metavar="COMMAND", default=START, help="how to start it: it must stay in the foreground and listen on 127.0.0.1:$PORT; $DATA is an empty folder for it")
+    p.add_argument("-load", metavar="COMMAND", default=LOAD, help="what sends it -rate requests per second until it gets Ctrl+C. If it prints its own rate then, as hey, wrk and ab do, that one counts")
     p.add_argument("-least", type=float, default=5, help="blame a commit from this change on, in %% (default: 5)")
     p.add_argument("-function", metavar="NAME", help="answer for this function alone, such as search.rankNaive")
     p.add_argument("-agent", default="http://127.0.0.1:7070", help="the running agent's address")
@@ -300,7 +354,7 @@ def main(args):
     else:
         if sys.platform != "linux":
             raise Stop("it needs Linux: on a Mac the agent shows a made-up workload. Reading a log with -again works everywhere")
-        for program in (ECOBPF, LOADGEN):
+        for program in [ECOBPF, LOADGEN] if o.load == LOAD else [ECOBPF]:
             if not os.path.exists(program):
                 raise Stop("%s is missing: make build loadgen" % program)
         log = record(o)

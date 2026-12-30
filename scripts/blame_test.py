@@ -7,6 +7,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 import blame
 
@@ -103,6 +104,70 @@ class Report(unittest.TestCase):
 
     def test_nothing_to_blame(self):
         self.assertIn("0 of 1 commits use more energy.\n", self.said(log(rounds(f=(STEADY, STEADY)))))
+
+
+class AnyServer(unittest.TestCase):
+    """build() and run() with a server that is not On Campus: a file of Python that is its own program."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.repo, self.file = self.dir.name + "/repo", self.dir.name + "/run.json"
+        os.mkdir(self.repo)
+        git = lambda *a: subprocess.run(["git", "-C", self.repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid"] + list(a), check=True, stdout=subprocess.DEVNULL)
+        git("init", "-q")
+        with open(self.repo + "/serve", "w") as f:
+            f.write("#!/usr/bin/env python3\nimport http.server, sys\n"
+                    "http.server.HTTPServer(('127.0.0.1', int(sys.argv[1])), http.server.SimpleHTTPRequestHandler).serve_forever()\n")
+        os.chmod(self.repo + "/serve", 0o755)
+        git("add", ".")
+        git("commit", "-q", "-m", "serve")
+        agent = self.dir.name + "/ecobpf"
+        with open(agent, "w") as f:  # what `ecobpf record -agent URL -for TIME FILE` leaves behind
+            f.write('#!/bin/sh\nsleep 0.5\necho "$*" >"$6"\n')
+        os.chmod(agent, 0o755)
+        for name, value in (("ECOBPF", agent), ("SETTLE", 0.3)):
+            patch = mock.patch.object(blame, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def run_with(self, start='"$PROGRAM" $PORT', load="sleep 60"):
+        program = blame.build(self.repo, "HEAD", self.dir.name, 'cp serve "$PROGRAM"')
+        self.assertEqual(os.path.basename(program), blame.NAME)
+        return blame.run(program, {"mix": "", "rate": 40, "seconds": 7, "start": start, "load": load}, "http://agent", self.file)
+
+    def test_runs(self):
+        said = self.dir.name + "/said"
+        rate = self.run_with(load="while curl -sf -o /dev/null http://127.0.0.1:$PORT/; do echo $RATE $MIX >>'%s'; sleep 0.1; done" % said)
+        self.assertEqual(rate, 40)  # the load said nothing about it
+        with open(said) as f:
+            self.assertGreater(f.read().count("40"), 1)
+        with open(self.file) as f:
+            self.assertEqual(f.read().strip(), "record -agent http://agent -for 7s " + self.file)
+        self.assertEqual(self.run_with(load="trap 'echo Requests/sec: 38.5' INT; sleep 60"), 38.5)
+
+    def test_says_what_is_wrong(self):
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertIsNone(blame.build(self.repo, "HEAD", self.dir.name, "echo no compiler; exit 1"))
+            self.assertIsNone(blame.build(self.repo, "HEAD", self.dir.name, "true"))
+        self.assertEqual(said.getvalue(), "  HEAD does not build: no compiler\n  HEAD does not build: it said nothing\n")
+        with self.assertRaisesRegex(blame.Stop, "the server did not start: no database"):
+            self.run_with(start="echo no database")
+        with self.assertRaisesRegex(blame.Stop, "the load ended before the recording did: not found"):
+            self.run_with(load="echo not found")
+
+    def test_rates(self):
+        for said, want in (
+                ("\n400 requests in 10.0s (39.9 req/s), 0 errors\naction  requests  errors  req/s\n", 39.9),
+                ("Summary:\n  Total:\t3.0 secs\n  Requests/sec:\t38.7\n", 38.7),  # hey
+                ("Requests/sec:   5120.11\nTransfer/sec:    611.79KB\n", 5120.11),  # wrk, as fast as it can
+                ("Requests per second:    39.98 [#/sec] (mean)\nTime per request:       25.012 [ms] (mean)\n", 39.98),  # ab
+                ("", 40)):
+            self.assertEqual(blame.rate_of(said, 40), want)
+        with self.assertRaisesRegex(blame.Stop, "answered 20 of 40 requests"):
+            blame.rate_of("(20.0 req/s), 0 errors", 40)
+        with self.assertRaisesRegex(blame.Stop, "the load had errors"):
+            blame.rate_of("(40.0 req/s), 3 errors", 40)
 
 
 class Commits(unittest.TestCase):

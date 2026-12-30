@@ -283,7 +283,7 @@ oncampus: 37.60 mJ per request before, 2.76 mJ per request after. That is 93% le
 
 - If you record the same work 20 times, about 19 of the values are off by no more than their ±. Changes that can be chance are counted in "other functions". A bigger change can still come from other requests, so record twice before you believe it.
 - The lines add up to the total. A line is a function of your own code with the library code it calls, or work of the Go runtime.
-- If the two runs did not serve the same load, add `-rps BEFORE,AFTER`, the requests per second your load generator printed. EcoBPF does not count requests.
+- If the two runs did not serve the same load, add `-rps BEFORE,AFTER`, the requests per second your load generator printed.
 - `diff.svg` holds both runs as flamegraphs with the same scale: green uses less, red uses more, grey is about the same.
 - Two recordings of the same program differ too: by up to 10% for one function in our cloud test. Record twice before you trust a small change.
 
@@ -312,7 +312,14 @@ COMMIT    mJ/REQUEST, ESTIMATED    CHANGE                  SUBJECT
   1b00d70 auth: keep only a hash of each session token
 ```
 
-A commit is blamed if functions clearly use more with it: more in each of its runs than in any run of the version before, and together at least 5% of what a request costs. Code that only moved to another function is not blamed. Go puts small functions into the ones that call them, so a new small function shows up as its caller, like here. The script works for On Campus only, and it can't see a change in something that your requests (`-mix`) hardly use.
+A commit is blamed if functions clearly use more with it: more in each of its runs than in any run of the version before, and together at least 5% of what a request costs. Code that only moved to another function is not blamed. Go puts small functions into the ones that call them, so a new small function shows up as its caller, like here. The script can't see a change in something that the requests (`-mix`) hardly use.
+
+For another server, say how to build it, how to start it, and what sends it requests. `$PROGRAM` is the file that the build makes, `$PORT` is where the server has to listen, and `$DATA` is an empty folder for it. Every version must get the same requests at the same rate:
+
+```sh
+scripts/blame.py -repo ~/shop -rate 40 -build 'go build -o "$PROGRAM" ./cmd/shop' \
+  -start '"$PROGRAM" -listen 127.0.0.1:$PORT' -load 'hey -z 1h -c 4 -q 10 http://127.0.0.1:$PORT/products' v1.4..v1.5
+```
 
 ### On every pull request
 
@@ -518,5 +525,5 @@ Under `sudo`, `~` is usually root's home.
 | `deploy/` | The container image, and the agent on Kubernetes |
 | `demo/` | On Campus demo app (with the Staff Room), load generator, busyloop (a known 70/30 split, or `-spread`: work that never changes, to check the ±) |
 | `web/` | Dashboard |
-| `scripts/` | `doctor.sh` (doctor plus machine context), `debugfiles.sh` (function names of installed programs), `blame.py` (which commit made On Campus use more energy), `victus.sh` (one-shot hardware run of the Victus tasks) |
+| `scripts/` | `doctor.sh` (doctor plus machine context), `debugfiles.sh` (function names of installed programs), `blame.py` (which commit made a server use more energy), `victus.sh` (one-shot hardware run of the Victus tasks) |
 | `state/`, `victus/` | Two-machine handoff: each machine's log, decisions, backlog; Victus task files and raw results |

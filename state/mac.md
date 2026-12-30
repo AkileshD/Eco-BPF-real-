@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: one row for all processes of a program (`-by program`, backlog; claimed 2026-12-30). In the cloud: `scripts/victus.sh todo`, one command for every hardware task that has no result yet.
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: `ecobpf compare` counts how much a load changes within each recording (S48's line in the backlog; claimed 2026-12-30). In the cloud: `scripts/victus.sh todo`, one command for every hardware task that has no result yet.
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/energy/`, `internal/top/`, `internal/export/`, `internal/api/`, `internal/tui/`, `cmd/ecobpf/`, `scripts/`
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/compare/`, `internal/chance/`, `internal/export/`, `internal/api/`, `cmd/ecobpf/`, `scripts/`
 
 **Next session (Mac):** every session on the road for the Mac is built. The owner decides when to open a first real pull request to try S38, and whether the X-ray gets a page of the dashboard (mockup first). Until then: bugs, and lines from `state/backlog.md` that need no decision.
 
@@ -516,3 +516,6 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - A row adds up energy, samples and their squares, so its ± is the one that a single big process would have. The dashboard added up the ± of each process itself, which counts one sample too many for each. For 500 short processes, its ± was about 1.4 times too large. Its pages "All functions" and "One function" ask for rows by program now, and so do the lines of the last five minutes: they had only the processes among the first 120 rows.
   - `ecobpf tui` shows a program's name in front of each function, so a program with several processes stood there several times with the same words. It always asks by program now.
   - Row fields: `processes` (how many it adds up), and `pid` is 0 if that is more than one. Both ways of adding up have the same test: many processes give exactly what one process with the same samples gives.
+- **`scripts/blame.py` for any server (2026-12-30, Mac):** three options say how to build a version (`-build`), how to start it (`-start`) and what sends it requests (`-load`). On Campus is only their default now. The shell runs them with `$PROGRAM`, `$PORT`, `$DATA` and `$RATE`.
+  - The request rate comes from the load's own last words, as `loadgen`, `hey`, `wrk` and `ab` print them, or from `-rate` if it says nothing. Each command gets a process group of its own, so nothing is left running. All commits are built in a folder with the same path, so the same code gives the same program without `-trimpath` too.
+  - In the cloud (mock watts), with a small Go server that has nothing to do with On Campus, `hey` as the load and five commits: it blames only the one that computes twice as much (+83%, `main.price`, called by `main.tax`), and names the README commit "same program", the broken one "does not build" and its revert "same program". V29's planted commit is still found (+30%).
