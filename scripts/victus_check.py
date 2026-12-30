@@ -8,11 +8,14 @@ must look: a finding, or a criterion only a person can judge). Standard library 
 Tests: scripts/victus_check_test.py (run by `go test ./scripts`).
 """
 import datetime
+import glob
 import json
 import math
 import os
 import re
+import shutil
 import statistics
+import subprocess
 import sys
 
 import blame
@@ -232,13 +235,18 @@ def cmd_sampler(load_txt, idle_txt, clock_txt, cycles_txt, cycles_rc):
 # ---- V5: top vs perf ----
 
 def perf_share(path):
-    """main.hot / (hot + warm) from `perf report --stdio --no-children`, or None."""
-    pct = {}
+    """main.hot / (hot + warm) from `perf report --stdio --no-children`, or None. On a CPU with
+    two kinds of cores there is a table for each kind, and the line above it says how many cycles
+    it stands for."""
+    cycles, used = 1, {}
     for line in read(path).splitlines():
+        m = re.match(r"^# Event count \(approx\.\): (\d+)", line)
+        if m:
+            cycles = int(m.group(1))
         m = re.match(r"^\s*([0-9.]+)%.*\]\s+(main\.(?:hot|warm))\b", line)
         if m:
-            pct[m.group(2)] = pct.get(m.group(2), 0) + float(m.group(1))
-    h, w = pct.get("main.hot", 0), pct.get("main.warm", 0)
+            used[m.group(2)] = used.get(m.group(2), 0) + cycles * float(m.group(1))
+    h, w = used.get("main.hot", 0), used.get("main.warm", 0)
     return h / (h + w) if h + w > 0 else None
 
 
@@ -353,6 +361,9 @@ def cmd_serve(d):
 
 # ---- V9 / V12: races ----
 
+CLOSE = 10  # percent: with less between the two versions, the next race can have another winner
+
+
 def cmd_race(status_json, slot, loser_kind_or_name, winner_name):
     """winner_name: the variant name that must win, or "-" for "not the redundant one"."""
     v = Verdict()
@@ -372,7 +383,10 @@ def cmd_race(status_json, slot, loser_kind_or_name, winner_name):
         want = [p["variant"].get("label") for p in phases if p.get("variant", {}).get("name") == winner_name]
     else:
         want = [p["variant"].get("label") for p in phases if p.get("variant", {}).get("kind") != loser_kind_or_name]
-    v.need(c.get("winner") and c.get("winner") in want, "winner %s, want %s" % (c.get("winner") or "none", "/".join(want) or winner_name))
+    if c.get("winner") and c.get("winner") not in want and c.get("saving_pct", 0) < CLOSE:
+        v.check("winner %s, want %s, but the two are too close to say" % (c.get("winner"), "/".join(want) or winner_name))
+    else:
+        v.need(c.get("winner") and c.get("winner") in want, "winner %s, want %s" % (c.get("winner") or "none", "/".join(want) or winner_name))
     return v
 
 
@@ -444,6 +458,202 @@ def cmd_endpoints(endpoints_json, root_doctor, user_doctor):
     v.note("other %.1f%% of On Campus" % (100 * d.get("other_j", 0) / w.get("shown_j", 1) if w.get("shown_j") else 0))
     v.note("top: " + ", ".join("%s %.1f%%" % (e["endpoint"], e.get("pct", 0)) for e in eps[:5]))
     return v
+
+
+# ---- V16: every number for the paper ----
+
+def mean_sd(values, digits=2):
+    if not values:
+        return "-"
+    sd = statistics.stdev(values) if len(values) > 1 else 0
+    return "%.*f ± %.*f" % (digits, statistics.mean(values), digits, sd)
+
+
+def paper(out):
+    """The verdict on V16 and the table for the paper, from whichever parts have run. A number that
+    does not fit the paper is a finding: the paper has to change then, and not the number."""
+    v, table = Verdict(), []
+    parts = [paper_platform, paper_accuracy, paper_power, paper_races, paper_endpoints, paper_overhead]
+    for part in parts:
+        table += part(out, v) + [""]
+    title = ["V16, time and commit: %s" % os.path.basename(out), "Each number is the mean ± sample SD of its runs. What a function used is an estimate.", ""]
+    if os.environ.get("VICTUS_SELFTEST_MOCK_WATTS"):
+        title.insert(0, "MADE-UP WATTS, only to test the script: NOT EVIDENCE")
+    return v, title + table
+
+
+def cmd_paper(out):
+    return paper(out)[0]
+
+
+def cmd_paper_table(out):
+    return "\n".join(paper(out)[1])
+
+
+def paper_platform(out, v):
+    text = read(out + "/v16-p0-platform.txt")
+    if not text:
+        return ["P0 has not run here."]
+    said = dict((k.strip(), x.strip()) for k, x in (l.split(":", 1) for l in text.splitlines() if ":" in l))
+    idle = (load(out + "/v16-p0-calibration.json") or {}).get("idle_watts")
+    v.need(idle, "no idle watts (see v16-p0-calibrate.txt)")
+    pmu = doctor_lines(out + "/v16-p0-doctor.txt").get("pmu", ("", "?"))[1]
+    last = [l for l in text.splitlines() if l.startswith(("kernel ", "governor "))]
+    return ["P0, the machine (section VI): %s" % said.get("Model name", "?"),
+            "  %s CPUs, %s threads per core, %s cores per socket; %s; idle %s W" % (
+                said.get("CPU(s)", "?"), said.get("Thread(s) per core", "?"), said.get("Core(s) per socket", "?"), ", ".join(last), idle),
+            "  %s" % pmu]
+
+
+def paper_accuracy(out, v):
+    ours, perfs = [], []
+    for path in sorted(glob.glob(out + "/v16-p1-[0-9]*.json")):
+        ivs = jsonl(path)
+        v.need(ivs and all(iv.get("event") == "cycles" for iv in ivs), "P1: event is not cycles in %s" % os.path.basename(path))
+        ours.append(hot_share([r for iv in ivs for r in iv.get("rows", [])], "self_j"))
+        perfs.append(perf_share(path[:-len(".json")] + "-perf-report.txt"))
+    if not ours:
+        return ["P1 has not run here."]
+    table = ["P1, main.hot and main.warm, 70 and 30 by construction (Table III, section VII-A), %d runs of 10 s" % len(ours)]
+    means = {}
+    for name, shares in (("EcoBPF", ours), ("perf", perfs)):
+        if not v.need(None not in shares, "P1: %s did not see main.hot and main.warm in every run" % name):
+            continue
+        hot = [100 * s for s in shares]
+        means[name] = statistics.mean(hot)
+        table.append("  %-7s main.hot %s %%   main.warm %s %%   off by %.2f points" % (
+            name, mean_sd(hot), mean_sd([100 - h for h in hot]), abs(means[name] - 100 * HOT_SHARE)))
+        if abs(means[name] - 100 * HOT_SHARE) > 100 * HOT_TOL:
+            v.check("P1: %s has main.hot at %.1f%%, far from 70%%" % (name, means[name]))
+    if len(means) == 2:
+        table.append("  EcoBPF against perf: %.2f points" % abs(means["EcoBPF"] - means["perf"]))
+        v.note("P1 main.hot %.1f%%, perf %.1f%%" % (means["EcoBPF"], means["perf"]))
+    return table
+
+
+def turbostat(path):
+    """[{column: number}] of `turbostat --Summary`, one for each interval."""
+    names, rows = [], []
+    for line in read(path).splitlines():
+        words = line.split()
+        if "PkgWatt" in words:
+            names = words
+        elif names and len(words) == len(names):
+            try:
+                rows.append(dict(zip(names, map(float, words))))
+            except ValueError:
+                pass
+    return rows
+
+
+def paper_power(out, v):
+    table = []
+    for cpus in ("half", "all"):
+        ivs = jsonl(out + "/v16-p2-%s.json" % cpus)
+        if not ivs:
+            continue
+        broken = sum(not iv.get("invariant_ok") for iv in ivs)
+        v.need(not broken, "P2: the sums are off in %d intervals with %s of the CPUs busy" % (broken, cpus))
+        worst = max(abs(iv.get("invariant_err_uj", 0)) / max(1.0, iv.get("active_j", 0) * 1e6) for iv in ivs)
+        skipped = [l for l in warns(out + "/v16-p2-%s-err.txt" % cpus) if "skipped" in l]
+        watts = [iv["package_j"] / iv["interval_ms"] * 1000 for iv in ivs]
+        table.append("  %s CPUs busy: %d intervals, %d left out, largest relative error of the sums %.1e, package %s W" % (cpus, len(ivs), len(skipped), worst, mean_sd(watts)))
+        rows = turbostat(out + "/v16-p2-%s-turbostat.txt" % cpus)
+        if not v.need(len(rows) > 10, "P2: turbostat has no numbers (see v16-p2-%s-turbostat.txt)" % cpus):
+            continue
+        theirs = [r["PkgWatt"] for r in rows]
+        off = statistics.mean(watts) - statistics.mean(theirs)
+        table.append("    turbostat %s W, so EcoBPF is %+.2f W (%+.1f%%) away; %s" % (mean_sd(theirs), off, 100 * off / statistics.mean(theirs), ", ".join(
+            "%s %.0f" % (name, statistics.mean(r[name] for r in rows)) for name in ("Busy%", "Bzy_MHz", "PkgTmp") if name in rows[0])))
+        v.note("P2 with %s CPUs busy: %.1f W, turbostat %.1f W" % (cpus, statistics.mean(watts), statistics.mean(theirs)))
+        if abs(off) > 0.05 * statistics.mean(theirs):
+            v.check("P2: EcoBPF and turbostat differ by %.1f%% with %s of the CPUs busy" % (100 * off / statistics.mean(theirs), cpus))
+    return ["P2, the sums and the package power (section VII-B)"] + table if table else ["P2 has not run here."]
+
+
+def paper_races(out, v):
+    races = {}
+    for status in jsonl(out + "/v16-p3-races.jsonl"):
+        c = (status.get("compare") or {}).get("last") or {}
+        if len(c.get("phases", [])) == 2:
+            races.setdefault((c["slot"], c["phases"][0]["variant"]["name"], c["phases"][1]["variant"]["name"]), []).append(c)
+    if not races:
+        return ["P3 has not run here."]
+    table = ["P3, races of first / second version (Table IV, section VII-C): mJ and ms per request, and how much less the better one needs"]
+    lost, savings, slower = 0, [], []
+    for (slot, a, b), runs in races.items():
+        ok = [r for r in runs if all(p.get("have_energy") and p.get("j_per_request", 0) > 0 for p in r["phases"])]
+        v.need(len(ok) == len(runs), "P3: %d of %d races %s against %s have no energy" % (len(runs) - len(ok), len(runs), a, b))
+        if not ok:
+            continue
+        column = lambda key, i, scale=1: [scale * r["phases"][i][key] for r in ok]
+        redundant = [ok[0]["phases"][i]["variant"].get("kind") == "redundant" for i in (0, 1)]
+        good, bad = (0, 1) if redundant[1] else (1, 0)  # of the other pairs, the second one is the better one
+        saving = [100 * (1 - r["phases"][good]["j_per_request"] / r["phases"][bad]["j_per_request"]) for r in ok]
+        change = [100 * (r["phases"][bad]["ms_per_request"] / r["phases"][good]["ms_per_request"] - 1) for r in ok if r["phases"][good]["ms_per_request"]]
+        table.append("  %-10s %-11s / %-11s %s / %s mJ   %s / %s ms   %s %%   (%d races)" % (
+            slot, a, b, mean_sd(column("j_per_request", 0, 1000)), mean_sd(column("j_per_request", 1, 1000)),
+            mean_sd(column("ms_per_request", 0), 3), mean_sd(column("ms_per_request", 1), 3), mean_sd(saving, 1), len(ok)))
+        if any(redundant):
+            lost += sum(s <= 0 for s in saving)
+            savings.append(statistics.mean(saving))
+            slower += [statistics.mean(change)] if change else []
+        if statistics.mean(saving) <= (statistics.stdev(saving) if len(saving) > 1 else 0):
+            v.check("P3: %s against %s has no clear winner" % (a, b))
+    if savings:
+        table.append("  The normal versions need %.0f to %.0f%% less than the energy-redundant ones, which change the time per request by %+.0f to %+.0f%%." % (
+            min(savings), max(savings), min(slower or [0]), max(slower or [0])))
+        v.note("P3 an energy-redundant version won %d of %d races" % (lost, sum(len(r) for k, r in races.items() if any(p["variant"].get("kind") == "redundant" for p in r[0]["phases"]))))
+        if lost:
+            v.check("P3: energy-redundant versions won %d races" % lost)
+    return table
+
+
+def paper_endpoints(out, v):
+    windows = jsonl(out + "/v16-p5-endpoints.jsonl")
+    if not windows:
+        return ["P5 has not run here."]
+    table = ["P5, joules per endpoint (section VII-E), %d windows of 10 s" % len(windows)]
+    for d in windows:
+        shown, eps = d["window"].get("shown_j", 0), d.get("endpoints", [])
+        same = near(sum(e["energy_j"] for e in eps) + d.get("other_j", 0), shown)
+        v.need(eps and same, "P5: endpoints and the rest are not the energy of On Campus in every window")
+        table.append("  %.1f J, sums %s: %s" % (shown, "hold" if same else "DO NOT HOLD", " > ".join(
+            "%s %.0f%%" % (e["endpoint"].split(".")[-1], 100 * e["energy_j"] / shown if shown else 0) for e in eps[:6])))
+    v.note("P5 the sums hold in %d windows" % len(windows))
+    return table
+
+
+def paper_overhead(out, v):
+    folder, seen = out + "/v16-p4/", {}
+    for path in glob.glob(folder + "stress-*.txt"):
+        hz, round = map(int, re.findall(r"\d+", os.path.basename(path)))
+        ops = re.search(r"\bcpu\s+\d+\s+[\d.]+\s+[\d.]+\s+[\d.]+\s+([\d.]+)", read(path))
+        web = re.search(r"\(([\d.]+) req/s\)", read(folder + "web-%d-%d.txt" % (hz, round)))
+        if ops and web:
+            seen.setdefault(hz, {})[round] = (float(ops.group(1)), float(web.group(1)))
+    if not seen:
+        return ["P4 has not run here."]
+    if not v.need(0 in seen and len(seen) == 5 and len({len(r) for r in seen.values()}) == 1, "P4: some runs have no numbers (see v16-p4/)"):
+        return ["P4 is not complete."]
+    table, own = ["P4, what the agent costs (Table V, section VII-D): work done next to it, in %% of the same round without it, and its own CPU time in %% of one CPU, %d runs" % len(seen[0])], []
+    for hz in sorted(seen)[1:]:
+        cpu = {"stress": [], "web": []}
+        for round in seen[hz]:
+            looks = [tuple(map(int, l.split())) for l in read(folder + "cpu-%d-%d.txt" % (hz, round)).splitlines()]
+            if v.need(len(looks) == 3, "P4: the agent's CPU time is not known at %d Hz in round %d" % (hz, round)):
+                for name, a, b in (("stress", looks[0], looks[1]), ("web", looks[1], looks[2])):
+                    cpu[name].append(100 * (b[0] - a[0]) / (b[1] - a[1]))
+        part = [[100 * seen[hz][r][i] / seen[0][r][i] for r in seen[hz]] for i in (0, 1)]
+        own.append(statistics.mean(cpu["web"] or [0]))
+        table.append("  %3d Hz   stress-ng %s %%   On Campus %s %%   agent %s %% and %s %%" % (hz, mean_sd(part[0], 1), mean_sd(part[1], 1), mean_sd(cpu["stress"]), mean_sd(cpu["web"])))
+        if hz == 99:
+            v.note("P4 at 99 Hz: stress-ng %.1f%%, On Campus %.1f%%, the agent %.1f%% of one CPU" % (statistics.mean(part[0]), statistics.mean(part[1]), own[-1]))
+            if min(map(statistics.mean, part)) < 97:
+                v.check("P4: at 99 Hz more than 3% of the work is lost")
+    if own != sorted(own):
+        v.check("P4: the agent's CPU time does not grow with the rate")
+    return table
 
 
 # ---- V17: Caddy ----
@@ -1084,6 +1294,8 @@ def cmd_chance(out):
     looks = [load(out + "/v31-%02d.json" % i) for i in range(30)]
     if not v.need(all(a and a["window"]["samples"] for a in looks), "a look without samples"):
         return v
+    if not v.need(all(a["window"]["active_j"] > a["window"]["unattributed_j"] for a in looks), "a look without active energy: is the idle baseline too high? (V3)"):
+        return v
     outside, count = 0, 0
     for part in range(1, 7):
         seen = []  # by look: the function's share of the energy, and the ± of that, in percent
@@ -1159,6 +1371,107 @@ def cmd_slept(out):
     return v
 
 
+# ---- `victus.sh todo`: which tasks still need a run ----
+
+GO_PATH = 'go (run it as: sudo env "PATH=$PATH" scripts/victus.sh todo)'
+BOXES = "Docker or Podman"
+
+# The tasks that need no hands, in the order to run them: minutes, and what each one needs. V37
+# comes last, because the laptop sleeps in it.
+TASKS = [
+    ("V1", 0.2), ("V2", 1), ("V3", 1), ("V4", 0.5), ("V5", 0.5), ("V6", 0.5), ("V7", 1), ("V8", 1), ("V9", 2), ("V11", 0.5), ("V14", 1),
+    ("V12", 6), ("V17", 1, "caddy"), ("V32", 2, "caddy"), ("V35", 2), ("V18", 1.5, "no installed agent"), ("V19", 2), ("V20", 1),
+    ("V21", 6), ("V22", 12, "V21's predictions, committed"), ("V23", 1, "redis-server", "postgres"), ("V24", 3, GO_PATH, "bin/ecobpf-lab"),
+    ("V25", 1, BOXES), ("V26", 0.5), ("V27", 1, "the image ecobpf:dev"), ("V30", 2), ("V31", 2.5), ("V36", 0.5), ("V29", 17, GO_PATH),
+    ("V16", 70, "V3 V5 V6 V9 V12 V14 first", "perf", "turbostat", "stress-ng"), ("V37", 1, "rtcwake"),
+]
+BY_HAND = "V15 (steps 1 and 6), V28, the second half of V30, V33, V34"
+KERNEL_PART = "internal/bpf/sampler.bpf.c"  # when it has changed, V4 and V5 have to run again
+
+
+def run(*argv):
+    """What a command prints, or None if it fails."""
+    try:
+        p = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True)
+    except OSError:
+        return None
+    return p.stdout.strip() if p.returncode == 0 else None
+
+
+def git(*argv):
+    return run("git", "-c", "safe.directory=" + os.getcwd(), *argv)
+
+
+def there(need, done):
+    """Is this need of a task there?"""
+    if need.endswith(" first"):  # other tasks, because their results decide whether this one makes sense
+        return all(done.get(t, ("",))[0] in ("PASS", "CHECK") for t in need.split()[:-1])
+    if need in ("perf", "turbostat"):  # Ubuntu has a stand-in for them that only says what to install
+        return run(need, "--version") is not None
+    boxes = shutil.which("docker") or shutil.which("podman")
+    if need == BOXES:
+        return bool(boxes)
+    if need.startswith("the image "):
+        return bool(boxes) and run(boxes, "image", "inspect", need.split()[-1]) is not None
+    if need == "no installed agent":
+        return not os.path.exists("/etc/systemd/system/ecobpf.service")
+    if need == "V21's predictions, committed":
+        return bool(git("ls-files", "victus/results/*/v21-predictions.md"))
+    if need == "postgres":
+        return bool(glob.glob(os.environ.get("PGBIN", "/usr/lib/postgresql/*/bin") + "/postgres"))
+    if need == "caddy":
+        return shutil.which(os.environ.get("CADDY", "caddy")) is not None
+    if "/" in need.split()[0]:
+        return os.access(need, os.X_OK)
+    return shutil.which(need.split()[0]) is not None
+
+
+def results(folder):
+    """{task: (result, folder of the run)} of the newest run of each task that counts."""
+    kernel_part = git("log", "-1", "--format=%h", "--", KERNEL_PART)
+    newest = {}
+    for path in sorted(glob.glob(folder + "/*/summary.md")):  # their names begin with the time
+        text = read(path)
+        if "NOT EVIDENCE" in text and not os.environ.get("VICTUS_SELFTEST_MOCK_WATTS"):
+            continue  # mock watts
+        where = os.path.dirname(path)
+        commit = os.path.basename(where).split("-")[1]
+        for task, result in re.findall(r"^\| (V\d+) \| (PASS|FAIL|CHECK) \|", text, re.M):
+            old = task in ("V4", "V5") and kernel_part and git("merge-base", "--is-ancestor", kernel_part, commit) is None
+            newest[task] = ("the kernel part has changed since" if old else result, where)
+    return newest
+
+
+def cmd_todo(folder="victus/results"):
+    """Prints the tasks to run on stdout, for the script, and the plan for the person on stderr."""
+    say = lambda *words: print(*words, file=sys.stderr)
+    done, now, later = results(folder), [], []
+    for task, minutes, *needs in TASKS:
+        result, where = done.get(task, ("not run yet", ""))
+        if result in ("PASS", "CHECK"):
+            continue
+        missing = [n for n in needs if not there(n, done)]
+        if missing:
+            later.append((task, ", ".join(missing)))
+        else:
+            now.append((task, minutes, result))
+    if any(t[0] == "V3" for t in now) and not any(t[0] == "V2" for t in now):
+        now.insert(0, ("V2", 1, "V3 needs its numbers"))
+    if now:
+        say("To run now, about %.0f minutes in all:" % sum(t[1] for t in now))
+        for task, _, why in now:
+            say("  %-4s %s" % (task, why))
+    if later:
+        say("Something is missing for these, and victus/tasks/ says how to get it:")
+        for task, missing in later:
+            say("  %-4s needs %s" % (task, missing))
+    look = ["%s (%s)" % (t, done[t][1]) for t, *_ in TASKS if done.get(t, ("",))[0] == "CHECK"]
+    if look:
+        say("Ended in CHECK, so somebody has to look at them once: " + ", ".join(look))
+    say("By hand, not from here: " + BY_HAND)
+    return " ".join(t[0] for t in now)
+
+
 COMMANDS = {
     "doctor": cmd_doctor, "power": cmd_power, "calibrate": cmd_calibrate, "sampler": cmd_sampler, "top": cmd_top,
     "energy": cmd_energy, "frames": cmd_frames, "serve": cmd_serve, "race": cmd_race, "loadgen": cmd_loadgen,
@@ -1166,7 +1479,8 @@ COMMANDS = {
     "ghosts": cmd_ghosts, "served": cmd_served, "cheaper": cmd_cheaper, "predictions": cmd_predictions,
     "predicted": cmd_predicted, "whatif-table": cmd_whatif_table, "whatif": cmd_whatif, "names": cmd_names,
     "lab": cmd_lab, "services": cmd_services, "metrics": cmd_metrics, "blame": cmd_blame, "dashboard": cmd_dashboard, "chance": cmd_chance,
-    "requests": cmd_requests, "xray": cmd_xray, "ended": cmd_ended, "slept": cmd_slept,
+    "requests": cmd_requests, "xray": cmd_xray, "ended": cmd_ended, "slept": cmd_slept, "todo": cmd_todo,
+    "paper": cmd_paper, "paper-table": cmd_paper_table,
 }
 
 

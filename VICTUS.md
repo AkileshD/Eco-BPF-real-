@@ -32,18 +32,22 @@ The rules in `CLAUDE.md` apply here unchanged (session scope, ask before adding 
 
 ---
 
-## 0. Start here: the Mac's work is done; your next session must include it (2026-12-16)
+## 0. Start here: one command runs every open task (2026-12-30)
 
-The Mac's review-eve batches are finished and merged into `main`: **M4** (PR #1, CI green) and **M5** (usability and visual fixes in the CLI, the dashboard, On Campus and the Staff Room; same day, task V15). No Victus session has run since S2, so nothing on the hardware has been checked yet. Your next session must start from this work:
+No Victus result is in this repo yet, so all hardware tasks are open. One command runs those that need no hands, about an hour in all. Plug the charger in, close other apps and leave the laptop alone:
 
-1. `git pull` on `main`. Check that `git log --oneline` shows the `M4:` and `M5:` commits; if not, pull again.
-2. Build as your user, not root: `make build busyloop demo loadgen`. `scripts/victus.sh` refuses binaries older than the source.
-3. `sudo scripts/victus.sh` runs V1–V9, V11 and V14 in about 12 minutes and writes `victus/results/<time>-<commit>/summary.md` (PASS / FAIL / CHECK per task). Then `sudo scripts/victus.sh V12` (redundant races), then V10, V13 and **V15** in a browser. V15 checks M5's fixes on real data: the agent-down banner, the process list on a real machine, race times in µs, the doctor summary line, phone widths.
-4. Fix what fails. Each task file says where a fix goes. Record and push the results of every run as in "MANDATORY" above, before you fix anything.
+```sh
+cd ~/ecobpf && git pull
+make build busyloop demo loadgen lab             # as your user, not root
+sudo env "PATH=$PATH" scripts/victus.sh todo
+```
 
-What changed since your last look: each machine writes only its own log (`state/victus.md` is yours; never edit `state/mac.md`); every task is a file in `victus/tasks/`; `make bpf-check` keeps your clang's `.o` out of git; `doctor` has new `pmu`, `cycles` and `kallsyms` checks and ends with a `summary:` line; `ecobpf version` names the build; `/api/v1/endpoints` gives joules per endpoint (V14). Details: `state/mac.md` → M4 and M5.
+1. **It says first what it is going to do:** which tasks, how long they take, and what is missing for others (Caddy, Redis, Postgres, Docker or Podman; the task files say how to get them). Ctrl+C in the first 10 seconds stops it. If an installed agent runs, it has a break until the end.
+2. **When it is over, record it** as in "MANDATORY" above: fill in the table, commit and push the results. Do that before you fix anything.
+3. **Then the same command again** (up to 90 minutes). It runs only what is left: what failed, what was missing, V22, which needs V21's predictions committed first, and **V16, every number for the paper**, which waits for the tasks it builds on. V16 needs no typing any more: all its raw data and the table `v16-numbers.txt` are in the folder of the run. A task that ended in CHECK is not repeated; look at its logs once.
+4. **By hand after that:** V28 (it records for 3 days, so start it early), V33, V34, the second half of V30, and steps 1 and 6 of V15. V10 and V13 are obsolete.
 
-Once your run is recorded, delete this section in a small dedicated commit (pull first, push at once).
+S14 and S15 come before all this: `state/mac.md` → "Notes for the Victus". Once everything is recorded, delete this section in a small commit of its own (pull first, push at once).
 
 ---
 
@@ -122,11 +126,12 @@ make build && sudo bin/ecobpf doctor
 
 Each task is one file in `victus/tasks/` (`V01-doctor.md` … ), with its commands and pass criteria. The Mac creates a task file when a Mac session needs a hardware check, and names it under "Notes for the Victus" in `state/mac.md` (the folder is the task list; `state/victus.md` ticks what passed); after that only the Victus edits the file (to fix a command or a criterion). Run them in order: later tasks reuse earlier results (V3 writes the calibration that V6, V8 and V9 read). If a check fails, fix the cause here (section 5) and run it again.
 
-**Fast path: `scripts/victus.sh`** runs every task that needs no browser (V1–V9, V11, V12, V14) in one go and writes a summary with PASS / FAIL / CHECK and the key numbers:
+**Fast path: `scripts/victus.sh`** runs the tasks that need no hands and writes a summary with PASS / FAIL / CHECK and the key numbers:
 ```sh
 cd ~/ecobpf && git pull
 make build busyloop demo loadgen           # as your user (root often has no Go)
-sudo scripts/victus.sh                     # all tasks but V12 (~12 min)
+sudo env "PATH=$PATH" scripts/victus.sh todo   # every task that has no result yet (section 0)
+sudo scripts/victus.sh                     # V1 to V9, V11 and V14 (~12 min)
 sudo scripts/victus.sh V12                 # the six energy-redundant races (~6 min)
 sudo scripts/victus.sh V4 V5               # or any subset
 ```

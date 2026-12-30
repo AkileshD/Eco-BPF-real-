@@ -127,6 +127,11 @@ class CheckTest(unittest.TestCase):
         perf = self.f.put("perf.txt", "# comment\n    69.86%  busyloop  busyloop  [.] main.hot\n    29.90%  busyloop  busyloop  [.] main.warm\n")
         system = self.f.put("sys.json", line(70, 30))
         self.assertResult(vc.cmd_top(top, perf, system), "PASS", "perf hot share 70.0%")
+        # Two kinds of cores: three samples on the small ones, and all others on the large ones.
+        both = ("# Samples: 3  of event 'cpu_atom/cycles/P'\n# Event count (approx.): 90000000\n#\n   100.00%  busyloop  [.] main.warm\n"
+                "# Samples: 495  of event 'cpu_core/cycles/P'\n# Event count (approx.): 21000000000\n#\n"
+                "    70.01%  busyloop  [.] main.hot\n    29.90%  busyloop  [.] main.warm\n")
+        self.assertResult(vc.cmd_top(top, self.f.put("both.txt", both), system), "PASS", "perf hot share 69.8%")
         self.assertResult(vc.cmd_top(top, self.f.put("none.txt", ""), system), "CHECK", "no perf numbers")
         skew = self.f.put("skew.json", "\n".join(line(50, 50) for _ in range(5)))
         self.assertResult(vc.cmd_top(skew, perf, system), "FAIL", "not ~70%")
@@ -152,15 +157,16 @@ class CheckTest(unittest.TestCase):
         self.assertResult(vc.cmd_frames(unk), "FAIL", "symbolizer bug")
 
     def test_race(self):
-        def status(winner, j_a=2.0, j_b=0.5, energy=True, kind_b="efficient"):
+        def status(winner, j_a=2.0, j_b=0.5, energy=True, kind_b="efficient", saving=75):
             ph = [{"variant": {"name": "naive", "label": "Naive", "kind": "baseline"}, "requests": 900, "have_energy": energy,
                    "j_per_request": j_a, "ms_per_request": 3.6, "note": ""},
                   {"variant": {"name": "optimized", "label": "Optimized", "kind": kind_b}, "requests": 1500,
                    "have_energy": energy, "j_per_request": j_b, "ms_per_request": 0.1, "note": ""}]
             return self.f.put("s.json", json.dumps({"compare": {"running": False, "last": {
-                "slot": "search", "phases": ph, "winner": winner, "saving_pct": 75}}}))
+                "slot": "search", "phases": ph, "winner": winner, "saving_pct": saving}}}))
         self.assertResult(vc.cmd_race(status("Optimized"), "search", "-", "optimized"), "PASS", "winner Optimized by 75%")
         self.assertResult(vc.cmd_race(status("Naive"), "search", "-", "optimized"), "FAIL", "winner Naive")
+        self.assertResult(vc.cmd_race(status("Naive", saving=5), "search", "-", "optimized"), "CHECK", "too close to say")
         self.assertResult(vc.cmd_race(status("", energy=False), "search", "-", "optimized"), "FAIL", "has no energy")
         self.assertResult(vc.cmd_race(status("Naive", kind_b="redundant"), "search", "redundant", "-"), "PASS", "winner Naive")
         self.assertResult(vc.cmd_race(status("Optimized"), "report", "-", "batched"), "FAIL", "no finished race for report")
@@ -331,6 +337,99 @@ class CheckTest(unittest.TestCase):
         self.assertResult(run(seconds=12), "FAIL", "only 12 intervals")
         self.assertResult(run(ok=False), "FAIL", "the sums differ")
 
+    def test_todo(self):
+        def run(missing=(), kernel_part_is_older=True, **runs):
+            for name, rows in runs.items():
+                os.makedirs(os.path.join(self.f.dir, name.replace("_", "-")), exist_ok=True)
+                self.f.put(name.replace("_", "-") + "/summary.md", rows)
+            real = vc.there, vc.git
+            vc.there = lambda need, done: need not in missing
+            vc.git = lambda *argv: "abc" if argv[0] == "log" or kernel_part_is_older else None
+            try:
+                with contextlib.redirect_stderr(io.StringIO()) as said:
+                    return vc.cmd_todo(self.f.dir), said.getvalue()
+            finally:
+                vc.there, vc.git = real
+        every = [t[0] for t in vc.TASKS]
+        tasks, said = run()
+        self.assertEqual(tasks.split(), every)
+        self.assertIn("V37  not run yet", said)
+        self.assertNotIn("Something is missing", said)
+        done = "".join("| %s | %s | text |\n" % (t, r) for t, r in (("V1", "PASS"), ("V4", "PASS"), ("V22", "CHECK"), ("V31", "FAIL")))
+        tasks, said = run(missing=("caddy", "redis-server", "postgres"), r20270101T100000Z_aaaaaaa=done,
+                          r20270102T100000Z_bbbbbbb="NOT EVIDENCE\n| V2 | PASS | mock |\n", r20270103T100000Z_ccccccc="| V31 | PASS | later |\n")
+        self.assertEqual(tasks.split(), [t for t in every if t not in ("V1", "V4", "V22", "V17", "V32", "V23", "V31")])
+        for want in ("V17  needs caddy", "V23  needs redis-server, postgres", "look at them once: V22 (", "By hand"):
+            self.assertIn(want, said)
+        tasks, said = run(kernel_part_is_older=False)
+        self.assertIn("V4", tasks.split())
+        self.assertIn("V4   the kernel part has changed since", said)
+        rows = "".join("| %s | PASS | text |\n" % t for t in every)
+        self.assertEqual(run(r20270104T100000Z_ddddddd=rows)[0], "")
+        self.assertEqual(run(r20270105T100000Z_eeeeeee="| V3 | FAIL | text |\n")[0], "V2 V3")
+        self.assertTrue(vc.there("sh", {}) and not vc.there("no-such-program", {}) and not vc.there("bin/no-such-file", {}))
+        done = {"V3": ("PASS", ""), "V5": ("CHECK", ""), "V6": ("FAIL", "")}
+        self.assertTrue(vc.there("V3 V5 first", done) and not vc.there("V3 V6 first", done) and not vc.there("V3 V9 first", done))
+
+    def paper(self, runs=2, hot=70, event="cycles", watts=20.0, redundant=0.4, ok=True, other=2.0, stress=990, agent=1.0, without=()):
+        """A results folder for V16 as a good run leaves it, or with something odd in it."""
+        with tempfile.TemporaryDirectory() as d:
+            def put(name, text):
+                if not any(w in name for w in without):
+                    os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)
+                    with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                        f.write(text)
+            put("v16-p0-platform.txt", "CPU(s):                 12\nModel name:             12th Gen Intel(R) Core(TM) i5-12450H\nThread(s) per core:     2\nCore(s) per socket:     8\nkernel 6.8.0-45-generic\ngovernor powersave\n")
+            put("v16-p0-doctor.txt", GOOD_DOCTOR)
+            put("v16-p0-calibration.json", json.dumps({"idle_watts": 3.6}))
+            for i in range(1, runs + 1):
+                line = json.loads(energy_line(hot / 10 + i / 100, 10 - hot / 10 - i / 100))
+                put("v16-p1-%d.json" % i, json.dumps(dict(line, event=event)) + "\n")
+                put("v16-p1-%d-perf-report.txt" % i, "    70.10%  busyloop  busyloop  [.] main.hot\n    29.90%  busyloop  busyloop  [.] main.warm\n")
+                put("v16-p5-endpoints.jsonl", "\n".join([json.dumps({"window": {"shown_j": 10.0}, "endpoints": [
+                    {"endpoint": "web.(*Server).search", "energy_j": 5.0}, {"endpoint": "web.(*Server).login", "energy_j": 3.0}], "other_j": other})] * runs))
+            for cpus in ("half", "all"):
+                iv = {"interval_ms": 1000, "package_j": watts, "active_j": 15.0, "invariant_ok": ok, "invariant_err_uj": 3e-9}
+                put("v16-p2-%s.json" % cpus, "\n".join([json.dumps(iv)] * 60))
+                put("v16-p2-%s-err.txt" % cpus, "")
+                put("v16-p2-%s-turbostat.txt" % cpus, "Busy%\tBzy_MHz\tPkgTmp\tPkgWatt\n" + "50.1\t3400\t71\t20.10\n" * 60)
+            def race(slot, a, b, kind, j_a, j_b):
+                phase = lambda name, k, j, ms: {"variant": {"name": name, "kind": k}, "have_energy": True, "j_per_request": j, "ms_per_request": ms}
+                return json.dumps({"compare": {"last": {"slot": slot, "phases": [phase(a, "baseline", j_a, 4.0), phase(b, kind, j_b, 5.0)]}}})
+            put("v16-p3-races.jsonl", "\n".join([race("login", "standard", "everycore", "redundant", 0.2, redundant), race("search", "naive", "optimized", "efficient", 0.3, 0.003)] * runs))
+            for hz in (0, 49, 99, 199, 499):
+                for i in range(1, runs + 1):
+                    put("v16-p4/stress-%d-%d.txt" % (hz, i), "stress-ng: info:  [7] cpu    30000   30.00   359.00   0.10   %.2f   83.5\n" % (stress if hz else 1000))
+                    put("v16-p4/web-%d-%d.txt" % (hz, i), "9900 requests in 30.0s (%.1f req/s), 0 errors\n" % (328 if hz else 330))
+                    if hz:
+                        cpu = int(hz / 99 * agent * 1e7)  # ns in each second
+                        put("v16-p4/cpu-%d-%d.txt" % (hz, i), "".join("%d %d\n" % (cpu * 30 * n, 30 * n * 10**9) for n in range(3)))
+            return vc.cmd_paper(d), vc.cmd_paper_table(d)
+
+    def test_paper(self):
+        verdict, table = self.paper()
+        for want in ("P1 main.hot 70.1%, perf 70.1%", "P2 with all CPUs busy: 20.0 W, turbostat 20.1 W", "an energy-redundant version won 0 of 2 races",
+                     "at 99 Hz: stress-ng 99.0%, On Campus 99.4%, the agent 1.0% of one CPU", "the sums hold in 2 windows"):
+            self.assertResult(verdict, "PASS", want)
+        for want in ("12th Gen Intel(R) Core(TM) i5-12450H", "governor powersave; idle 3.6 W", "main.hot 70.15 ± 0.07 %   main.warm 29.85 ± 0.07 %   off by 0.15 points",
+                     "half CPUs busy: 60 intervals, 0 left out, largest relative error of the sums 2.0e-16, package 20.00 ± 0.00 W", "-0.10 W (-0.5%) away; Busy% 50, Bzy_MHz 3400, PkgTmp 71",
+                     "standard    / everycore   200.00 ± 0.00 / 400.00 ± 0.00 mJ   4.000 ± 0.000 / 5.000 ± 0.000 ms   50.0 ± 0.0 %   (2 races)", "need 50 to 50% less than the energy-redundant ones, which change the time per request by +25 to +25%",
+                     "search 50% > login 30%", "499 Hz   stress-ng 99.0 ± 0.0 %   On Campus 99.4 ± 0.0 %   agent 5.04 ± 0.00 % and 5.04 ± 0.00 %"):
+            self.assertIn(want, table)
+        # A broken run fails. A number that does not fit the paper is a finding.
+        for change, result, why in (
+            ({"event": "cpu-clock"}, "FAIL", "P1: event is not cycles"), ({"hot": 50}, "CHECK", "far from 70%"),
+            ({"without": ("perf-report",)}, "FAIL", "perf did not see main.hot"), ({"without": ("turbostat",)}, "FAIL", "turbostat has no numbers"),
+            ({"ok": False}, "FAIL", "the sums are off in 60 intervals"), ({"watts": 25.0}, "CHECK", "differ by 24.4%"),
+            ({"redundant": 0.1}, "CHECK", "energy-redundant versions won 2 races"), ({"other": 1.0}, "FAIL", "P5: endpoints and the rest"),
+            ({"stress": 900}, "CHECK", "more than 3% of the work is lost"), ({"without": ("stress-99-2",)}, "FAIL", "P4: some runs have no numbers"),
+            ({"without": ("cpu-99-1",)}, "FAIL", "CPU time is not known at 99 Hz in round 1"), ({"without": ("calibration",)}, "FAIL", "no idle watts"),
+        ):
+            self.assertResult(self.paper(**change)[0], result, why)
+        verdict, table = self.paper(without=("p2", "p3", "p5", "v16-p4"))
+        self.assertResult(verdict, "PASS", "P1 main.hot")
+        self.assertIn("P4 has not run here", table)
+
     def installed(self, **change):
         """A results folder for V18 as a good run leaves it, with some files changed."""
         files = {
@@ -488,6 +587,8 @@ class CheckTest(unittest.TestCase):
         self.assertResult(looks(off=0.5), "FAIL", "180 of 180 values are outside")
         self.assertResult(looks(parts=5), "FAIL", "main.part6 is in 0 of 30 looks")
         self.assertResult(looks(table=""), "FAIL", "no comparison")
+        self.f.put("v31-07.json", json.dumps({"window": {"samples": 900, "active_j": 0, "unattributed_j": 0}, "functions": []}))
+        self.assertResult(vc.cmd_chance(self.f.dir), "FAIL", "is the idle baseline too high")
         self.f.put("v31-07.json", "{}")
         self.assertResult(vc.cmd_chance(self.f.dir), "FAIL", "without samples")
 

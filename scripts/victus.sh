@@ -2,8 +2,11 @@
 # One-shot hardware run of the Victus tasks (victus/tasks/). Linux only, as root.
 #
 #   make build busyloop demo loadgen   # first, as your user (root often has no Go)
+#   sudo env "PATH=$PATH" scripts/victus.sh todo   # every task that has no result yet, in one go; says first what is missing
 #   sudo scripts/victus.sh             # V1-V9, V11, V14 (~12 min)
 #   sudo scripts/victus.sh V12         # the six energy-redundant races (~6 min)
+#   sudo scripts/victus.sh V16         # every number for the paper, five times each (~70 min; needs perf, turbostat, stress-ng)
+#   sudo env PARTS=P1 TIMES=3 scripts/victus.sh V16   # one part of it, three times
 #   sudo scripts/victus.sh V17         # Caddy, a server we did not write (~1 min; needs caddy)
 #   sudo scripts/victus.sh V18         # install as a service, crash it, remove it (~1.5 min)
 #   sudo scripts/victus.sh V19         # record search Naive and Optimized, compare them (~2 min)
@@ -60,9 +63,17 @@ for b in "ecobpf cmd internal web" "busyloop demo/busyloop" "oncampus demo/app" 
 	fi
 done
 
-MW=()
+if [ "$TASKS" = todo ]; then
+	TASKS=$($CHECK todo) # the plan for the person goes to the terminal
+	[ -n "$TASKS" ] || exit 0
+	echo "Plug the charger in, close other apps and leave the laptop alone. It starts in 10 s, Ctrl+C stops it."
+	sleep 10
+fi
+
+MW=() IDLE_MW=()
 if [ -n "${VICTUS_SELFTEST_MOCK_WATTS:-}" ]; then
 	MW=(-mock-watts "$VICTUS_SELFTEST_MOCK_WATTS")
+	IDLE_MW=(-mock-watts $((VICTUS_SELFTEST_MOCK_WATTS / 5))) # the same for idle would leave no energy for the work
 	echo "SELF-TEST WITH MOCK WATTS: these results are NOT evidence" >&2
 fi
 ecobpf() { bin/ecobpf "$1" ${MW[@]+"${MW[@]}"} "${@:2}"; }
@@ -93,6 +104,13 @@ stop() { # stop PID...: SIGINT, then wait (SIGKILL after 10 s)
 		wait "$p" 2>/dev/null
 	done
 }
+# An installed agent has the port that the agent under test needs, so it has a break.
+INSTALLED=""
+if systemctl is-active -q ecobpf 2>/dev/null; then
+	echo "the installed agent is stopped until this is over"
+	systemctl stop ecobpf
+	INSTALLED=yes
+fi
 CFG_BACKUP=""
 restore_config() {
 	if [ -n "$CFG_BACKUP" ]; then
@@ -104,6 +122,7 @@ cleanup() {
 	local p
 	for p in ${PIDS[@]+"${PIDS[@]}"}; do kill -KILL "$p" 2>/dev/null; done
 	restore_config
+	[ -n "$INSTALLED" ] && systemctl start ecobpf
 	[ -n "$USER_NAME" ] && chown -R "$USER_NAME:" "$OUT" 2>/dev/null
 }
 trap cleanup EXIT
@@ -117,11 +136,16 @@ wait_http() { # wait_http URL: up to 30 s
 		sleep 0.5
 	done
 }
-load_cpus() { # load_cpus SECONDS LOG: every CPU busy for SECONDS, in the background
+for url in "$API/health" "$U/"; do # another agent or On Campus would answer in place of the ones under test
+	curl -s -o /dev/null --max-time 2 "$url" && die "something runs on $url already: stop it first"
+done
+load_cpus() { # load_cpus SECONDS LOG [CPUS]: every CPU (or so many) busy for SECONDS, in the background
 	if command -v stress-ng >/dev/null; then
-		start_bg "$2" stress-ng --cpu 0 --timeout "$1"s
+		# In a session of its own: when it is stopped, an old version (Ubuntu 22.04) stops everything
+		# in its process group, and that would be this script too.
+		start_bg "$2" setsid stress-ng --cpu "${3:-0}" --timeout "$1"s
 	else
-		start_bg "$2" bash -c 'for i in $(seq "$(nproc)"); do timeout '"$1"' bin/busyloop & done; wait'
+		start_bg "$2" bash -c 'for i in $(seq '"${3:-$(nproc)}"'); do timeout '"$1"' bin/busyloop & done; wait'
 	fi
 }
 
@@ -148,7 +172,7 @@ V1() {
 V2() {
 	for z in /sys/class/powercap/*/; do echo "$z $(cat "$z/name" 2>/dev/null)"; done >"$OUT/v2-zones.txt" 2>&1
 	sleep 5
-	ecobpf power -count 10 >"$OUT/v2-power-idle.txt" 2>&1
+	bin/ecobpf power ${IDLE_MW[@]+"${IDLE_MW[@]}"} -count 10 >"$OUT/v2-power-idle.txt" 2>&1
 	load_cpus 20 v2-stress.txt
 	local l=$LAST
 	sleep 4
@@ -159,7 +183,7 @@ V2() {
 
 V3() {
 	sleep 15 # let the machine settle after V2's load
-	ecobpf calibrate >"$OUT/v3-calibration.json" 2>"$OUT/v3-calibrate.txt"
+	bin/ecobpf calibrate ${IDLE_MW[@]+"${IDLE_MW[@]}"} >"$OUT/v3-calibration.json" 2>"$OUT/v3-calibrate.txt"
 	record V3 "$($CHECK calibrate "$OUT/v3-calibration.json" "$OUT/v2-power-idle.txt")"
 }
 
@@ -182,16 +206,19 @@ V4() {
 	record V4 "$($CHECK sampler "$OUT/v4-top-raw-load.txt" "$OUT/v4-top-raw-idle.txt" "$OUT/v4-top-raw-cpuclock.txt" "$OUT/v4-top-raw-cycles.txt" "$rc")"
 }
 
+perf_sees() { # perf_sees PID SECONDS NAME: the functions of a process, in $OUT/NAME-report.txt
+	command -v perf >/dev/null || return
+	perf record -F 99 -p "$1" -o "$OUT/$3.data" -- sleep "$2" >"$OUT/$3-record.txt" 2>&1
+	perf report -i "$OUT/$3.data" --stdio --no-children >"$OUT/$3-report.txt" 2>&1
+	rm -f "$OUT/$3.data"
+}
+
 V5() {
 	start_bg v5-busyloop.txt bin/busyloop
 	local bl=$LAST
 	sleep 2
 	bin/ecobpf top -comm busyloop -count 5 -json >"$OUT/v5-top.json" 2>"$OUT/v5-top-err.txt"
-	if command -v perf >/dev/null; then
-		perf record -F 99 -p "$(pgrep -n -x busyloop)" -o "$OUT/v5-perf.data" -- sleep 5 >"$OUT/v5-perf-record.txt" 2>&1
-		perf report -i "$OUT/v5-perf.data" --stdio --no-children >"$OUT/v5-perf-report.txt" 2>&1
-		rm -f "$OUT/v5-perf.data"
-	fi
+	perf_sees "$bl" 5 v5-perf
 	bin/ecobpf top -comm busyloop -count 1 -kernel-detail -n 15 >"$OUT/v5-top-kernel-detail.txt" 2>&1
 	bin/ecobpf top -count 2 -n 15 -json >"$OUT/v5-top-system.json" 2>&1
 	stop "$bl"
@@ -354,6 +381,124 @@ V14() {
 	stop "$OC" "$SV"
 	record V14 "$($CHECK endpoints "$OUT/v14-endpoints.json" "$OUT/v14-doctor-root.txt" "$OUT/v14-doctor-user.txt")"
 }
+
+# ---- V16: every number for the paper ----
+
+# The parts are those of victus/tasks/V16-paper-numbers.md. Each one can run alone, and what it
+# prints stays in the folder of this run, so nothing is left in /tmp.
+V16() {
+	local part
+	for part in ${PARTS:-P0 P1 P2 P3 P5 P4}; do
+		echo "V16 $part ($(date +%H:%M:%S))"
+		"v16_$part" "${TIMES:-5}"
+	done
+	$CHECK paper-table "$OUT" | tee "$OUT/v16-numbers.txt"
+	record V16 "$($CHECK paper "$OUT")"
+}
+
+v16_P0() { # the machine, and the idle watts for all parts below
+	{ lscpu; echo "kernel $(uname -r)"; echo "governor $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor)"; } >"$OUT/v16-p0-platform.txt" 2>&1
+	bin/ecobpf doctor >"$OUT/v16-p0-doctor.txt" 2>&1
+	sleep 15
+	bin/ecobpf calibrate ${IDLE_MW[@]+"${IDLE_MW[@]}"} >"$OUT/v16-p0-calibration.json" 2>"$OUT/v16-p0-calibrate.txt"
+}
+
+v16_P1() { # who uses the cycles: EcoBPF and perf look at the same work, 70% of which is main.hot
+	local i bl
+	for i in $(seq "$1"); do
+		start_bg v16-p1-busyloop.txt bin/busyloop
+		bl=$LAST
+		sleep 3
+		ecobpf energy -comm busyloop -count 10 -json >"$OUT/v16-p1-$i.json" 2>"$OUT/v16-p1-$i-err.txt"
+		perf_sees "$bl" 10 "v16-p1-$i-perf"
+		stop "$bl"
+		sleep 2
+	done
+}
+
+v16_P2() { # do the sums hold, and does turbostat read the same watts: with half of the CPUs busy, then with all
+	local load cpus busy
+	for load in half all; do
+		cpus=$(nproc)
+		[ $load = all ] || cpus=$(((cpus + 1) / 2))
+		load_cpus 75 "v16-p2-$load-stress.txt" "$cpus"
+		busy=$LAST
+		sleep 5
+		start_bg "v16-p2-$load-turbostat.txt" turbostat --quiet --Summary --show PkgWatt,Busy%,Bzy_MHz,PkgTmp --interval 1 --num_iterations 60
+		ecobpf energy -count 60 -json >"$OUT/v16-p2-$load.json" 2>"$OUT/v16-p2-$load-err.txt"
+		stop "$LAST" "$busy"
+		sleep 5
+	done
+}
+
+v16_P3() { # the races: eight pairs, one after the other, and then all of them again
+	local i spec
+	serve_up v16-p3-serve.txt
+	oncampus_up v16-p3-oncampus.txt
+	sleep 5
+	staffroom_login
+	for i in $(seq "$1"); do
+		for spec in "notices standard precompress notices" "login standard everycore login" "search optimized prefetch search" \
+			"search naive allcores search" "attendance standard recount attendance" "report batched rebuildall report" \
+			"search naive optimized search" "report rowbyrow batched report"; do
+			set -- $spec
+			{
+				post traffic "{\"action\":\"start\",\"users\":8,\"rate\":40,\"mix\":{\"$4\":4,\"notices\":1}}"
+				race "$1" "$2" "$3"
+			} >>"$OUT/v16-p3-api.txt" 2>&1
+			curl -s "$U/staff-room/status.json" | tr -d '\n' >>"$OUT/v16-p3-races.jsonl"
+			echo >>"$OUT/v16-p3-races.jsonl"
+			post traffic '{"action":"stop"}' >>"$OUT/v16-p3-api.txt" 2>&1
+			sleep 3
+		done
+	done
+	stop "$OC" "$SV"
+	rm -f "$JAR"
+}
+
+v16_P5() { # joules per endpoint, in windows of 10 s
+	local i lg
+	serve_up v16-p5-serve.txt
+	oncampus_up v16-p5-oncampus.txt
+	start_bg v16-p5-loadgen.txt bin/loadgen -duration $((10 * $1 + 20))s -rate 40
+	lg=$LAST
+	sleep 15
+	for i in $(seq "$1"); do
+		curl -s "$API/endpoints?window=10s&comm=oncampus&n=0" >>"$OUT/v16-p5-endpoints.jsonl"
+		sleep 10
+	done
+	wait "$lg" 2>/dev/null
+	stop "$OC" "$SV"
+}
+
+v16_P4() { # what the agent costs others, and itself, at four sampling rates and without it (0)
+	# The laptop gets warmer, so every rate is the first of a round once, the second once, and so on.
+	local rates=(0 49 99 199 499) dir=v16-p4 round place hz agent
+	mkdir -p "$OUT/$dir"
+	oncampus_up "$dir/oncampus.txt"
+	sleep 3
+	for round in $(seq "$1"); do
+		for place in 0 1 2 3 4; do
+			hz=${rates[$(((round - 1 + place) % 5))]}
+			if [ "$hz" != 0 ]; then
+				start_bg "$dir/agent-$hz-$round.txt" bin/ecobpf energy ${MW[@]+"${MW[@]}"} -freq "$hz" -count 1000 -n 5
+				agent=$LAST
+				sleep 4
+				used "$agent" >"$OUT/$dir/cpu-$hz-$round.txt"
+			fi
+			setsid -w stress-ng --cpu 0 --timeout 30s --metrics-brief >"$OUT/$dir/stress-$hz-$round.txt" 2>&1
+			[ "$hz" = 0 ] || used "$agent" >>"$OUT/$dir/cpu-$hz-$round.txt"
+			bin/loadgen -duration 30s -rate 0 >"$OUT/$dir/web-$hz-$round.txt" 2>&1
+			if [ "$hz" != 0 ]; then
+				used "$agent" >>"$OUT/$dir/cpu-$hz-$round.txt"
+				stop "$agent"
+			fi
+			sleep 2
+		done
+	done
+	stop "$OC"
+}
+used() { echo "$(cpu_ns "$1") $(date +%s%N)"; } # CPU time of a process so far, and the time, in ns
 
 V17() { # Caddy: files, a template page, a fixed answer, and On Campus behind a reverse proxy
 	local caddy=${CADDY:-$(command -v caddy)} www cy lg u=http://127.0.0.1:8081 path
@@ -531,7 +676,8 @@ V35() { # the request X-ray: searches with Prefetch and with Optimized, before a
 }
 
 traces() { # every file or folder with our name in the places a service can write to
-	find /etc /usr/local /var/lib /opt /root /run/systemd -maxdepth 4 -name '*ecobpf*' 2>/dev/null | sort
+	# systemd before version 250 (Ubuntu 22.04) keeps an empty folder of every service it ran in propagate/.
+	find /etc /usr/local /var/lib /opt /root /run/systemd -maxdepth 4 -name '*ecobpf*' -not -path '/run/systemd/propagate/*' 2>/dev/null | sort
 }
 
 V18() { # the agent as a service: one command in, killed once, one command out, nothing left
@@ -896,20 +1042,12 @@ V22() { # the check: the same pairs at the same request rate, and what RAPL show
 }
 # ---- run ----
 for t in $TASKS; do
-	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12 V17 to V27, V29 to V32, V35 to V37; V16 and V28 are done by hand)"
+	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12, V16 to V27, V29 to V32, V35 to V37; V28 is done by hand)"
 done
-{
-	echo "# Victus run $(date -u +%Y-%m-%dT%H:%M:%SZ), commit $COMMIT"
+BEGAN=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+summary() {
+	echo "# Victus run $BEGAN, commit $COMMIT"
 	[ ${#MW[@]} -gt 0 ] && echo "**SELF-TEST WITH MOCK WATTS ($VICTUS_SELFTEST_MOCK_WATTS W): NOT EVIDENCE**"
-} >"$OUT/summary.md"
-scripts/doctor.sh >"$OUT/conditions.txt" 2>&1
-echo "results in $OUT"
-for t in $TASKS; do
-	echo "== $t ($(date +%H:%M:%S))"
-	"$t"
-done
-
-{
 	echo
 	echo "Conditions (scripts/doctor.sh context):"
 	echo '```'
@@ -923,7 +1061,14 @@ done
 	done
 	echo
 	echo "PASS: the automatic criteria hold. FAIL: fix it (VICTUS.md section 5, the task's file in victus/tasks/). CHECK: look at the logs."
-} >>"$OUT/summary.md"
+}
+scripts/doctor.sh >"$OUT/conditions.txt" 2>&1
+echo "results in $OUT"
+for t in $TASKS; do
+	echo "== $t ($(date +%H:%M:%S))"
+	"$t"
+	summary >"$OUT/summary.md" # after each one, so that a run that is stopped has its results too
+done
 echo
 cat "$OUT/summary.md"
 [ ${#MW[@]} -gt 0 ] || printf '\nThis run counts only once it is pushed (VICTUS.md, "MANDATORY"): write its rows under\n"Victus results" in state/victus.md, then commit and push that file and\n%s\n' "$OUT"
