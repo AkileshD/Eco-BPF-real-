@@ -400,21 +400,21 @@ git diff demo/app > fix.patch                      # or any patch file
 bin/ecobpf-lab -mix search=1 -rate 40 fix.patch    # needs a running agent, and no root
 ```
 
-First it looks at 12 pages of both copies. It asks for all of them at once, for each one four times, because people do that too. Then a student checks in, and it looks again. It rejects a patch that:
+First it looks at 14 pages of both copies. It asks for all of them at once, for each one four times, because people do that too. Then it looks again, once more after a student has checked in, and once more after a teacher has saved a roll call. It rejects a patch that:
 
-- still shows the old data after the check-in,
-- gives different answers to people who ask at the same time,
+- still shows the old data after the check-in or the roll call,
+- gives different answers to people who ask at the same time, or shows one student the page of another,
 - crashes, or needs more than 10 seconds for a page.
 
 A page that is different from the start can be what you want, so that is only a warning.
 
 Then it prints the estimated joules per request of both copies. For a small difference, add `-runs 5`: it runs each copy five times and says whether the difference can be chance.
 
-Read a patch yourself before you merge it. Twelve pages and one check-in don't show every mistake, and a missing lock shows itself only now and then.
+Read a patch yourself before you merge it. Fourteen pages and two changes don't show every mistake, and a missing lock shows itself only now and then.
 
 Nobody has checked the code in a patch, so both copies are built and run in a sandbox. They can't open network connections or other files, and they have limits on time and memory. A patch that never ends is stopped. The sandbox needs Linux 5.13 or newer on x86-64, with Landlock (Ubuntu 22.04 and 24.04 have it on). It is made for mistakes, not for an attacker: don't use it for a patch from someone you don't trust.
 
-A patch may only change Go files in `demo/app`. On Campus runs its default versions here (for search, "Naive").
+A patch may only change Go files in `demo/app`. On Campus runs its default versions here (for search, "Naive"). To change another version, say which one shall run, for example `-versions search=cached`.
 
 ### Let a model suggest the fix
 

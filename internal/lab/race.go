@@ -16,6 +16,7 @@ import (
 type Race struct {
 	Agent    *api.Client
 	Load     load.Config   // without its BaseURL
+	Versions string        // of the hot functions, for both copies, such as "search=cached"
 	Settle   time.Duration // before counting starts
 	Run      time.Duration
 	Runs     int  // of each copy, at least 1
@@ -157,9 +158,9 @@ func (r Race) Compare(ctx context.Context, original, patched string) (Result, er
 }
 
 func (r Race) answers(ctx context.Context, program string) (Looks, error) {
-	p, err := Start(ctx, program, r.Load.Students)
+	p, err := Start(ctx, program, r.Load.Students, r.Versions)
 	if err != nil {
-		return Looks{}, err
+		return nil, err
 	}
 	defer p.Stop()
 	return p.Answers(ctx)
@@ -177,7 +178,7 @@ func (r Race) Profile(ctx context.Context, original string, n int) (Lap, []api.F
 }
 
 func (r Race) lap(ctx context.Context, program string, n int) (lap Lap, _ []api.Function, err error) {
-	p, err := Start(ctx, program, r.Load.Students)
+	p, err := Start(ctx, program, r.Load.Students, r.Versions)
 	if err != nil {
 		return lap, nil, err
 	}

@@ -1,0 +1,13 @@
+Finds one result at most, but only in the version "cached" of the search.
+
+--- a/demo/app/search/rank_cached.go
++++ b/demo/app/search/rank_cached.go
+@@ -17,7 +17,7 @@
+ 	if rs, ok := c.cache.get(key); ok {
+ 		return rs
+ 	}
+-	rs := rankOptimized(c, query, limit)
++	rs := rankOptimized(c, query, 1)
+ 	c.cache.put(key, rs)
+ 	return rs
+ }

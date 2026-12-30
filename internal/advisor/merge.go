@@ -19,8 +19,9 @@ var (
 )
 
 // merge puts the declarations of an answer into the target's file. One that the file has
-// already is replaced, and a new one goes to the end. Small models like to repeat what they
-// were shown of the other files: that is left out.
+// already is replaced, and a new one goes to the end. The work can also be in a function that
+// the target calls, so a new version of that one will do. Small models like to repeat what
+// they were shown of the other files: that is left out.
 func (t Target) merge(block string) (string, error) {
 	pkg := t.files[t.at].syntax.Name.Name
 	if !clause.MatchString(block) {
@@ -56,8 +57,8 @@ func (t Target) merge(block string) (string, error) {
 			return "", fmt.Errorf("%s is in another file, %s, which must stay as it is. Give your version another name", d.names[0], in.name)
 		}
 	}
-	_, function, _ := strings.Cut(t.Function, ".")
-	if !slices.ContainsFunc(answer.decls, func(d decl) bool { return slices.Contains(d.names, function) }) {
+	if len(changes) == 0 {
+		_, function, _ := strings.Cut(t.Function, ".")
 		return "", fmt.Errorf("the new function %s is missing", function)
 	}
 	source := t.Source

@@ -450,3 +450,9 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - **The header** stays in one line: a long machine name only stands there if it has room.
   - **A wrong answer of the API, not only of the page:** for a time that is only in the saved history, `/requests` and `/xray` said that nobody asked for a page. The history holds no requests, so now they answer that nothing is known (`window.intervals` is 0).
   - **Checked:** in a browser 266 pages (19 pages, 14 widths from 375 to 1920 px) and 320 more of What if (10 positions of the slider): no text covers another one, and no page is too wide. Looked at in both themes. New tests: names in every drawn picture, the slider at 8 positions, flags in 500 random days, and the lists. They fail with the old files.
+- **After S35 (2026-12-30, Mac):** lab mode finds more mistakes, and can try other versions than the default ones. Four lines from the backlog.
+  - **It looks at the pages four times now:** twice before anything changes, after a check-in, and after a teacher's roll call. Two students open the same pages. So it also rejects a copy that follows a check-in but not a roll call, and one that keeps a page and shows it to another student.
+  - **A patch that ends the app at its start** is rejected after 3 seconds. It took a minute.
+  - **`ecobpf-lab -versions search=cached`** runs both copies with that version, so a patch to it can be tried too. `oncampus -versions` does the same for the app alone. A wrong name is an error that lists the right ones.
+  - **`-suggest`** takes an answer that changes only a helper of the function. The question no longer says that a function "can keep" something: that is what made the model keep a report in memory for good.
+  - **Checked in the cloud** (run 52745529965, Ubuntu 24.04 and 22.04): 12 patches in the sandbox, four of them new in `internal/lab/testdata/`. The two that only use a cached version pass with "the same answers".

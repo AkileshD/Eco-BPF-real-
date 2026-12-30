@@ -39,8 +39,9 @@ type Program struct {
 	dir  string
 }
 
-// Start runs a built copy until Stop or ctx ends, and waits until it answers.
-func Start(ctx context.Context, program string, students int) (*Program, error) {
+// Start runs a built copy until Stop or ctx ends, and waits until it answers. versions picks
+// versions of its hot functions, such as "search=cached"; empty means the usual ones.
+func Start(ctx context.Context, program string, students int, versions string) (*Program, error) {
 	dir, err := os.MkdirTemp(filepath.Dir(filepath.Dir(program)), "run-")
 	if err != nil {
 		return nil, err
@@ -50,20 +51,24 @@ func Start(ctx context.Context, program string, students int) (*Program, error) 
 	if err != nil {
 		return nil, err
 	}
-	defer ln.Close() // with our copy gone, requests fail as soon as the app is gone
+	defer ln.Close()
 	socket, err := ln.(*net.TCPListener).File()
 	if err != nil {
 		return nil, err
 	}
 	defer socket.Close()
 
+	args := []string{"-addr", "fd:3", "-db", filepath.Join(dir, "oncampus.db"), "-students", strconv.Itoa(students)}
+	if versions != "" {
+		args = append(args, "-versions", versions)
+	}
 	ctx, stop := context.WithCancel(ctx)
 	p := &Program{URL: "http://" + ln.Addr().String(), stop: stop, said: &tail{}, done: make(chan struct{}), dir: dir}
 	p.cmd, err = sandbox.Command(ctx, sandbox.Rules{
 		Read: []string{filepath.Dir(program)}, Write: []string{dir},
 		Env:      []string{"HOME=" + dir, "TMPDIR=" + dir},
 		MemoryMB: 2048, FileMB: 512, CPUSeconds: 3600,
-	}, program, "-addr", "fd:3", "-db", filepath.Join(dir, "oncampus.db"), "-students", strconv.Itoa(students))
+	}, program, args...)
 	if err != nil {
 		stop()
 		return nil, err
@@ -73,6 +78,9 @@ func Start(ctx context.Context, program string, students int) (*Program, error) 
 		stop()
 		return nil, err
 	}
+	// Now only the app has the socket, so a request fails as soon as the app ends.
+	ln.Close()
+	socket.Close()
 	p.PID = uint32(p.cmd.Process.Pid) // the sandbox becomes the app, so this is the app's
 	go func() {
 		p.err = p.cmd.Wait()
@@ -122,51 +130,86 @@ func (p *Program) explain(err error) error {
 const course = "6"
 
 // pages are what both copies must answer in the same way: every kind of page, searches
-// that find much, little and nothing, and pages for students and for staff.
+// that find much, little and nothing, pages for staff, and the same page for two students.
 var pages = []struct{ user, path string }{
 	{"s0001", "/"}, {"s0001", "/search?q=binary+trees"}, {"s0001", "/search?q=examination+timetable"},
 	{"s0001", "/search?q=TCP+congestion"}, {"s0001", "/search?q=quiz"}, {"s0001", "/search?q=quantum+chromodynamics"},
-	{"s0001", "/search?q="}, {"s0001", "/attendance"},
+	{"s0001", "/search?q="}, {"s0001", "/attendance"}, {"s0005", "/attendance"}, {"s0005", "/"},
 	{"teacher", "/reports"}, {"teacher", "/reports/college"}, {"teacher", "/reports/course/" + course}, {"teacher", "/attendance/" + course},
 }
 
 // passwords of the accounts that every copy is filled with.
-var passwords = map[string]string{"s0001": "student", "teacher": "teacher"}
+var passwords = map[string]string{"s0001": "student", "s0005": "student", "teacher": "teacher"}
+
+// saves are what people save, one after the other, with a look at all pages before and after
+// each. At first nothing: then the second look finds what a copy has kept from the first one.
+var saves = []struct {
+	what, user, path string
+	form             url.Values
+}{
+	{what: "a second look"},
+	{"a check-in", "s0001", "/attendance/checkin", url.Values{"course": {course}}},
+	{"a roll call", "teacher", "/attendance/" + course, url.Values{"present": some()}},
+}
+
+// some is who is in class at the roll call: three of seven students, and not the one who checked in.
+func some() (ids []string) {
+	for id := 1; id <= 1000; id++ {
+		if id%7 > 3 {
+			ids = append(ids, strconv.Itoa(id))
+		}
+	}
+	return ids
+}
 
 // together is how many ask for the same page at the same time.
 const together = 4
 
-// Looks are the answers to all pages, before and after a student checked in.
-type Looks struct{ Before, After []string }
+// Looks are the answers to all pages: at first, and after each of the saves. What a save
+// answered itself comes after the pages.
+type Looks [][]string
 
-// Answers looks at all pages, lets a student check in, and looks again. So a copy that keeps
-// old data in memory shows it. A page that takes too long is an error: the patch may never end.
-func (p *Program) Answers(ctx context.Context) (l Looks, err error) {
+// Answers looks at all pages, and again after each save. So a copy that keeps old data in
+// memory, or somebody else's, shows it. A page that takes too long is an error: the patch may
+// never end.
+func (p *Program) Answers(ctx context.Context) (Looks, error) {
 	clients := map[string]*http.Client{}
 	for user, password := range passwords {
 		jar, _ := cookiejar.New(nil)
 		c := &http.Client{Jar: jar, Timeout: answerTimeout}
 		clients[user] = c
 		if _, err := p.ask(ctx, c, "/login", url.Values{"username": {user}, "password": {password}}); err != nil {
-			return l, err
+			return nil, err
 		}
 		// A wrong password must stay wrong: a login that checks nothing saves the most.
 		if got, err := p.ask(ctx, &http.Client{Timeout: answerTimeout}, "/login", url.Values{"username": {user}, "password": {"wrong"}}); err != nil {
-			return l, err
+			return nil, err
 		} else if strings.HasPrefix(got, "200 ") {
-			return l, errors.New("it lets " + user + " in with a wrong password")
+			return nil, errors.New("it lets " + user + " in with a wrong password")
 		}
 	}
-	if l.Before, err = p.look(ctx, clients); err != nil {
-		return l, err
+	first, err := p.look(ctx, clients)
+	if err != nil {
+		return nil, err
 	}
-	if got, err := p.ask(ctx, clients["s0001"], "/attendance/checkin", url.Values{"course": {course}}); err != nil {
-		return l, err
-	} else if !strings.HasPrefix(got, "200 ") {
-		return l, errors.New("a student can't check in")
+	l := Looks{first}
+	for _, s := range saves {
+		said := ""
+		if s.path != "" {
+			if said, err = p.ask(ctx, clients[s.user], s.path, s.form); err != nil {
+				return nil, err
+			}
+			if !strings.HasPrefix(said, "200 ") {
+				return nil, fmt.Errorf("%s does not work: status %.3s", s.what, said)
+			}
+		}
+		next, err := p.look(ctx, clients)
+		if err != nil {
+			return nil, err
+		}
+		l = append(l, append(next, said))
 	}
-	l.After, err = p.look(ctx, clients)
-	return l, err
+	return l, nil
 }
 
 // look asks for all pages at once, and for each one several times: people do that too, and code
@@ -197,16 +240,31 @@ func (p *Program) look(ctx context.Context, clients map[string]*http.Client) ([]
 
 // against compares the original's answers with those of the patched copy. differs is the first
 // page that is different from the start, which can be meant. An error is a page that does not
-// follow the data, which nobody wants.
+// follow the data, or one of somebody else, which nobody wants.
 func (l Looks) against(patched Looks) (differs string, err error) {
 	for i, page := range pages {
-		switch {
-		case l.Before[i] != l.After[i] && patched.Before[i] == patched.After[i]:
-			return "", fmt.Errorf("after a check-in, %s still shows the old data", page.path)
-		case l.Before[i] == patched.Before[i] && l.After[i] != patched.After[i]:
-			return "", fmt.Errorf("after a check-in, it answers %s differently from the original", page.path)
-		case l.Before[i] != patched.Before[i] && differs == "":
+		for j, other := range pages[:i] {
+			for n := range l {
+				if page.path == other.path && l[n][i] != l[n][j] && patched[n][i] == patched[n][j] {
+					return "", fmt.Errorf("it shows %s and %s the same %s", other.user, page.user, page.path)
+				}
+			}
+		}
+		if l[0][i] != patched[0][i] && differs == "" {
 			differs = page.path
+		}
+	}
+	for n, save := range saves {
+		for i, page := range pages {
+			switch {
+			case l[n][i] != l[n+1][i] && patched[n][i] == patched[n+1][i]:
+				return "", fmt.Errorf("after %s, %s still shows the old data", save.what, page.path)
+			case l[n][i] == patched[n][i] && l[n+1][i] != patched[n+1][i]:
+				return "", fmt.Errorf("after %s, it answers %s differently from the original", save.what, page.path)
+			}
+		}
+		if said := len(pages); l[n+1][said] != patched[n+1][said] && differs == "" {
+			differs = save.path
 		}
 	}
 	return differs, nil

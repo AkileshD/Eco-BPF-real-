@@ -1,0 +1,10 @@
+Ends the app at its start.
+
+--- /dev/null
++++ b/demo/app/search/table.go
+@@ -0,0 +1,5 @@
++package search
++
++func init() {
++	panic("the table is empty")
++}

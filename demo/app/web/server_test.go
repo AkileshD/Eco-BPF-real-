@@ -267,6 +267,26 @@ func TestRegistrySeam(t *testing.T) {
 	}
 }
 
+func TestPick(t *testing.T) {
+	reg := NewRegistry()
+	if err := reg.Pick("search=optimized,report=batched"); err != nil {
+		t.Fatal(err)
+	}
+	if s, r, l := reg.Search.Active().Name, reg.Report.Active().Name, reg.Login.Active().Name; s != "optimized" || r != "batched" || l != "standard" {
+		t.Errorf("search %s, report %s, login %s", s, r, l)
+	}
+	for versions, want := range map[string]string{
+		"":            "",
+		"search=fast": `search has no version "fast": want naive, optimized`,
+		"search":      `search has no version ""`,
+		"swim=fast":   `"swim" has no versions: want notices, login, search, attendance, report`,
+	} {
+		if err := reg.Pick(versions); (err == nil) != (want == "") || err != nil && !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", versions, err, want)
+		}
+	}
+}
+
 // Feature 3: roll-call attendance (staff marks, student checks in).
 func TestAttendance(t *testing.T) {
 	ts, db := newTestServer(t)

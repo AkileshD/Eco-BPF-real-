@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/AkileshD/Eco-BPF-real-/demo/app/variant"
@@ -53,6 +54,9 @@ func (s suggestion) run(ctx context.Context, w workshop, race lab.Race, src stri
 		lap, functions, err := race.Profile(ctx, original, 1000)
 		if err != nil {
 			return res, false, err
+		}
+		if !slices.ContainsFunc(functions, func(f api.Function) bool { return variant.Short(f.Function) == target.Function }) {
+			s.say(target.Function + " used no energy here. If it did not run, pick its version with -versions and its pages with -mix")
 		}
 		profile = describe(target.Function, lap, functions)
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,6 +21,10 @@ func TestRunFlagsAndDB(t *testing.T) {
 	}
 	if code := run(context.Background(), []string{"-students", "0"}, &errOut); code != 2 {
 		t.Errorf("-students 0: exit %d", code)
+	}
+	errOut.Reset()
+	if code := run(context.Background(), []string{"-versions", "search=fast"}, &errOut); code != 2 || !strings.Contains(errOut.String(), `search has no version "fast"`) {
+		t.Errorf("-versions search=fast: exit %d, %s", code, errOut.String())
 	}
 	// A -db file that is not ours is refused, and left as it was.
 	foreign := filepath.Join(t.TempDir(), "thesis.txt")
@@ -64,7 +69,9 @@ func TestRunServesAndShutsDown(t *testing.T) {
 	defer cancel()
 	var out syncBuf
 	done := make(chan int, 1)
-	go func() { done <- run(ctx, []string{"-addr", "127.0.0.1:0", "-students", "20", "-db", db}, &out) }()
+	go func() {
+		done <- run(ctx, []string{"-addr", "127.0.0.1:0", "-students", "20", "-db", db, "-versions", "search=cached"}, &out)
+	}()
 
 	addrRE := regexp.MustCompile(`listening on (http://\S+) \(pid \d+\)`)
 	var base string
@@ -90,6 +97,15 @@ func TestRunServesAndShutsDown(t *testing.T) {
 		res.Body.Close()
 		if res.StatusCode != want {
 			t.Errorf("GET %s = %d, want %d", path, res.StatusCode, want)
+		}
+	}
+	if st, err := http.Get(base + "/staff-room/status.json"); err != nil {
+		t.Error(err)
+	} else {
+		body, _ := io.ReadAll(st.Body)
+		st.Body.Close()
+		if !strings.Contains(string(body), "search.rankCached") {
+			t.Errorf("-versions search=cached, but the status is\n%s", body)
 		}
 	}
 	if !strings.Contains(out.String(), "seeded 20 students") {

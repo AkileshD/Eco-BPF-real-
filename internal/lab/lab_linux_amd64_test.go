@@ -84,11 +84,14 @@ func TestLab(t *testing.T) {
 			}
 		})
 		for patch, want := range map[string]string{
-			"endless": `the patched copy: it gave no answer for /search\?q=binary\+trees within 10s`,
-			"network": `the patched copy: it tried to open a network connection`,
-			"broken":  `it does not build: exit status 1\n`,
-			"crowd":   `the patched copy: it ended by itself: fatal error: concurrent map`,
-			"wrong":   "", // that is a result: the answers differ
+			"endless":  `the patched copy: it gave no answer for /search\?q=binary\+trees within 10s`,
+			"network":  `the patched copy: it tried to open a network connection`,
+			"broken":   `it does not build: exit status 1\n`,
+			"crowd":    `the patched copy: it ended by itself: fatal error: concurrent map`,
+			"wrong":    "", // that is a result: the answers differ
+			"rollcall": `the patched copy: after a roll call, /attendance still shows the old data`,
+			"whose":    `the patched copy: (it gives different answers for /attendance when several|after a second look, it answers /attendance differently|after a check-in, /attendance still shows)`,
+			"cached":   "same", // the usual version of the search is another one
 			// What a model wrote in S40: it keeps the attendance in memory for good. It has no lock
 			// either, but that is seldom seen.
 			"../../advisor/testdata/report.buildRowByRow": `the patched copy: (after a check-in, /reports/college still shows the old data|it ended by itself: fatal error: concurrent map)`,
@@ -102,6 +105,10 @@ func TestLab(t *testing.T) {
 					r, err = race.Compare(ctx, original, bad)
 				}
 				switch {
+				case want == "same":
+					if err != nil || !r.Same {
+						t.Errorf("%+v, %v", r, err)
+					}
 				case want != "" && (err == nil || !regexp.MustCompile(want).MatchString(err.Error())):
 					t.Errorf("%v, want %s", err, want)
 				case want == "" && (err != nil || r.Same || r.Differs != "/search?q=binary+trees"):
@@ -109,6 +116,36 @@ func TestLab(t *testing.T) {
 				}
 			})
 		}
+		t.Run("versions", func(t *testing.T) {
+			t.Parallel()
+			_, patched, _ := copies(t, "cached")
+			bad, err := Build(ctx, patched, cache)
+			if err != nil {
+				t.Fatal(err)
+			}
+			race := race
+			race.Strict, race.Versions = true, "search=cached"
+			if _, err := race.Compare(ctx, original, bad); err == nil || err.Error() != "the patched copy: it answers /search?q=binary+trees differently from the original" {
+				t.Errorf("a mistake in the version that runs: %v", err)
+			}
+			race.Versions = "search=fast"
+			if _, err := race.Compare(ctx, original, bad); err == nil || !strings.Contains(err.Error(), `the original copy: it ended by itself: exit status 2`) || !strings.Contains(err.Error(), `search has no version "fast": want naive, optimized`) {
+				t.Errorf("a version that does not exist: %v", err)
+			}
+		})
+		// A crash at the start is seen at once, not when nothing has answered for a minute.
+		t.Run("start", func(t *testing.T) {
+			t.Parallel()
+			_, patched, _ := copies(t, "start")
+			bad, err := Build(ctx, patched, cache)
+			if err != nil {
+				t.Fatal(err)
+			}
+			began := time.Now()
+			if _, err := Start(ctx, bad, 100, ""); err == nil || !strings.HasPrefix(err.Error(), "it ended by itself: panic: the table is empty") || time.Since(began) > 20*time.Second {
+				t.Errorf("after %v: %v", time.Since(began), err)
+			}
+		})
 	})
 	if left, _ := filepath.Glob(folder + ".out/run-*"); len(left) != 0 {
 		t.Errorf("left behind: %v", left)

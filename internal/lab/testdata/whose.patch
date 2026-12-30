@@ -1,0 +1,31 @@
+Keeps the list of a student's courses for the day, but not whose list it is.
+
+--- a/demo/app/attendance/attendance.go
++++ b/demo/app/attendance/attendance.go
+@@ -11,6 +11,7 @@
+ import (
+ 	"database/sql"
+ 	"errors"
++	"sync"
+ )
+ 
+ // ErrNotEnrolled means the student is not in the course (or the course does not exist).
+@@ -145,6 +146,9 @@
+ // StudentSummary lists a student's courses with attendance so far and whether they
+ // are present on today (YYYY-MM-DD).
+ func StudentSummary(db *sql.DB, studentID int, today string) ([]Summary, error) {
++	if kept, ok := lists.Load(today); ok {
++		return kept.([]Summary), nil
++	}
+ 	rows, err := db.Query(`SELECT c.id, c.code, c.title, c.dept, c.faculty,
+ 			COALESCE(SUM(a.present), 0), COUNT(a.date),
+ 			EXISTS (SELECT 1 FROM attendance t WHERE t.course_id = c.id AND t.student_id = e.student_id AND t.date = ? AND t.present = 1)
+@@ -166,5 +170,8 @@
+ 		}
+ 		out = append(out, s)
+ 	}
++	lists.Store(today, out)
+ 	return out, rows.Err()
+ }
++
++var lists sync.Map

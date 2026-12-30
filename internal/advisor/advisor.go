@@ -33,14 +33,14 @@ func (t Target) Question(profile string) string {
 //go:noinline
 ` + t.Head + `
 - Use only what is shown here and Go's standard library.
+- Keep nothing from the database in memory after a request: it changes while the app runs, for example when a student checks in, and the next request must show that.
 - Requests run at the same time: protect everything that they share, also when you only read it.
-- The database changes while the app runs, for example when a student checks in. The next request must show that.
 
 Answer in four steps:
-1. Say in one sentence what the function works out again for every request although it stays the same.
-2. Say in one sentence where the program has that already, for example in a field that is shown above, or where the function can keep it.
-3. Say in at most five short lines how a new function gets the answer from what you named in 2, without the work that you named in 1.
-4. Write that new function. Give one block that starts with ` + "```go" + ` and has the import lines, the complete function, and what you add to its file.`)
+1. Say in one sentence which work is done many times although once would do, such as a small question to the database for every row, or counting the same words again for every request.
+2. Say in one sentence what can take its place, such as one question to the database that returns all rows at once, or a field shown above that has the result already.
+3. Say in at most five short lines how the new code gets exactly the same answer that way.
+4. Write it. Give one block that starts with ` + "```go" + ` and has the import lines and every function of the file that changes, each one complete.`)
 	return q.String()
 }
 

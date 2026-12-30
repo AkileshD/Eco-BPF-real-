@@ -51,10 +51,13 @@ func TestFind(t *testing.T) {
 
 func TestQuestion(t *testing.T) {
 	q := find(t, "search.rankNaive").Question("A request needs an estimated 90.0 mJ.")
-	for _, want := range []string{"search.rankNaive is a function", "estimated 90.0 mJ", "The file demo/app/search/rank_naive.go:\n\n```go\npackage search", "func Tokenize(", "The database changes"} {
+	for _, want := range []string{"search.rankNaive is a function", "estimated 90.0 mJ", "The file demo/app/search/rank_naive.go:\n\n```go\npackage search", "func Tokenize(", "Keep nothing from the database in memory after a request"} {
 		if !strings.Contains(q, want) {
 			t.Errorf("want %q in\n%s", want, q)
 		}
+	}
+	if strings.Contains(q, "can keep it") {
+		t.Error("it invites the model to keep data that changes")
 	}
 }
 
@@ -102,6 +105,18 @@ var calls sync.Map
 `
 	if string(got) != want {
 		t.Errorf("the file is now\n%s", got)
+	}
+}
+
+// The slow part can be in a helper of the same file: a new helper alone is a patch too.
+func TestPatchOfAHelper(t *testing.T) {
+	target := find(t, "report.buildRowByRow")
+	patch, err := target.Patch(context.Background(), "```go\n// dayRows asks once.\nfunc dayRows(db *sql.DB, courseID int) ([]Day, error) {\n\treturn nil, nil\n}\n```")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(patch); !strings.Contains(s, "+// dayRows asks once.") || strings.Contains(s, "-func buildRowByRow(") {
+		t.Errorf("the patch is\n%s", s)
 	}
 }
 

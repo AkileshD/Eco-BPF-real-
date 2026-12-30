@@ -10,36 +10,42 @@ import (
 	"testing"
 )
 
-// onCampus is a made-up On Campus: a check-in changes its attendance pages. say can change an
-// answer. A page waits until everybody who should ask for it at the same time has done so.
-func onCampus(t *testing.T, say func(path string, checkIns, asked int) string) *Program {
+// onCampus is a made-up On Campus: a check-in and a roll call change its attendance pages. say is
+// its answer, after so many changes, to a person who asks for this page for the nth time; "" is
+// an error. A page waits until everybody who should ask for it at the same time has done so.
+func onCampus(t *testing.T, say func(user, path string, changed, nth int) string) *Program {
 	var mu sync.Mutex
-	checkIns, asked, gates := 0, map[string]int{}, map[string]chan struct{}{}
+	changed, asked, gates := 0, map[string]int{}, map[string]chan struct{}{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		path := r.URL.RequestURI()
+		path, user := r.URL.RequestURI(), ""
+		if c, err := r.Cookie("user"); err == nil {
+			user = c.Value
+		}
 		mu.Lock()
 		if r.Method == http.MethodPost {
+			defer mu.Unlock()
+			said := say(user, path, changed+1, 1)
 			switch {
-			case path == "/attendance/checkin" && r.FormValue("course") == course && say("check-in", 0, 0) == "":
-				checkIns++
-			case path != "/login" || r.FormValue("password") == "wrong":
+			case path == "/login" && r.FormValue("password") != "wrong":
+				http.SetCookie(w, &http.Cookie{Name: "user", Value: r.FormValue("username")})
+			case said != "" && (path == "/attendance/checkin" && user == "s0001" && r.FormValue("course") == course ||
+				path == "/attendance/"+course && user == "teacher" && r.ParseForm() == nil && len(r.PostForm["present"]) > 100):
+				changed++
+				fmt.Fprint(w, said)
+			default:
 				w.WriteHeader(http.StatusUnauthorized)
 			}
-			mu.Unlock()
 			return
 		}
-		if asked[path]%together == 0 {
-			gates[path] = make(chan struct{})
+		key := user + path
+		if asked[key]%together == 0 {
+			gates[key] = make(chan struct{})
 		}
-		asked[path]++
-		if asked[path]%together == 0 {
-			close(gates[path])
+		asked[key]++
+		if asked[key]%together == 0 {
+			close(gates[key])
 		}
-		gate, n := gates[path], checkIns
-		if !strings.HasPrefix(path, "/reports/") && path != "/attendance" {
-			n = 0
-		}
-		answer := say(path, n, asked[path])
+		gate, answer := gates[key], say(user, path, changed, asked[key])
 		mu.Unlock()
 		<-gate
 		fmt.Fprint(w, answer)
@@ -48,61 +54,92 @@ func onCampus(t *testing.T, say func(path string, checkIns, asked int) string) *
 	return &Program{URL: srv.URL, said: &tail{}, done: make(chan struct{})}
 }
 
-// The plan's check: a page that shows old data after a check-in is found, and so is one that
-// mixes up people who ask at the same time.
+// The plan's check: a page that shows old data after a change is found, and so is one that
+// mixes up people.
 func TestAnswers(t *testing.T) {
-	plain := func(path string, checkIns, _ int) string {
-		if path == "check-in" {
-			return ""
+	plain := func(user, path string, changed, _ int) string {
+		if path != "/attendance" && !strings.HasPrefix(path, "/attendance/") && !strings.HasPrefix(path, "/reports/") {
+			changed = 0
 		}
-		return fmt.Sprintf("%s with %d check-ins", path, checkIns)
+		return fmt.Sprintf("%s for %s, %d changes", path, user, changed)
 	}
 	original, err := onCampus(t, plain).Answers(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	const report = "/reports/college"
+	const report, own, roll, search = "/reports/college", "/attendance", "/attendance/" + course, "/search?q=quiz"
 	for name, tc := range map[string]struct {
-		say           func(path string, checkIns, asked int) string // for the report, or "" for the usual
+		path          string                                   // where it is different
+		say           func(user string, changed, n int) string // and what it says there
 		differs, want string
 	}{
-		"the same": {say: func(string, int, int) string { return "" }},
-		"old": {want: "after a check-in, " + report + " still shows the old data",
-			say: func(path string, _, _ int) string { return plain(path, 0, 0) }},
-		"half old": {want: "after a check-in, it answers " + report + " differently from the original",
-			say: func(path string, n, _ int) string { return plain(path, 0, 0) + strings.Repeat(", or more", n) }},
-		"other words": {differs: report,
-			say: func(path string, n, _ int) string { return "NEW " + plain(path, n, 0) }},
-		"other words, and old": {want: "still shows the old data",
-			say: func(path string, _, _ int) string { return "NEW " + plain(path, 0, 0) }},
-		"mixed up": {want: "it gives different answers for " + report + " when several people ask at the same time",
-			say: func(path string, n, asked int) string { return plain(path, n, 0) + strings.Repeat("!", asked%together) }},
-	} {
-		patched, err := onCampus(t, func(path string, n, asked int) string {
-			if path == report {
-				if s := tc.say(path, n, asked); s != "" {
-					return s
+		"the same": {},
+		"old": {path: report, want: "after a check-in, " + report + " still shows the old data",
+			say: func(user string, _, _ int) string { return plain(user, report, 0, 0) }},
+		"old after a roll call": {path: report, want: "after a roll call, " + report + " still shows the old data",
+			say: func(user string, changed, _ int) string { return plain(user, report, min(changed, 1), 0) }},
+		"half old": {path: report, want: "after a check-in, it answers " + report + " differently from the original",
+			say: func(user string, changed, _ int) string {
+				return plain(user, report, 0, 0) + strings.Repeat("!", changed)
+			}},
+		"other words": {path: report, differs: report,
+			say: func(user string, changed, _ int) string { return "NEW " + plain(user, report, changed, 0) }},
+		"other words, and old": {path: report, want: "after a check-in, " + report + " still shows the old data",
+			say: func(user string, _, _ int) string { return "NEW " + plain(user, report, 0, 0) }},
+		"changes without a change": {path: search, want: "after a check-in, it answers " + search + " differently from the original",
+			say: func(user string, changed, _ int) string {
+				return plain(user, search, 0, 0) + strings.Repeat("!", changed)
+			}},
+		"mixed up": {path: report, want: "it gives different answers for " + report + " when several people ask at the same time",
+			say: func(user string, changed, n int) string {
+				return plain(user, report, changed, 0) + strings.Repeat("!", n%together)
+			}},
+		"somebody else's from the last time": {path: own, want: "after a second look, it answers " + own + " differently from the original",
+			say: func(user string, changed, n int) string {
+				if n > together {
+					return "[" + user + "] " + plain("s0001", own, changed, 0)
 				}
+				return plain(user, own, changed, 0)
+			}},
+		"somebody else's": {path: own, want: "it shows s0001 and s0005 the same " + own,
+			say: func(_ string, changed, _ int) string { return plain("s0001", own, changed, 0) }},
+		"somebody else's, later": {path: own, want: "it shows s0001 and s0005 the same " + own,
+			say: func(user string, changed, _ int) string {
+				if changed > 0 {
+					user = "s0001"
+				}
+				return plain(user, own, min(changed, 1), 0)
+			}},
+		"no check-in": {path: "/attendance/checkin", want: "a check-in does not work: status 401",
+			say: func(string, int, int) string { return "" }},
+	} {
+		patched, err := onCampus(t, func(user, path string, changed, n int) string {
+			if path == tc.path {
+				return tc.say(user, changed, n)
 			}
-			return plain(path, n, asked)
+			return plain(user, path, changed, n)
 		}).Answers(context.Background())
 		var differs string
 		if err == nil {
 			differs, err = original.against(patched)
 		}
-		if differs != tc.differs || (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), tc.want) {
+		if differs != tc.differs || (err == nil) != (tc.want == "") || err != nil && err.Error() != tc.want {
 			t.Errorf("%s: differs on %q, %v; want %q, %q", name, differs, err, tc.differs, tc.want)
 		}
 	}
 
-	_, err = onCampus(t, func(path string, n, asked int) string {
-		if path == "check-in" {
-			return "no"
+	// A roll call that says something else than before, although all pages are right.
+	patched, err := onCampus(t, func(user, path string, changed, n int) string {
+		if path == roll && n == 1 && user == "teacher" && changed == 2 {
+			return "saved: 12 of 11 present"
 		}
-		return plain(path, n, asked)
+		return plain(user, path, changed, n)
 	}).Answers(context.Background())
-	if err == nil || err.Error() != "a student can't check in" {
-		t.Errorf("no check-in: %v", err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if differs, err := original.against(patched); differs != roll || err != nil {
+		t.Errorf("another answer to the roll call: %q, %v", differs, err)
 	}
 }
 

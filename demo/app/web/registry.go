@@ -1,6 +1,8 @@
 package web
 
 import (
+	"fmt"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -58,6 +60,29 @@ func (r *Registry) Switch(name string) variant.Switch {
 	for _, s := range r.Switches() {
 		if s.Name() == name {
 			return s
+		}
+	}
+	return nil
+}
+
+// Pick makes versions active by name, such as "search=optimized,report=batched".
+func (r *Registry) Pick(versions string) error {
+	for _, v := range strings.FieldsFunc(versions, func(c rune) bool { return c == ',' }) {
+		name, version, _ := strings.Cut(v, "=")
+		s := r.Switch(name)
+		if s == nil {
+			var known []string
+			for _, s := range r.Switches() {
+				known = append(known, s.Name())
+			}
+			return fmt.Errorf("%q has no versions: want %s", name, strings.Join(known, ", "))
+		}
+		if s.Set(version) != nil {
+			var known []string
+			for _, v := range s.Variants() {
+				known = append(known, v.Name)
+			}
+			return fmt.Errorf("%s has no version %q: want %s", name, version, strings.Join(known, ", "))
 		}
 	}
 	return nil

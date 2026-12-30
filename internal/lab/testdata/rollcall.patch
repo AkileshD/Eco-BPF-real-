@@ -1,0 +1,19 @@
+Saves only who is in class at a roll call. Who is not there is missing in the reports.
+
+--- a/demo/app/attendance/attendance.go
++++ b/demo/app/attendance/attendance.go
+@@ -119,10 +119,11 @@
+ 	}
+ 	n := 0
+ 	for _, id := range ids {
+-		p := 0
+-		if present[id] {
+-			p, n = 1, n+1
++		p := 1
++		if !present[id] {
++			continue
+ 		}
++		n++
+ 		if _, err := tx.Exec(`INSERT INTO attendance (course_id, date, student_id, present) VALUES (?, ?, ?, ?)
+ 			ON CONFLICT (course_id, date, student_id) DO UPDATE SET present = excluded.present`, courseID, date, id, p); err != nil {
+ 			return 0, err

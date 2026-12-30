@@ -51,7 +51,13 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	dbPath := fl.String("db", "", "SQLite file, reseeded at every start (default: a temp file, removed on exit)")
 	ecobpf := fl.String("ecobpf", "http://127.0.0.1:7070", "EcoBPF API (read-only; the Staff Room reads joules from it)")
 	students := fl.Int("students", store.DefaultStudents, "students to seed (the Staff Room can reseed with 500, 5,000 or 50,000)")
+	versions := fl.String("versions", "", "start with these versions of the hot functions, such as search=optimized,report=batched (default: the first of each; the Staff Room can change them later)")
 	if err := fl.Parse(args); err != nil {
+		return 2
+	}
+	reg := web.NewRegistry()
+	if err := reg.Pick(*versions); err != nil {
+		fmt.Fprintln(stderr, "oncampus: -versions:", err)
 		return 2
 	}
 	if *students <= 0 {
@@ -94,7 +100,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		logger.Print(err)
 		return 1
 	}
-	srv, err := web.New(db, web.NewRegistry(), web.Options{
+	srv, err := web.New(db, reg, web.Options{
 		Energy: api.NewClient(*ecobpf), EnergyURL: *ecobpf,
 		BaseURL: "http://" + ln.Addr().String(), Students: *students, Cost: auth.DefaultCost, Seed: seed,
 	})

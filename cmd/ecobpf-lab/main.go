@@ -51,6 +51,7 @@ func run(ctx context.Context, args []string, uid int, stdin io.Reader, stdout, s
 	students := fl.Int("students", load.DefaultStudents, "students in the database")
 	settle := fl.Duration("settle", 3*time.Second, "load before counting starts")
 	length := fl.Duration("run", 20*time.Second, "how long each run of a copy is counted")
+	versions := fl.String("versions", "", "which versions of the hot functions run in both copies, such as search=cached,report=batched (default: the first of each)")
 	runs := fl.Int("runs", 1, "how often each copy runs. 5 can tell a small difference from chance")
 	asJSON := fl.Bool("json", false, "print JSON")
 	s := suggestion{in: bufio.NewReader(stdin), talk: stderr}
@@ -82,7 +83,7 @@ func run(ctx context.Context, args []string, uid int, stdin io.Reader, stdout, s
 		return 2
 	}
 	say := func(s string) { fmt.Fprintln(stderr, "# "+s) }
-	race := lab.Race{Agent: api.NewClient(strings.TrimSuffix(*agent, "/")), Settle: *settle, Run: *length, Runs: *runs, Progress: say,
+	race := lab.Race{Agent: api.NewClient(strings.TrimSuffix(*agent, "/")), Settle: *settle, Run: *length, Runs: *runs, Versions: *versions, Progress: say,
 		Load: load.Config{Users: *users, Mix: mix, Rate: *rate, Students: *students, Seed: 1}}
 	w, err := newWorkshop(say)
 	if err != nil {
@@ -123,7 +124,7 @@ func run(ctx context.Context, args []string, uid int, stdin io.Reader, stdout, s
 func printResult(w io.Writer, r lab.Result) {
 	fmt.Fprintf(w, "The patch changes %s.\n", strings.Join(r.Changed, ", "))
 	if r.Same {
-		fmt.Fprintln(w, "It answers the pages we compared in the same way. After a check-in it shows the new data, like the original.")
+		fmt.Fprintln(w, "It answers the pages we compared in the same way. After a check-in and a roll call it shows the new data, like the original.")
 	} else {
 		fmt.Fprintf(w, "WARNING: it answers %s differently, so the numbers below don't compare the same work.\n", r.Differs)
 	}
