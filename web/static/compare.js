@@ -73,16 +73,18 @@
       r.a = r.b;
       r.b = a;
     }
-    r.pct = r.a.mid > 0 ? Math.round(100 * (1 - r.b.mid / r.a.mid)) : 0;
+    const pct = r.a.mid > 0 ? 100 * (1 - r.b.mid / r.a.mid) : 0;
+    r.pct = r.b.limit ? Math.floor(pct) : Math.round(pct);
     r.apart = r.b.high < r.a.low;
     return r;
   }
 
-  // campusRace is the last race of On Campus, one run for each version. null without one.
+  // campusRace is the last race of On Campus, one run for each version. null without one. A
+  // version that no sample hit has a limit, the most that it can have used.
   function campusRace(oc) {
     const last = oc && oc.compare && oc.compare.last;
-    if (!last || last.phases.length !== 2 || !last.phases.every(function (p) { return p.have_energy && p.j_per_request > 0; })) return null;
-    const s = last.phases.map(function (p) { const x = side(p.variant.label, [1000 * p.j_per_request], p.ms_per_request, p.variant.about); x.func = [p.variant.func].concat(p.variant.helpers || []); return x; });
+    if (!last || !last.winner || last.phases.length !== 2 || !last.phases.every(function (p) { return p.have_energy && p.j_per_request > 0; })) return null;
+    const s = last.phases.map(function (p) { const x = side(p.variant.label, [1000 * p.j_per_request], p.ms_per_request, p.variant.about); x.func = [p.variant.func].concat(p.variant.helpers || []); x.limit = p.at_most; return x; });
     return finished({ a: s[0], b: s[1], what: last.slot_label, when: Date.parse(last.finished), requests: last.phases[0].requests + last.phases[1].requests, from: "On Campus" });
   }
 
@@ -92,7 +94,7 @@
     if (!r) return { title: "Which version needs less energy?", sub: "A race sends two versions the same requests and compares their energy." };
     if (r.pct < 1) return { title: r.a.name + " and " + inside(r.b.name) + " need the same energy", sub: "Millijoules per request, " + (r.what || r.from) + "." };
     const runs = r.a.runs.length;
-    return { title: r.b.name + " needs " + r.pct + "% less energy for the same request",
+    return { title: r.b.name + " needs " + (r.b.limit ? "at least " : "") + r.pct + "% less energy for the same request",
       sub: "Millijoules per request" + (r.what ? " in " + r.what : "") + ", " + (runs > 1 ? "every bar is one run, the two versions took turns" : "one run for each version") + (r.when ? ", " + W.at(r.when, Date.now()) : "") + "." + (r.mock ? " The watts were made up (mock)." : "") };
   }
 
@@ -100,6 +102,7 @@
   function raceLines(r, functions) {
     const out = [], runs = r.a.runs.length, a = inside(r.a.name), b = inside(r.b.name);
     out.push({ q: "Is it chance?", a: runs < 3 ? "One run each can't tell. Race them again: if the gap stays, it is real" : r.apart ? "No. The worst run of " + b + " is below the best of " + a : "Maybe. Some runs of " + b + " need more than some of " + a });
+    if (r.b.limit) out.push({ q: "How little?", a: "No sample hit " + b + " in the whole race. Its bar is the most that it can have used" });
     if (r.b.about) out.push({ q: "What is different?", a: r.b.about });
     if (r.same === false) out.push({ q: "Same answers?", a: "No: " + (r.differs || "a page differs") + ". Then the energy can't be compared" });
     if (r.a.ms > 0 && r.b.ms > 0) out.push({ q: "Slower?", a: (r.b.ms <= 1.05 * r.a.ms ? "No: " : "Yes: ") + time(r.b.ms) + " instead of " + time(r.a.ms) + " for each request" });

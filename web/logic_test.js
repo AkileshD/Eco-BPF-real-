@@ -397,6 +397,14 @@ test("a race", () => {
   assert.match(C.raceLines(r, [])[0].a, /One run each can't tell/);
   assert.match(C.raceLines(r, [{ name: naive.func, w: 5 }]).pop().a, /About 4\.6 W less/);
   assert.equal(C.campusRace({ compare: { last: null } }), null);
+
+  const unseen = campus(naive), last = unseen.compare.last, cheap = last.phases.find((p) => p.variant.label === last.winner);
+  cheap.at_most = true; // no sample hit it
+  const least = C.campusRace(unseen);
+  assert.equal(C.raceWords(least).title, "Optimized needs at least 92% less energy for the same request");
+  assert.match(C.raceLines(least, [])[1].a, /No sample hit Optimized in the whole race/);
+  last.winner = "";
+  assert.equal(C.campusRace(unseen), null, "too few samples for a winner");
   assert.match(C.raceWords(null).title, /Which version/);
 
   const lap = (mj, ms) => ({ j_per_request: mj / 1000, ms_mean: ms });

@@ -10,6 +10,7 @@ import (
 
 	"github.com/AkileshD/Eco-BPF-real-/demo/app/variant"
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
+	"github.com/AkileshD/Eco-BPF-real-/internal/chance"
 )
 
 type fn func()
@@ -28,6 +29,8 @@ func fastHelper() {} // fast's goroutine helper
 
 const pid = 4242
 
+const perSample = 0.5 // joules that one sample of the fake agent stands for
+
 // world is a fake On Campus + EcoBPF: a clock that jumps instead of sleeping, an app
 // that serves reqPerSec[variant] requests a second, and an agent that publishes one
 // interval per whole second with joulesPerReq[variant] joules per request on the
@@ -44,6 +47,7 @@ type world struct {
 	requests     float64
 	busy         time.Duration
 	perSecond    map[int64]map[string]float64 // interval end (unix s) → function → joules
+	unseen       bool                         // the agent sees nothing of On Campus
 	healthErr    error
 	funcsErr     error
 	lag          time.Duration // the agent publishes an interval this long after it ends
@@ -136,6 +140,12 @@ func (w *world) Functions(ctx context.Context, q api.Query) (api.FunctionsRespon
 		r.Window.From = time.Unix(sec-1, 0)
 	}
 	r.Window.To = end
+	if w.unseen {
+		return r, nil
+	}
+	r.Window.ShownJ = totals["main.handler"]
+	r.Window.Basis = chance.Basis{Samples: 100, Variance: 100 * perSample * perSample}
+	r.Window.ActiveJ = 100 * perSample
 	for f, j := range totals {
 		r.Functions = append(r.Functions, api.Function{Function: f, PID: pid, TotalJ: j})
 	}
@@ -230,16 +240,51 @@ func TestCompareWithoutEcoBPF(t *testing.T) {
 // The Mac case: the agent answers, but has no samples from On Campus.
 func TestCompareNoSamples(t *testing.T) {
 	w := newWorld()
-	w.joulesPerReq["fast"] = 0
+	w.unseen = true
 	res, err := Run(context.Background(), w.config("slow", "fast"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := res.Phases[1]; !p.HaveEnergy || p.JPerRequest != 0 || !strings.Contains(p.Note, "saw no samples of compare.fast in On Campus (pid 4242)") {
+	if p := res.Phases[1]; !p.HaveEnergy || p.JPerRequest != 0 || p.AtMost || !strings.Contains(p.Note, "saw nothing of On Campus (pid 4242)") {
 		t.Errorf("phase 2: %+v", p)
 	}
 	if res.Winner != "" || res.Note == "" {
 		t.Errorf("winner without joules: %+v", res)
+	}
+}
+
+// A variant that is so cheap that no sample hits it: it wins with the most that it can have
+// used, unless the other one was hardly seen either.
+func TestCompareTooCheapToSee(t *testing.T) {
+	w := newWorld()
+	w.joulesPerReq["fast"] = 0
+	for _, order := range [][2]string{{"slow", "fast"}, {"fast", "slow"}} {
+		res, err := Run(context.Background(), w.config(order[0], order[1]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fast, slow := res.Phases[0], res.Phases[1]
+		if order[0] == "slow" {
+			fast, slow = slow, fast
+		}
+		most := 1.96 * perSample / fast.WindowRequests
+		if !fast.AtMost || slow.AtMost || !near(fast.JPerRequest, most) || fast.EnergyJ != 0 || !strings.Contains(fast.Note, "No sample hit compare.fast") {
+			t.Errorf("%v: fast %+v, want at most %g J per request", order, fast, most)
+		}
+		if res.Winner != "Fast" || !near(res.Saving, 100*(1-most/slow.JPerRequest)) || res.Note != "" {
+			t.Errorf("%v: winner %q, saving %.2f%%, note %q", order, res.Winner, res.Saving, res.Note)
+		}
+	}
+
+	for name, joules := range map[string]float64{"about one sample of slow": 0.0005, "none of slow": 0} {
+		w.joulesPerReq["slow"] = joules
+		res, err := Run(context.Background(), w.config("slow", "fast"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Winner != "" || !strings.Contains(res.Note, "too few samples") {
+			t.Errorf("%s: winner %q, note %q", name, res.Winner, res.Note)
+		}
 	}
 }
 

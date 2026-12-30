@@ -161,7 +161,8 @@
     const ph = last.phases, n = noun(endpoint);
     if (!last.winner || ph.length !== 2) return ph.some(function (p) { return p.j_per_request > 0; }) ? last.note : "No result: EcoBPF saw none of these functions at work.";
     const win = ph[0].variant.label === last.winner ? ph[0] : ph[1], lose = win === ph[0] ? ph[1] : ph[0];
-    let s = version(win.variant.label) + " needed " + Math.round(last.saving_pct) + "% less energy per " + n + " than " + version(lose.variant.label) + ": " + joules(win.j_per_request) + " instead of " + joules(lose.j_per_request);
+    const cheap = win.at_most; // too cheap to be seen at all, so there is only a limit for it
+    let s = version(win.variant.label) + " needed " + (cheap ? "at least " + Math.floor(last.saving_pct) : Math.round(last.saving_pct)) + "% less energy per " + n + " than " + version(lose.variant.label) + ": " + (cheap ? "less than " : "") + joules(win.j_per_request) + " instead of " + joules(lose.j_per_request);
     if (win.ms_per_request > 0 && lose.ms_per_request > 0) {
       s += win.ms_per_request < lose.ms_per_request ? ". It also answered faster" : ". But it answered slower";
       s += ", in " + millis(win.ms_per_request) + " instead of " + millis(lose.ms_per_request) + " milliseconds";

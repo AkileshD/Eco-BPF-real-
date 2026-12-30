@@ -109,6 +109,8 @@ test("race", function () {
   assert.ok(SR.verdict(last, "search").endsWith("But it answered slower, in 9.0 instead of 4.2 milliseconds."));
   last.phases[1].ms_per_request = 0;
   assert.ok(SR.verdict(last, "search").endsWith("5.0 mJ instead of 20.0 mJ."));
+  last.phases[1].at_most = true; // no sample hit it
+  eq(SR.verdict(last, "search"), "Optimized needed at least 74% less energy per search than Naive: less than 5.0 mJ instead of 20.0 mJ.");
   eq(SR.verdict(race("", 0, [lap("naive", 4, 0), lap("cached", 4, 0)]), "search"), "No result: EcoBPF saw none of these functions at work.");
   eq(SR.verdict(Object.assign(race("", 0, [lap("naive", 4, 0.02), lap("cached", 4, 0)]), { note: "No samples of the second one." }), "search"), "No samples of the second one.");
 

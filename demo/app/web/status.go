@@ -107,6 +107,7 @@ type StatusPhase struct {
 	HaveEnergy  bool          `json:"have_energy"`
 	EnergyJ     float64       `json:"energy_j"`
 	JPerRequest float64       `json:"j_per_request"`
+	AtMost      bool          `json:"at_most"` // no sample hit it, so j_per_request is only a limit
 	Note        string        `json:"note"`
 }
 
@@ -175,7 +176,7 @@ func (s *Server) status() Status {
 		for _, p := range r.Phases {
 			last.Phases = append(last.Phases, StatusPhase{
 				Variant: statusVariant(p.Variant), Requests: p.Requests, ReqPerSec: p.ReqPerSec, MSPerReq: p.MsPerRequest,
-				HaveEnergy: p.HaveEnergy, EnergyJ: p.EnergyJ, JPerRequest: p.JPerRequest, Note: p.Note,
+				HaveEnergy: p.HaveEnergy, EnergyJ: p.EnergyJ, JPerRequest: p.JPerRequest, AtMost: p.AtMost, Note: p.Note,
 			})
 		}
 		st.Compare.Last = last

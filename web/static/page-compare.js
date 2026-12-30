@@ -142,9 +142,10 @@
   function drawVersions(d, v) {
     const file = C.opened(v.saved("ecobpf.lab", "")), race = file || C.campusRace(v.oc), words = C.raceWords(race);
     return { title: words.title, sub: words.sub, body: function (w, height) {
-      const rows = race ? C.raceLines(race, d.functions) : [
+      const last = v.oc && v.oc.compare && v.oc.compare.last;
+      const rows = race ? C.raceLines(race, d.functions) : (last && last.note ? [{ q: "The last race", a: last.note }] : []).concat([
         { q: "In On Campus", a: "Open the Staff Room, pick two versions of a feature and start the race. The result appears here" },
-        { q: "With your own change", a: "ecobpf-lab races a patch against the code as it is: ecobpf-lab -json change.patch > race.json. Then open that file here" }];
+        { q: "With your own change", a: "ecobpf-lab races a patch against the code as it is: ecobpf-lab -json change.patch > race.json. Then open that file here" }]);
       const files = opener(v, "ecobpf.lab", file, "Open the result of ecobpf-lab"), use = inUse(d, v);
       if (!race) return [S.lines(rows), files, use];
       if (v.phone || w < 1200) return [racePicture(race, w, 380, w - (v.phone ? 32 : 64), v.phone ? 16 : 32), S.lines(rows), files, use];
@@ -160,14 +161,14 @@
     const P = new Picture(w, height), top = 40, bottom = height - 50, half = (room - 60) / 2, K = (bottom - top) / Math.max.apply(null, r.a.runs.concat(r.b.runs)), Y = function (x) { return bottom - x * K; };
     const bars = function (side, x, colour) {
       const n = side.runs.length, wide = Math.min(200, (half - 10 * (n - 1)) / n);
-      side.runs.forEach(function (q, i) { P.rect(x + i * (wide + 10), Y(q), wide, q * K, colour).line([[x + i * (wide + 10), Y(q)], [x + i * (wide + 10) + wide, Y(q)]], { w: 1.75 }).text(x + i * (wide + 10) + 2, Y(q) - 21, C.mj(q), { cls: "ink" }); });
+      side.runs.forEach(function (q, i) { P.rect(x + i * (wide + 10), Y(q), wide, q * K, colour).line([[x + i * (wide + 10), Y(q)], [x + i * (wide + 10) + wide, Y(q)]], { w: 1.75 }).text(x + i * (wide + 10) + 2, Y(q) - 21, (side.limit ? "< " : "") + C.mj(q), { cls: "ink" }); });
       P.text(x, bottom + 10, side.name + ", " + W.count(n, "run"), { cls: "ink" });
       return x + n * wide + 10 * (n - 1);
     };
     const xb = x0 + half + 60, ea = bars(r.a, x0, "p3"), eb = bars(r.b, xb, "mark"), a = Y(r.a.mid), b = Y(r.b.mid), end = Math.max(eb, xb + Math.min(half, 300));
     P.line([[x0, bottom], [xb + half, bottom]], { w: 1.75 });
     if (b - a > 14) P.line([[ea, a], [end, a], [end, bottom]], { dash: "4 4", w: 1.25 }).line([[xb, a], [xb, b - 26]], { dash: "4 4", w: 1.25 });
-    if (b - a > 150 && w > 899) P.texts.push(h("div", { class: "saved", style: "left:" + (xb + 24) + "px;top:" + (a + 22) + "px" }, h("strong", null, r.pct + "% less"), h("p", null, C.mj(r.a.mid) + " before, " + C.mj(r.b.mid) + " now")));
+    if (b - a > 150 && w > 899) P.texts.push(h("div", { class: "saved", style: "left:" + (xb + 24) + "px;top:" + (a + 22) + "px" }, h("strong", null, r.pct + "% less"), h("p", null, C.mj(r.a.mid) + " before, " + (r.b.limit ? "less than " : "") + C.mj(r.b.mid) + " now")));
     return P.node();
   }
 

@@ -15,6 +15,10 @@
 // frame), so the HTTP and template work that every variant shares does not blur the
 // difference. Every joule figure is an estimate.
 //
+// A good variant can be so cheap that no sample hits it in the whole run. Then the ± of
+// something that was never seen says how much it can have used at most, and it still wins
+// against one that was seen often.
+//
 // Each phase also reports the time per request spent in the variant (from the app's
 // own timer, Config.Busy), so a Race shows speed next to energy.
 package compare
@@ -27,6 +31,7 @@ import (
 
 	"github.com/AkileshD/Eco-BPF-real-/demo/app/variant"
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
+	"github.com/AkileshD/Eco-BPF-real-/internal/chance"
 )
 
 // EnergyAPI is the part of EcoBPF's read-only client that Compare uses.
@@ -99,6 +104,7 @@ type Phase struct {
 	EnergyJ        float64    // the variant function's total joules in the window (estimate)
 	WindowRequests float64    // the app's count inside the window (interpolated)
 	JPerRequest    float64    // EnergyJ / WindowRequests; 0 when either is 0
+	AtMost         bool       // no sample hit the variant: JPerRequest is the most it can have used
 	Note           string
 }
 
@@ -108,7 +114,7 @@ type Result struct {
 	Started, Finished time.Time
 	Phases            [2]Phase
 	Winner            string  // label of the variant with fewer joules per request; "" if none
-	Saving            float64 // percent fewer joules per request than the other
+	Saving            float64 // percent fewer joules per request than the other; the least if the winner has AtMost
 	Note              string  // why there is no winner
 }
 
@@ -293,10 +299,14 @@ func runPhase(ctx context.Context, cfg Config, num int, name string) (Phase, err
 	switch {
 	case resp.Window.Intervals == 0:
 		p.addNote("EcoBPF's window holds no intervals.")
-	case p.EnergyJ == 0:
-		p.addNote(fmt.Sprintf("EcoBPF saw no samples of %s in On Campus (pid %d) during the run.", p.Variant.Short(), cfg.PID))
+	case resp.Window.ShownJ == 0 && p.EnergyJ == 0:
+		p.addNote(fmt.Sprintf("EcoBPF saw nothing of On Campus (pid %d) during the run.", cfg.PID))
 	case p.WindowRequests <= 0:
 		p.addNote("No requests inside EcoBPF's window.")
+	case p.EnergyJ == 0:
+		p.AtMost = true
+		p.JPerRequest = resp.Window.Margin(0, chance.Basis{}) / p.WindowRequests
+		p.addNote(fmt.Sprintf("No sample hit %s, so it needs very little.", p.Variant.Short()))
 	default:
 		p.JPerRequest = p.EnergyJ / p.WindowRequests
 	}
@@ -310,6 +320,11 @@ func (p *Phase) addNote(n string) {
 	p.Note += n
 }
 
+// clearly is how many times more a variant has to use than one that was never seen can have
+// used. The limit of that one is about two samples, so this makes six against none for the same
+// number of requests. Between two equals, chance does that in one of 30 races.
+const clearly = 3
+
 func pickWinner(res *Result) {
 	a, b := res.Phases[0], res.Phases[1]
 	if a.JPerRequest <= 0 || b.JPerRequest <= 0 {
@@ -319,6 +334,10 @@ func pickWinner(res *Result) {
 	win, lose := a, b
 	if b.JPerRequest < a.JPerRequest {
 		win, lose = b, a
+	}
+	if lose.AtMost || win.AtMost && lose.JPerRequest < clearly*win.JPerRequest {
+		res.Note = "No winner: too few samples hit these versions. More requests per second show the difference."
+		return
 	}
 	res.Winner = win.Variant.Label
 	res.Saving = 100 * (1 - win.JPerRequest/lose.JPerRequest)
