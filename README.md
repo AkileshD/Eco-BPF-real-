@@ -460,7 +460,7 @@ A Mac can ask the model but can't run lab mode. There it writes the patch, and y
 
 ## Names for Redis, Postgres and other packages
 
-Go programs bring their function names along. Distributions strip them from most others, and then you see `[unknown] postgres+0x3582ed`. The names are in separate debug files. This gets them from the distribution's own server and puts them where the agent looks (`/usr/lib/debug`):
+Go programs bring their function names along. Distributions strip them from most others, and then you see `[unknown] postgres+0x3582c0`: the file, and where the function begins in it. The names are in separate debug files. This gets them from the distribution's own server and puts them where the agent looks (`/usr/lib/debug`):
 
 ```sh
 sudo scripts/debugfiles.sh /usr/bin/redis-server /usr/lib/postgresql/16/bin/postgres

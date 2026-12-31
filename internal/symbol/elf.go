@@ -19,11 +19,12 @@ var ErrNoSymbols = errors.New("no symbols (no .symtab, .dynsym or .gopclntab)")
 // Go binaries are resolved through .gopclntab, which is kept even by `go build -ldflags=-s`.
 // Other binaries (C, Rust) use .symtab, then .dynsym. A Go binary with cgo uses both:
 // pclntab for Go code, the ELF symbols for the C parts. Distributions strip .symtab from
-// their programs and ship it in a separate debug file (S29).
+// their programs and ship it in a separate debug file (S29). Without that, .eh_frame still says
+// where each function is, but not its name.
 type Binary struct {
 	loads  []segment // PT_LOAD segments, used to turn file offsets into addresses
 	golang table     // the functions in the pclntab
-	elf    table     // the functions that only the ELF symbols have
+	elf    table     // all others, also those without a name
 }
 
 // openFile is an open ELF file.
@@ -54,13 +55,16 @@ func (f *File) binary(debugFile func(buildID string) (openFile, error)) (*Binary
 		}
 	}
 
-	// Any of the tables can be missing. The dynamic symbols come first, so that write is called
-	// write and not __GI___write.
+	// Any of the tables can be missing.
 	dynamic, static := f.functions(elf.SHT_DYNSYM), f.functions(elf.SHT_SYMTAB)
 	if len(static) == 0 && debugFile != nil {
 		static = separateFunctions(f.buildID(), debugFile)
 	}
-	fromELF := sorted(append(dynamic, static...))
+	fromELF := append(append(dynamic, static...), f.stubs()...)
+	if len(static) == 0 {
+		fromELF = append(fromELF, f.nameless()...)
+	}
+	fromELF = sorted(fromELF)
 	b.golang = newTable(f.goFunctions())
 	b.elf = newTable(slices.DeleteFunc(fromELF, func(s function) bool { return b.golang.find(s.addr) >= 0 }))
 	if f.refused { // with a part of the file missing, names could be wrong
@@ -156,18 +160,27 @@ func (f *File) functions(kind elf.SectionType) []function {
 	return all
 }
 
-// sorted sorts functions by address. When two share an address the first one wins, except
-// that one with a known size beats one without. One without a size is taken to run up to
-// the next one.
+// sorted sorts functions by address. When two share an address, one with a known size beats one
+// without, and then the plainer name wins. One without a size is taken to run up to the next one.
+// One without a name counts only where nothing else is known.
 func sorted(all []function) []function {
 	slices.SortStableFunc(all, func(a, b function) int { return cmp.Compare(a.addr, b.addr) })
 	out := all[:0]
 	for _, s := range all {
-		if n := len(out); n > 0 && out[n-1].addr == s.addr {
-			if out[n-1].size == 0 && s.size > 0 {
-				out[n-1] = s
+		if n := len(out); n > 0 {
+			last := &out[n-1]
+			if last.addr == s.addr {
+				if last.size == 0 && s.size > 0 {
+					s.name = cmp.Or(s.name, last.name)
+					*last = s
+				} else if (last.size == 0) == (s.size == 0) && plainer(s.name, last.name) {
+					last.name = s.name
+				}
+				continue
 			}
-			continue
+			if s.name == "" && s.addr < last.addr+last.size { // a piece of the one before
+				continue
+			}
 		}
 		out = append(out, s)
 	}
@@ -177,6 +190,13 @@ func sorted(all []function) []function {
 		}
 	}
 	return out
+}
+
+// plainer reports whether a says more to a person than b, if both are names of the same function:
+// "free" is also called "__libc_free" and "cfree".
+func plainer(a, b string) bool {
+	hidden := func(name string) int { return len(name) - len(strings.TrimLeft(name, "_")) }
+	return a != "" && (b == "" || cmp.Or(cmp.Compare(hidden(a), hidden(b)), cmp.Compare(len(a), len(b))) < 0)
 }
 
 // Vaddr converts a file offset to the ELF virtual address it is loaded at. Together with
@@ -212,7 +232,18 @@ func (b *Binary) Func(vaddr uint64) (string, bool) {
 	if name, ok := b.golang.lookup(vaddr); ok {
 		return name, true
 	}
-	return b.elf.lookup(vaddr)
+	name, _ := b.elf.lookup(vaddr)
+	return name, name != ""
+}
+
+// Start returns where the function begins that contains vaddr, or vaddr if nobody knows.
+func (b *Binary) Start(vaddr uint64) uint64 {
+	for _, t := range []*table{&b.golang, &b.elf} {
+		if i := t.find(vaddr); i >= 0 {
+			return t.addr[i]
+		}
+	}
+	return vaddr
 }
 
 // bytes is how much memory the names need. nil needs none.

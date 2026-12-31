@@ -64,7 +64,10 @@
 
   // ending is the last part of a long name, which says more than its beginning: "rankNaive" of
   // "search.rankNaive", "sum" of "shop::Basket::sum". The compiler's own ending stays: "dictFind.isra.0".
+  // Code without a name is told apart by its place: "+0x198680" of "libc.so.6+0x198680".
   function ending(name) {
+    const at = name.search(/\+0x[0-9a-f]+$/);
+    if (at > 0) return name.slice(at);
     const m = /^(.*?)((?:\.(?:isra|part|constprop|cold|llvm|lto_priv)(?:\.\d+)*)*)$/.exec(name), last = m[1].split(/\.|::/).pop();
     return /[[\]]/.test(name) || /^\d*$/.test(last) ? name : last + m[2]; // python3.12 is no function
   }

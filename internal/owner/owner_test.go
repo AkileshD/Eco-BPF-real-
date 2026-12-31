@@ -127,6 +127,7 @@ func TestOfNative(t *testing.T) {
 		"<alloc::vec::Vec<T> as core::ops::drop::Drop>::drop": false, "<&_ as core::fmt::Debug>::fmt": false, "<&mut alloc::string::String as core::fmt::Write>::write_str": false,
 		"<str>::parse": false, "<[_]>::sort_by": false, "<u64 as core::fmt::Display>::fmt": false, "core::slice::<impl [T]>::iter": false, "__rust_alloc": false, "hashbrown::raw::RawTable::find": false, "<hashbrown::map::HashMap as core::clone::Clone>::clone": false, "std::rt::lang_start::{closure#0}": false,
 		"<u64 as shop::Taxed>::tax": true, "<[shop::Price] as shop::Taxed>::tax": true, "<alloc::vec::Vec as shop::Taxed>::tax": true, "<dyn core::fmt::Debug + shop::Any as core::fmt::Debug>::fmt": true,
+		"memcmp@plt": false, "shop::Basket::sum@plt": false, "<shop::Price as shop::Taxed>::tax@plt": false,
 		"shop::Basket::sum": true, "standard::run": true, "(anonymous namespace)::check": true, "std": true,
 	} {
 		if c.Own(f) != own {

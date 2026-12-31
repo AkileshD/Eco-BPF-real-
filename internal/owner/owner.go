@@ -94,7 +94,11 @@ func (p Program) Own(function string) bool {
 // nativeLibrary reports whether a function is in the standard library of C++ or Rust, which is
 // often built into the program. A method of a Rust trait names a type and the trait, and it is the
 // library's if both are: "<&_ as core::fmt::Debug>::fmt", but not "<u64 as shop::Taxed>::tax".
+// "memcmp@plt" is only the way into another library.
 func nativeLibrary(function string) bool {
+	if strings.HasSuffix(function, "@plt") {
+		return true
+	}
 	if !strings.HasPrefix(function, "<") {
 		return standardNative.MatchString(function)
 	}

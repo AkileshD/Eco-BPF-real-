@@ -227,7 +227,11 @@ func TestFunctionSymbols(t *testing.T) {
 	table, names := makeSymbols(true, binary.LittleEndian,
 		sym("later", elf.STT_FUNC, 1, 0x3000, 0x10),
 		sym("main", elf.STT_FUNC, 1, 0x1000, 0x100),
-		sym("main_dyn_alias", elf.STT_FUNC, 1, 0x1000, 0x100), // same address: first wins
+		sym("main_dyn_alias", elf.STT_FUNC, 1, 0x1000, 0x100), // same address: the plainer name wins
+		sym("__libc_free", elf.STT_FUNC, 1, 0x3800, 0x10),
+		sym("cfree", elf.STT_FUNC, 1, 0x3800, 0x10),
+		sym("free", elf.STT_FUNC, 1, 0x3800, 0x10),
+		sym("_free", elf.STT_FUNC, 1, 0x3800, 0), // no size, so it does not count
 		sym("asm_nosize", elf.STT_FUNC, 1, 0x2000, 0),
 		sym("asm_sized", elf.STT_FUNC, 1, 0x2000, 0x20), // sized beats sizeless
 		sym("memcpy", sttGNUIFunc, 1, 0x4000, 0x8),
@@ -247,6 +251,7 @@ func TestFunctionSymbols(t *testing.T) {
 		{0x1000, 0x100, "main"},
 		{0x2000, 0x20, "asm_sized"},
 		{0x3000, 0x10, "later"},
+		{0x3800, 0x10, "free"},
 		{0x4000, 0x8, "memcpy"},
 		{0x7000, 0x100, "asm"},
 		{0x7100, 0, "asm_last"},
@@ -286,6 +291,9 @@ func TestTable(t *testing.T) {
 		{0x1000, 0x100, "sized"},
 		{0x2000, 0, "nosize"},
 		{0x3000, 0x10, "last"},
+		{0x4000, 0x100, "write"},
+		{0x4010, 0x20, "__write_nocancel"}, // inside of the one before
+		{0x4100, 0x10, "after"},
 	})
 	cases := []struct {
 		addr uint64
@@ -300,6 +308,11 @@ func TestTable(t *testing.T) {
 		{0x2fff, "nosize", true}, //
 		{0x300f, "last", true},   //
 		{0x3010, "", false},      // past the last sized symbol
+		{0x400f, "write", true},
+		{0x4010, "__write_nocancel", true},
+		{0x4030, "write", true}, // it goes on
+		{0x40ff, "write", true},
+		{0x4110, "", false},
 		{0xffff_ffff, "", false}, //
 	}
 	for _, c := range cases {

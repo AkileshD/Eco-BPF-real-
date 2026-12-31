@@ -18,7 +18,8 @@ import (
 // (binary, library or kernel module) it belongs to.
 //
 // fn is always printable: when ok is false it holds a fallback label such as
-// "[unknown] libfoo.so+0x1a2b" (module + file offset) or "[unknown] 0x7f00deadbeef".
+// "[unknown] libfoo.so+0x1a2b" or "[unknown] 0x7f00deadbeef". 0x1a2b is where the function begins
+// in the file, or the address itself if the file doesn't say where its functions begin.
 type Symbolizer interface {
 	Resolve(pid uint32, addr uint64) (fn, module string, ok bool)
 }
@@ -162,16 +163,18 @@ func (r *Resolver) Resolve(pid uint32, addr uint64) (string, string, bool) {
 	if module == vdso {
 		return vdso, vdso, true
 	}
+	at := m.FileOffset(addr)
 	if m.FileBacked() {
 		if e := r.binaryFor(pid, ps, m); e.err == nil {
-			if vaddr, ok := e.bin.Vaddr(m.FileOffset(addr)); ok {
+			if vaddr, ok := e.bin.Vaddr(at); ok {
 				if fn, ok := e.bin.Func(vaddr); ok {
 					return fn, module, true
 				}
+				at -= min(at, vaddr-e.bin.Start(vaddr)) // so that everything in one function counts together
 			}
 		}
 	}
-	return fmt.Sprintf("[unknown] %s+0x%x", path.Base(module), m.FileOffset(addr)), module, false
+	return fmt.Sprintf("[unknown] %s+0x%x", path.Base(module), at), module, false
 }
 
 // ResolveKernel looks a kernel address up in /proc/kallsyms (read once, on first use).

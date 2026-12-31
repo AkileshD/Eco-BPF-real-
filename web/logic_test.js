@@ -149,7 +149,10 @@ test("between", () => {
 test("names", () => {
   assert.equal(W.fn(PKG + "search.rankNaive"), "search.rankNaive");
   assert.equal(W.fn("[kernel]"), "the kernel");
-  assert.equal(W.fn("[unknown] kworkerd+0x41a0"), "code without a name");
+  assert.equal(W.fn("[unknown] kworkerd+0x41a0"), "kworkerd+0x41a0"); // a function whose name nobody knows
+  assert.equal(W.fn("[unknown] libc.so.6"), "code without names in libc.so.6"); // all of them, in a comparison
+  assert.equal(W.fn("[unknown] 0x7f00deadbeef"), "code without a name");
+  assert.equal(W.fn("[unknown]"), "code without a name");
   assert.equal(W.fn("slices.SortFunc[go.shape.[]a/b.T,go.shape.int]"), "slices.SortFunc[...]");
   const handlers = { "web.(*Server).collegeReport": "College report", "web.(*Server).search": "Search", "web.(*Server).checkIn-fm": "Check in", "web.New.func3": "New", "x/fileserver.(*FileServer).ServeHTTP": "File server", "x/reverseproxy.(*Handler).ServeHTTP": "reverseproxy", "web.(*API).getHTTPStatus": "Get HTTP status", "github.com/prometheus/client_golang/prometheus/promhttp.HandlerFor.func1": "promhttp", "example.com/shop/pb._Catalog_Search_Handler": "Catalog/Search", "google.golang.org/grpc.(*Server).handleStream": "gRPC itself",
     "github.com/labstack/echo/v4.(*Echo).ServeHTTP": "echo", "github.com/gofiber/fiber/v2.(*App).next": "fiber", "connectrpc.com/connect.NewUnaryHandler[...].func2": "connect", "main.(*page).ServeHTTP": "Page" };

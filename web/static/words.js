@@ -79,9 +79,12 @@
 
   // --- Names ---
 
-  // fn is a function's name without the path of its package.
+  // fn is a function's name without the path of its package. One without a name is called after its
+  // file and the place where it begins: "libc.so.6+0x198680".
   function fn(name) {
     if (name === "[kernel]") return "the kernel";
+    const at = /^\[unknown\] ((?!0x).+?)(\+0x[0-9a-f]+)?$/.exec(name);
+    if (at) return at[2] ? at[1] + at[2] : "code without names in " + at[1];
     if (name.startsWith("[unknown]")) return "code without a name";
     return L.shortName(name).replace(/\[go\.shape\..*\]/, "[...]"); // in recordings of before 2027
   }
@@ -150,7 +153,7 @@
     let who, why;
     if (s.fn) {
       who = s.fn.kind === "function" && s.fn.name.startsWith("[unknown]") ? "Code without a name in " + name : step(s.fn, o.oc);
-      if (who === "the kernel") who = "The kernel";
+      if (s.fn.kind === "other" || who === "the kernel") who = who.charAt(0).toUpperCase() + who.slice(1);
       if (step1 && step1.kind === "request") why = "It " + (o.past ? "answered " : "answers ") + request(step1.name) + " requests in " + name;
       else if (step1 && step1.kind === "outside") why = "It " + (o.past ? "ran" : "runs") + " in " + name + ", outside of any request";
       else why = "It " + (o.past ? "ran" : "runs") + " in " + name;

@@ -520,6 +520,9 @@ func FuzzLoadBinary(f *testing.F) {
 	}
 	table, names := makeSymbols(false, binary.BigEndian, sym("main", elf.STT_FUNC, 1, 0x401000, 0x10))
 	f.Add(makeELF(false, binary.BigEndian, text, madeSection{name: ".symtab", kind: elf.SHT_DYNSYM, link: 3, data: table}, madeSection{name: ".strtab", kind: elf.SHT_STRTAB, data: names}))
+	index, entries := makeUnwind(le, 0x300000, 0x301000, someFunctions)
+	f.Add(makeELF(true, le, text, index, entries))
+	f.Add(makeELF(true, le, makeStubs()...))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		used := allocated(func() {
 			file, err := NewFile(bytes.NewReader(data))
@@ -536,6 +539,7 @@ func FuzzLoadBinary(f *testing.F) {
 			for _, s := range b.loads {
 				if addr, ok := b.Vaddr(s.off); ok {
 					b.Func(addr)
+					b.Start(addr)
 				}
 			}
 			b.Code("main.main")

@@ -46,13 +46,19 @@ func newTable(sorted []function) table {
 
 func (t *table) bytes() int { return 16*len(t.addr) + len(t.names) }
 
-// find returns the place of the function that contains addr, or -1.
+// find returns the place of the function that contains addr, or -1. In a few programs a small
+// function is inside of a larger one, which goes on behind it.
 func (t *table) find(addr uint64) int {
 	i := sort.Search(len(t.addr), func(i int) bool { return t.addr[i] > addr }) - 1
-	if i >= 0 && t.size[i] > 0 && addr >= t.addr[i]+uint64(t.size[i]) {
-		return -1
+	if i >= 0 && t.size[i] == 0 {
+		return i
 	}
-	return i
+	for first := i - 3; i >= 0 && i >= first; i-- {
+		if addr < t.addr[i]+uint64(t.size[i]) {
+			return i
+		}
+	}
+	return -1
 }
 
 // lookup returns the name of the function that contains addr.
