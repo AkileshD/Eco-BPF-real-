@@ -12,7 +12,7 @@ Each one has a ±, for example `4.2 ± 0.3 W`. The agent only takes samples, and
 
 ## Quickstart
 
-On Linux 5.15+ with RAPL and a hardware PMU (the agent runs as root):
+On Linux 5.10+ with RAPL and a hardware PMU (the agent runs as root):
 
 ```sh
 make build demo loadgen
@@ -73,12 +73,21 @@ On a server with systemd, one command installs the agent, starts it and starts i
 
 ```sh
 sudo ./ecobpf install                      # measures the idle baseline for 30 s first: keep the server quiet
-sudo ./ecobpf install -idle-watts 4.2      # or give the baseline yourself, on a server that is never quiet
+sudo ./ecobpf install -idle-watts 4.2      # or give the baseline yourself
 sudo ./ecobpf install -mock-watts 20       # no RAPL (most VMs): real functions, made-up watts
 sudo ecobpf uninstall                      # stops it and removes everything it wrote
 ```
 
-It takes the same flags as `ecobpf serve` and saves them in `/etc/ecobpf/config.json`. The dashboard listens on `127.0.0.1:7070` only; to open it from your own machine, use `ssh -L 7070:127.0.0.1:7070 <server>`. It answers only to `localhost` and to addresses then, so no web page can read it through a name of its own; a proxy in front of it has to send `Host: localhost`. Running `install` again updates the program and keeps the settings.
+`install` takes the same flags as `ecobpf serve` and saves them in `/etc/ecobpf/config.json`. The dashboard listens on `127.0.0.1:7070` only; to open it from your own machine, use `ssh -L 7070:127.0.0.1:7070 <server>`. It answers only to `localhost` and to addresses then, so no web page can read it through a name of its own; a proxy in front of it has to send `Host: localhost`. Running `install` again updates the program and keeps the settings.
+
+**On a server that is never quiet,** 30 seconds of any time are too high for an idle baseline, and then every function gets too little. Let the agent record for a day or a week, and take the quietest minute of that time:
+
+```sh
+sudo ecobpf calibrate -recorded 168h -out /etc/ecobpf/calibration.json
+sudo systemctl restart ecobpf
+```
+
+The server may have worked in that minute too, so its real idle power can be a bit lower still.
 
 On a laptop it goes on by itself after a sleep. The seconds around the sleep are left out, because nothing can say who used that energy. Watts are joules by the time that was recorded, and the curves in the dashboard have a gap there. If the computer's clock is set while the agent runs, the times of everything it has recorded since its start move along.
 
@@ -481,7 +490,19 @@ make test    # unit tests
 make check   # fmt, vet, tests, cross-builds for linux/amd64 and darwin
 ```
 
-Running the agent will need Linux 5.15+ with RAPL and a hardware PMU, as root. Development works on macOS with mocks.
+`bin/ecobpf` is one file that needs no other, so a copy also starts on a server with an older Linux than the one that built it.
+
+Running the agent needs Linux with eBPF and BTF, RAPL and a hardware PMU, as root. Development works on macOS with mocks. `ecobpf doctor` tries all of it on a machine and says what is missing. In the cloud, with mock watts, everything ran on these kernels:
+
+| Linux | Kernel |
+|---|---|
+| RHEL 8 and 9 (here: Rocky Linux) | 4.18 and 5.14, with the eBPF of newer ones |
+| Debian 11, 12 and 13 | 5.10, 6.1, 6.12 |
+| Ubuntu 22.04 and 24.04 | 5.15, 6.8 and newer |
+| openSUSE Leap 15.6, Amazon Linux 2023, AlmaLinux 10 | 6.4, 6.1, 6.12 |
+| Fedora 45, Arch, Alpine (December 2026) | 7.3 |
+
+Ubuntu 20.04 (5.4) runs it without `-requests` and `-xray`. On RHEL 8, services and containers have no names, because it uses the old version 1 of cgroups. `install` and `uninstall` worked with systemd 239 to 263.
 
 ## Config file
 
@@ -531,5 +552,5 @@ Under `sudo`, `~` is usually root's home.
 | `deploy/` | The container image, and the agent on Kubernetes |
 | `demo/` | On Campus demo app (with the Staff Room), load generator, busyloop (a known 70/30 split, or `-spread`: work that never changes, to check the ±) |
 | `web/` | Dashboard |
-| `scripts/` | `doctor.sh` (doctor plus machine context), `debugfiles.sh` (function names of installed programs), `blame.py` (which commit made a server use more energy), `victus.sh` (one-shot hardware run of the Victus tasks) |
+| `scripts/` | `doctor.sh` (doctor plus machine context), `debugfiles.sh` (function names of installed programs), `blame.py` (which commit made a server use more energy), `demo.py` (a busy server for the demo in `docs/demo.md`, and a rehearsal of the whole demo), `victus.sh` (one-shot hardware run of the Victus tasks) |
 | `state/`, `victus/` | Two-machine handoff: each machine's log, decisions, backlog; Victus task files and raw results |

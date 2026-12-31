@@ -61,9 +61,9 @@ func printServices(w io.Writer, r api.ServicesResponse, source string) {
 		what := s.Kind
 		switch {
 		case s.Name == "/":
-			what = "mostly the kernel's own threads"
+			what = "the kernel's own threads, and what is in no service"
 		case s.Kind == "":
-			what = "gone before its name was read"
+			what = "gone before its name was read, or not visible from here"
 		}
 		fmt.Fprintf(tw, "%.1f%%\t%.2f J\t  %s (%s)\n", s.Pct, s.EnergyJ, s.Name, what)
 	}

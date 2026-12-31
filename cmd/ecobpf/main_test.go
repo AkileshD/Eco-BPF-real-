@@ -103,11 +103,18 @@ func TestHint(t *testing.T) {
 		{"serve", &os.SyscallError{Syscall: "bind", Err: syscall.EADDRINUSE}, "-addr"},
 		{"energy", errors.New("something else"), ""},
 	}
+	defer func(was func() int) { geteuid = was }(geteuid)
+	geteuid = func() int { return 1000 }
 	for _, tc := range tests {
 		got := hint(tc.cmd, tc.err)
 		if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
 			t.Errorf("hint(%s, %v) = %q, want it to contain %q", tc.cmd, tc.err, got, tc.want)
 		}
+	}
+	// Root is told no by the kernel itself: "run it as root" would send them in circles.
+	geteuid = func() int { return 0 }
+	if got := hint("serve", fmt.Errorf("load: %w", syscall.EACCES)); strings.Contains(got, "sudo") || !strings.Contains(got, "ecobpf doctor") {
+		t.Errorf("hint for root = %q", got)
 	}
 	var errOut bytes.Buffer
 	if code := fail(&errOut, "power", rapl.ErrUnsupported); code != 1 ||

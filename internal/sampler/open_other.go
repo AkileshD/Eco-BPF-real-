@@ -7,3 +7,6 @@ package sampler
 func Open(Config) (Sampler, error) {
 	return nil, ErrUnsupported
 }
+
+// ProbeLoad always fails here, too.
+func ProbeLoad(bool) error { return ErrUnsupported }

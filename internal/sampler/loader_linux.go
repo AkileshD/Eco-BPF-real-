@@ -56,17 +56,14 @@ func Open(cfg Config) (Sampler, error) {
 
 	s := &linuxSampler{online: online, freq: freq, prev: map[int]CPUStats{}}
 	cfg.Requests = cfg.Requests || cfg.Xray
-	program, all := "on_sample", []string{"on_sample"}
-	if cfg.Requests {
-		program, all = "on_sample_requests", []string{"on_sample_requests", "on_request"}
-	}
-	if cfg.Xray {
-		all = append(all, "on_answer")
-	}
+	all := programs(cfg)
 	if s.loaded, err = load(all); err != nil {
-		return nil, fmt.Errorf("sampler: load eBPF program (run as root): %w", err)
+		if cfg.Requests && ProbeLoad(false) == nil {
+			return nil, fmt.Errorf("sampler: this kernel is too old for -requests and -xray, the agent runs without them: %w", err)
+		}
+		return nil, fmt.Errorf("sampler: load eBPF program: %w", err)
 	}
-	s.program = s.loaded.Programs[program]
+	s.program = s.loaded.Programs[all[0]]
 	s.counts, s.stacks, s.stats = s.loaded.Maps["counts"], s.loaded.Maps["stacks"], s.loaded.Maps["stats"]
 	if cfg.Requests {
 		s.requests = newRequestReader(s.loaded, cfg.Warn)
@@ -91,6 +88,31 @@ func onlineCPUs() (string, []int, error) {
 	}
 	cpus, err := ParseCPUList(string(raw))
 	return string(raw), cpus, err
+}
+
+// programs are the eBPF programs that a configuration needs. The first one counts the samples.
+func programs(cfg Config) []string {
+	switch {
+	case cfg.Xray:
+		return []string{"on_sample_requests", "on_request", "on_answer"}
+	case cfg.Requests:
+		return []string{"on_sample_requests", "on_request"}
+	}
+	return []string{"on_sample"}
+}
+
+// ProbeLoad loads the programs that Open would load, with those for requests or without, and
+// throws them away again. `ecobpf doctor` uses it: the version of a kernel says little about
+// what it can do.
+func ProbeLoad(requests bool) error {
+	if err := rlimit.RemoveMemlock(); err != nil {
+		return err
+	}
+	loaded, err := load(programs(Config{Xray: requests}))
+	if err == nil {
+		loaded.Close()
+	}
+	return err
 }
 
 // load loads these programs, one for the samples and one for each probe. What isn't loaded
@@ -291,12 +313,7 @@ func (s *linuxSampler) drainCounts() ([]RawKey, []RawValue, error) {
 	keys := make([]RawKey, 0, len(listed))
 	values := make([]RawValue, 0, len(listed))
 	for _, k := range listed {
-		err := s.counts.LookupAndDelete(&k, &v)
-		if errors.Is(err, ebpf.ErrNotSupported) { // hash LookupAndDelete needs 5.14+
-			if err = s.counts.Lookup(&k, &v); err == nil {
-				err = s.counts.Delete(&k)
-			}
-		}
+		err := take(s.counts, &k, &v)
 		if errors.Is(err, ebpf.ErrKeyNotExist) {
 			continue
 		}
@@ -310,6 +327,25 @@ func (s *linuxSampler) drainCounts() ([]RawKey, []RawValue, error) {
 		values = append(values, RawValue{Cycles: v.Cycles, Samples: v.Samples})
 	}
 	return keys, values, nil
+}
+
+// table is what take needs of a map in the kernel.
+type table interface {
+	LookupAndDelete(key, value any) error
+	Lookup(key, value any) error
+	Delete(key any) error
+}
+
+// take reads an entry of a hash map and deletes it. In one step nothing gets lost that the
+// kernel adds in between, but kernels before 5.14 need two.
+func take(m table, key, value any) error {
+	err := m.LookupAndDelete(key, value)
+	if errors.Is(err, ebpf.ErrNotSupported) {
+		if err = m.Lookup(key, value); err == nil {
+			err = m.Delete(key)
+		}
+	}
+	return err
 }
 
 func (s *linuxSampler) lookupStack(id int32) ([]uint64, bool) {

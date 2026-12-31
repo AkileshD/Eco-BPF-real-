@@ -41,7 +41,7 @@ After every second, the agent checks its own arithmetic: the energy of all funct
 | Word | What it means |
 |---|---|
 | package | The energy of the whole processor chip, from RAPL. Not in it: screen, disk, fans, and usually the memory. |
-| idle | What the chip uses when nothing runs. `ecobpf calibrate` takes the median of 30 quiet seconds. |
+| idle | What the chip uses when nothing runs. `ecobpf calibrate` takes the median of 30 quiet seconds, or on a server that is never quiet the quietest minute of the last days. |
 | active | package − idle. This is what gets split. |
 | self, total | self: the function was running itself. total: it, or something that it called. |
 | `[kernel]` | Linux worked for the program, for example to read a file. This counts in the total of the function that asked for it. |

@@ -24,8 +24,8 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		EUID:   os.Geteuid(),
 		FS:     os.DirFS(*root),
 	}
-	if *root == "/" { // the probe opens real perf events, so only for the real root
-		env.Cycles = sampler.ProbeCycles
+	if *root == "/" { // the probes ask the running kernel, so only for the real root
+		env.Cycles, env.Load = sampler.ProbeCycles, sampler.ProbeLoad
 	}
 	doctor.Write(stdout, doctor.Run(env))
 	return 0

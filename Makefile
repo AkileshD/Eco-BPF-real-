@@ -39,8 +39,10 @@ test-min:
 		GOTOOLCHAIN=go$(GOMIN) $(GO) test -race $(PKGS) || exit 1; \
 	fi
 
+# Without cgo it is one file that needs no other, not even this machine's C library. So it also
+# starts on a server with an older Linux.
 build:
-	$(GO) build -o bin/ecobpf $(CMD)
+	CGO_ENABLED=0 $(GO) build -o bin/ecobpf $(CMD)
 
 # Known 70/30 workload for checking `ecobpf top` against `perf top` (Victus queue).
 busyloop:

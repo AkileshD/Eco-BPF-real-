@@ -51,7 +51,7 @@ func servicesOf(r api.ServicesResponse) list {
 	l := list{window: r.Window, count: r.Count}
 	for _, s := range r.Services {
 		if s.Name == "/" {
-			s.Name = "/ (mostly the kernel's own threads)"
+			s.Name = "/ (the kernel, and no service)"
 		}
 		l.rows = append(l.rows, row{s.Kind, s.Name, s.EnergyJ, s.MarginJ})
 	}

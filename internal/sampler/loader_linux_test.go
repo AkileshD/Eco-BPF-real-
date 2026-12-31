@@ -3,11 +3,13 @@
 package sampler
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"testing"
 	"time"
 
+	"github.com/cilium/ebpf"
 	"golang.org/x/sys/unix"
 )
 
@@ -25,6 +27,38 @@ func TestPerfAttr(t *testing.T) {
 	c := perfAttr(EventCPUClock, 49)
 	if c.Type != unix.PERF_TYPE_SOFTWARE || c.Config != unix.PERF_COUNT_SW_CPU_CLOCK || c.Sample != 49 {
 		t.Errorf("cpu-clock attr = %+v", c)
+	}
+}
+
+// oldTable is a map of a kernel before 5.14, which can't read and delete in one step. Debian 11
+// has one: serve -requests stopped there after its first second.
+type oldTable map[uint32]uint64
+
+func (m oldTable) LookupAndDelete(_, _ any) error {
+	return fmt.Errorf("lookup and delete: %w", ebpf.ErrNotSupported)
+}
+
+func (m oldTable) Lookup(key, value any) error {
+	v, ok := m[key.(uint32)]
+	if !ok {
+		return ebpf.ErrKeyNotExist
+	}
+	*value.(*uint64) = v
+	return nil
+}
+
+func (m oldTable) Delete(key any) error {
+	delete(m, key.(uint32))
+	return nil
+}
+
+func TestTakeOnAnOldKernel(t *testing.T) {
+	m, got := oldTable{7: 42, 8: 43}, uint64(0)
+	if err := take(m, uint32(7), &got); err != nil || got != 42 || len(m) != 1 {
+		t.Errorf("take = %d, %v, and %d entries are left; want 42 and 1", got, err, len(m))
+	}
+	if err := take(m, uint32(7), &got); !errors.Is(err, ebpf.ErrKeyNotExist) {
+		t.Errorf("taking it again: %v, want ErrKeyNotExist", err)
 	}
 }
 

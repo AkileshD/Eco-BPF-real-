@@ -24,8 +24,8 @@ const SchemaVersion = 1
 // Calibration is the content of calibration.json.
 type Calibration struct {
 	Version    int       `json:"version"`
-	Watts      float64   `json:"watts"`    // median idle package power
-	Samples    int       `json:"samples"`  // intervals used for the median
+	Watts      float64   `json:"watts"`    // idle package power: the median, or with calibrate -recorded that of the quietest minute
+	Samples    int       `json:"samples"`  // the readings, or minutes, that it was taken from
 	Rejected   int       `json:"rejected"` // intervals dropped as implausible
 	IntervalMS int64     `json:"interval_ms"`
 	Timestamp  time.Time `json:"timestamp"`

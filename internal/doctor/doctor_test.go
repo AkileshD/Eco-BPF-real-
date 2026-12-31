@@ -3,6 +3,7 @@ package doctor
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io/fs"
 	"strings"
 	"testing"
@@ -38,6 +39,7 @@ func goodLinux() fstest.MapFS {
 		pathMaxRate:                          f("100000\n"),
 		pathKptr:                             f("0\n"),
 		pathKallsyms:                         f(kallsymsVisible),
+		"sys/fs/cgroup/cgroup.controllers":   f("cpu memory\n"),
 	}
 }
 
@@ -84,7 +86,8 @@ func statusOf(t *testing.T, checks []Check, name string) (Status, string) {
 }
 
 func linuxEnv(fsys fs.FS, euid int) Env {
-	return Env{GOOS: "linux", GOARCH: "amd64", EUID: euid, FS: fsys, Cycles: func() error { return nil }}
+	fine := func(bool) error { return nil }
+	return Env{GOOS: "linux", GOARCH: "amd64", EUID: euid, FS: fsys, Cycles: func() error { return nil }, Load: fine}
 }
 
 func TestAllOKAsRoot(t *testing.T) {
@@ -154,16 +157,11 @@ func TestChecks(t *testing.T) {
 			m[pathParanoid] = &fstest.MapFile{Data: []byte("1\n")}
 			return m
 		}, 1000, "perf_event_paranoid", OK, "1"},
-		{"old kernel", func() fs.FS {
+		{"a number that says little, RHEL 8", func() fs.FS {
 			m := goodLinux()
-			m[pathOSRelease] = &fstest.MapFile{Data: []byte("5.4.0-150-generic\n")}
+			m[pathOSRelease] = &fstest.MapFile{Data: []byte("4.18.0-553.201.1.el8_10.x86_64\n")}
 			return m
-		}, 0, "kernel", Warn, "need 5.15+"},
-		{"kernel 5.15 exactly", func() fs.FS {
-			m := goodLinux()
-			m[pathOSRelease] = &fstest.MapFile{Data: []byte("5.15.0-91-generic\n")}
-			return m
-		}, 0, "kernel", OK, "5.15.0"},
+		}, 0, "kernel", OK, "4.18.0-553"},
 		{"no btf", func() fs.FS {
 			m := goodLinux()
 			delete(m, pathBTF)
@@ -175,6 +173,10 @@ func TestChecks(t *testing.T) {
 			return m
 		}, 0, "cpu vendor", Warn, "AuthenticAMD"},
 		{"empty proc", func() fs.FS { return fstest.MapFS{} }, 0, "cpu vendor", Missing, "cannot read"},
+		{"no cgroups of version 2, RHEL 8", func() fs.FS { return fstest.MapFS{} }, 0, "cgroups", Warn, "have no names"},
+		{"both versions, Ubuntu 20.04", func() fs.FS {
+			return fstest.MapFS{"sys/fs/cgroup/unified/cgroup.controllers": {}}
+		}, 0, "cgroups", OK, "/sys/fs/cgroup/unified"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -186,10 +188,46 @@ func TestChecks(t *testing.T) {
 	}
 }
 
+// An old kernel may take all of the agent's programs, only the main one, or none.
+func TestOldKernels(t *testing.T) {
+	verifier := errors.New("load program: permission denied: variable stack access")
+	denied := fmt.Errorf("load program: %w", fs.ErrPermission)
+	for _, tc := range []struct {
+		name, release    string
+		euid             int
+		main, requests   error
+		kernel, programs Status
+		detail           string
+	}{
+		{"Debian 11", "5.10.0-32-amd64", 0, nil, nil, OK, OK, "also those for -requests"},
+		{"Ubuntu 20.04", "5.4.0-216-generic", 0, nil, verifier, Warn, Warn, "without -requests and -xray"},
+		{"Debian 10", "4.19.0-27-amd64", 0, verifier, verifier, Warn, Missing, "variable stack access"},
+		{"not root", "6.8.0-45-generic", 1000, denied, denied, OK, Warn, "run as root"},
+		{"root, but the kernel says no", "6.8.0-45-generic", 0, denied, denied, OK, Missing, "does not take"},
+	} {
+		m := goodLinux()
+		m[pathOSRelease] = &fstest.MapFile{Data: []byte(tc.release + "\n")}
+		env := linuxEnv(m, tc.euid)
+		env.Load = func(requests bool) error {
+			if requests {
+				return tc.requests
+			}
+			return tc.main
+		}
+		checks := Run(env)
+		if got, detail := statusOf(t, checks, "kernel"); got != tc.kernel {
+			t.Errorf("%s: kernel = %s %q, want %s", tc.name, got, detail, tc.kernel)
+		}
+		if got, detail := statusOf(t, checks, "ebpf"); got != tc.programs || !strings.Contains(detail, tc.detail) {
+			t.Errorf("%s: ebpf = %s %q, want %s with %q", tc.name, got, detail, tc.programs, tc.detail)
+		}
+	}
+}
+
 func TestNotLinux(t *testing.T) {
 	checks := Run(Env{GOOS: "darwin", GOARCH: "arm64", EUID: 501, FS: fstest.MapFS{}})
-	if len(checks) != 10 {
-		t.Fatalf("got %d checks, want 10", len(checks))
+	if len(checks) != 12 {
+		t.Fatalf("got %d checks, want 12", len(checks))
 	}
 	var out bytes.Buffer
 	Write(&out, checks)

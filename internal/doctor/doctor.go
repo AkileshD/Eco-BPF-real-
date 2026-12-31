@@ -1,6 +1,6 @@
 // Package doctor reports whether this machine can run EcoBPF: OS, kernel, RAPL,
 // privileges, perf_event_paranoid, BTF, CPU vendor, hardware PMU, kernel symbol
-// visibility and whether the CPU-cycles event really opens.
+// visibility, and whether the agent's eBPF programs and the CPU-cycles event really open.
 //
 // All file access goes through an fs.FS rooted at "/", so tests use a fake tree.
 package doctor
@@ -43,10 +43,14 @@ type Env struct {
 	// Cycles opens (and closes) a CPU-cycles sampling event on every online CPU, as
 	// the sampler does (sampler.ProbeCycles). nil = not checked.
 	Cycles func() error
+	// Load loads the agent's eBPF programs and throws them away again (sampler.ProbeLoad),
+	// with or without those behind -requests and -xray. nil = not checked.
+	Load func(requests bool) error
 }
 
-// Minimum kernel for CO-RE, BTF and the features we rely on.
-const minMajor, minMinor = 5, 15
+// The oldest kernel that everything has run on. An older one can do, too: RHEL 8 calls its kernel
+// 4.18, but it has the eBPF of newer ones. So the check "ebpf" has the last word.
+const minMajor, minMinor = 5, 10
 
 // Paths relative to the filesystem root.
 const (
@@ -75,14 +79,17 @@ func Run(env Env) []Check {
 			root(env),
 			Check{"perf_event_paranoid", Missing, why},
 			Check{"btf", Missing, why},
+			Check{"ebpf", Missing, why},
 			Check{"cpu vendor", Missing, why},
 			Check{"pmu", Missing, why},
 			Check{"cycles", Missing, why},
 			Check{"kallsyms", Missing, why},
+			Check{"cgroups", Missing, why},
 		)
 	}
-	return append(checks, kernel(env), raplCheck(env), root(env), paranoid(env), btf(env), vendor(env),
-		pmu(env), cycles(env), kallsyms(env))
+	programs := ebpf(env)
+	return append(checks, kernel(env, programs.Status == OK), raplCheck(env), root(env), paranoid(env), btf(env), programs,
+		vendor(env), pmu(env), cycles(env), kallsyms(env), cgroups(env))
 }
 
 // Write prints the checks as aligned lines.
@@ -131,7 +138,8 @@ func platform(env Env) Check {
 	return Check{"platform", OK, osArch}
 }
 
-func kernel(env Env) Check {
+// kernel reads the version. One that is known to work is fine, whatever its number.
+func kernel(env Env, works bool) Check {
 	b, err := fs.ReadFile(env.FS, pathOSRelease)
 	if err != nil {
 		return Check{"kernel", Missing, "cannot read /" + pathOSRelease}
@@ -141,8 +149,8 @@ func kernel(env Env) Check {
 	if _, err := fmt.Sscanf(release, "%d.%d", &major, &minor); err != nil {
 		return Check{"kernel", Warn, release + " (unparsable version)"}
 	}
-	if major < minMajor || (major == minMajor && minor < minMinor) {
-		return Check{"kernel", Warn, fmt.Sprintf("%s (need %d.%d+)", release, minMajor, minMinor)}
+	if !works && (major < minMajor || major == minMajor && minor < minMinor) {
+		return Check{"kernel", Warn, fmt.Sprintf("%s (older than %d.%d: see ebpf)", release, minMajor, minMinor)}
 	}
 	return Check{"kernel", OK, release}
 }
@@ -195,6 +203,24 @@ func btf(env Env) Check {
 		return Check{"btf", Missing, "no /" + pathBTF + " (CO-RE needs kernel BTF)"}
 	}
 	return Check{"btf", OK, "/" + pathBTF}
+}
+
+// ebpf tries what the agent does first: the kernel checks its programs and may refuse them.
+func ebpf(env Env) Check {
+	if env.Load == nil {
+		return Check{"ebpf", Warn, "not checked"}
+	}
+	err := env.Load(false)
+	switch {
+	case errors.Is(err, fs.ErrPermission) && env.EUID != 0:
+		return Check{"ebpf", Warn, "not allowed to load eBPF programs (run as root)"}
+	case err != nil:
+		return Check{"ebpf", Missing, "this kernel does not take the agent's program: " + err.Error()}
+	}
+	if err := env.Load(true); err != nil {
+		return Check{"ebpf", Warn, "the agent runs, but without -requests and -xray, which this kernel is too old for: " + err.Error()}
+	}
+	return Check{"ebpf", OK, "this kernel takes the agent's programs, also those for -requests and -xray"}
 }
 
 func vendor(env Env) Check {
@@ -292,4 +318,15 @@ func kallsyms(env Env) Check {
 		}
 	}
 	return Check{"kallsyms", Warn, "no text symbol in the first lines of /" + pathKallsyms}
+}
+
+// cgroups reports whether services and containers can have names. They are found by the number
+// of their cgroup (internal/service), and only version 2 tells the sampler that number.
+func cgroups(env Env) Check {
+	for _, dir := range []string{"sys/fs/cgroup", "sys/fs/cgroup/unified"} {
+		if _, err := fs.Stat(env.FS, dir+"/cgroup.controllers"); err == nil {
+			return Check{"cgroups", OK, "version 2 in /" + dir}
+		}
+	}
+	return Check{"cgroups", Warn, "no version 2 in /sys/fs/cgroup, so services and containers have no names here"}
 }

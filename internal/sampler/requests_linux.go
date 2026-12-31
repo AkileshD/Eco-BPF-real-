@@ -66,7 +66,7 @@ func (r *requestReader) drain() ([]gohttp.Request, error) {
 	}
 	out := make([]gohttp.Request, 0, len(tags))
 	for _, tag := range tags {
-		if err := r.began.LookupAndDelete(tag, &v); errors.Is(err, ebpf.ErrKeyNotExist) {
+		if err := take(r.began, tag, &v); errors.Is(err, ebpf.ErrKeyNotExist) {
 			continue
 		} else if err != nil {
 			return nil, fmt.Errorf("sampler: read requests: %w", err)

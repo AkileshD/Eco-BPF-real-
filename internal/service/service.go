@@ -30,7 +30,7 @@ const (
 	Systemd   = "systemd"   // a unit; `systemctl status NAME` knows it
 	Container = "container" // Docker or Podman
 	Pod       = "pod"       // Kubernetes; its containers count together
-	Cgroup    = "cgroup"    // nothing better than its path. The kernel's own threads are in "/"
+	Cgroup    = "cgroup"    // nothing better than its path. In "/" are the kernel's own threads, and without systemd all programs
 )
 
 // Unknown is the service of a cgroup that is gone or can't be seen from here.

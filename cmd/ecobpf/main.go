@@ -96,6 +96,9 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "dashboard on mock energy and a made-up workload.")
 }
 
+// geteuid says who runs this program. Tests replace it.
+var geteuid = os.Geteuid
+
 // hint returns advice for the errors a new user meets first, or "".
 func hint(cmd string, err error) string {
 	switch {
@@ -105,6 +108,8 @@ func hint(cmd string, err error) string {
 		return "top needs the eBPF sampler; here, try 'ecobpf energy -mock-watts 15' (made-up workload)"
 	case errors.Is(err, sampler.ErrUnsupported):
 		return "add -mock-watts 15 to try it on mock energy and a made-up workload"
+	case errors.Is(err, os.ErrPermission) && geteuid() == 0:
+		return "'ecobpf doctor' shows what works on this machine"
 	case errors.Is(err, os.ErrPermission):
 		return "run it as root (sudo); 'sudo ecobpf doctor' shows what is missing"
 	case errors.Is(err, syscall.ECONNREFUSED):

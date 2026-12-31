@@ -108,7 +108,7 @@ func TestLists(t *testing.T) {
      W         share            kind            service
   9.80 ± 0.60  70.0%  ████████  systemd         oncampus.service
   2.80         20.0%  ██▎       container       shop
-  1.40         10.0%  █▏        cgroup          / (mostly the kernel's own thr…
+  1.40         10.0%  █▏        cgroup          / (the kernel, and no service)
 
  q quits   space pauses   f functions   p pages                        20:00:00`)
 	v.press("P")
