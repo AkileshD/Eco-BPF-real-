@@ -106,7 +106,7 @@ Three ways to read the same samples. Ghost joules (`internal/ghost`): energy tha
 - One chip has one counter. On a server with two chips their energy is added up.
 - The energy of the memory, the network card or a graphics card is not in it.
 - Work that a program asks another one to do counts for the other one: a slow database query costs energy in the database, not in the app.
-- If more than 16,384 different combinations of thread and stack come up in one second, the rest of the samples is lost. If two stacks get the same place in the kernel's table, one sample has no stack and counts as `[unknown]`. The agent says how many of both there were.
+- A few samples have no stack: if two stacks get the same place in the kernel's table, the second one is lost, and its sample counts as `[unknown]` or `[kernel]`. In our trials these were 1 to 3 of 100. The agent says how many there were, and warns if they are more than 5 of 100.
 
 ## Where to start reading
 

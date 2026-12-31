@@ -652,6 +652,36 @@ func TestHistoryStaysUnderTheLimit(t *testing.T) {
 	}
 }
 
+// On a disk that is nearly full the history doesn't grow, but the newest minutes are still saved.
+func TestHistoryOnANearlyFullDisk(t *testing.T) {
+	h := openHistory(t, t.TempDir(), 1<<20)
+	free, rng, seq := int64(0), rand.New(rand.NewSource(5)), 0
+	h.space = func(string) (int64, int64, error) { return free, 100 << 30, nil }
+	minutes := func(n int) (err error) {
+		for range 60 * n {
+			seq++
+			err = errors.Join(err, h.Export(resultOf(randomInput(rng, seq))))
+		}
+		return err
+	}
+	free = 300 << 20
+	if err := minutes(1); err == nil || !strings.Contains(err.Error(), "the disk is nearly full (300 MB free)") || h.Health().Minutes != 0 {
+		t.Errorf("no room at all: %v, %+v", err, h.Health())
+	}
+	free = 20 << 30
+	if err := minutes(4); err != nil || h.Health().Minutes != 4 {
+		t.Fatalf("enough room: %v, %+v", err, h.Health())
+	}
+	free = 300 << 20
+	used := h.Health().UsedBytes
+	if err := minutes(3); err != nil || h.Health().UsedBytes > used || h.Health().Minutes < 3 || h.Health().LastError != "" {
+		t.Errorf("nearly full: %v, %d bytes before, %+v", err, used, h.Health())
+	}
+	if past, err := h.Between(at(float64(60*7)), at(float64(60*8))); err != nil || len(past) != 60 {
+		t.Errorf("the newest minute: %d intervals, %v", len(past), err)
+	}
+}
+
 func TestHistoryErrors(t *testing.T) {
 	dir := t.TempDir()
 	h := openHistory(t, dir, 4096) // room for one small file

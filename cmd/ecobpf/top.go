@@ -135,9 +135,10 @@ func runTop(args []string, stdout, stderr io.Writer) int {
 	}
 
 	s, err := openSampler(sampler.Config{
-		FreqHz: o.freq,
-		Event:  o.event,
-		Warn:   func(msg string) { fmt.Fprintf(stderr, "warn: %s\n", msg) },
+		FreqHz:   o.freq,
+		Event:    o.event,
+		Interval: o.interval,
+		Warn:     func(msg string) { fmt.Fprintf(stderr, "warn: %s\n", msg) },
 	})
 	if err != nil {
 		return fail(stderr, "top", err)

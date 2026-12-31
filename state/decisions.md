@@ -2,6 +2,8 @@
 
 Both machines add decisions here: one bullet per decision, `- YYYY-MM-DD (<session>, <machine>): ...`, inserted right under this header. Git merges this file with the `union` driver (`.gitattributes`), so two machines adding at the same time never conflict; after a pull, re-sort if two new bullets landed in the wrong order. Locked decisions are in CLAUDE.md and need the owner's OK to change.
 
+- 2026-12-31 (Mac): **The history is a guest on the disk:** it never takes the last gigabyte (on a small disk: the last twentieth), as journald does it. A server whose disk is full stops working, and nobody would thank a monitoring tool for that.
+- 2026-12-31 (Mac): **The table of stacks has 8 places for each sample of an interval, and at most 262144.** Fewer places lose more stacks, and one place is 1 KB of kernel memory. The laptop keeps its 17 MB.
 - 2026-12-31 (S26, Mac): **The demo's students search and read a lot and pull few reports** (`MIX` in `scripts/demo.py`). With the load generator's default, the college report would be the headline, and there the better version saves little. A search page that many people use is also the more common case.
 - 2026-12-31 (Mac): **`doctor` tries the agent's eBPF programs instead of judging by the kernel's version.** RHEL calls a kernel 4.18 that can do more than Ubuntu's 5.4.
 - 2026-12-31 (after S35, Mac): **A race in which both versions take turns has a winner only if every run of one needed less than every run of the other.** With 4 runs each, two equal versions do that by chance in one of 35 races. A small difference that is not in every run is no result, also if the sums differ.

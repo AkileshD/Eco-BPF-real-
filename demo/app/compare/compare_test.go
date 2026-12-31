@@ -255,8 +255,8 @@ func TestCompareNoSamples(t *testing.T) {
 	if p := res.Phases[1]; !p.HaveEnergy || p.JPerRequest != 0 || p.AtMost || !strings.Contains(p.Note, "saw nothing of On Campus (pid 4242)") {
 		t.Errorf("phase 2: %+v", p)
 	}
-	if res.Winner != "" || res.Note == "" {
-		t.Errorf("winner without joules: %+v", res)
+	if want := "No winner: there are no joules for " + res.Phases[0].Variant.Label + ". EcoBPF saw nothing of On Campus (pid 4242) during the run."; res.Winner != "" || res.Note != want {
+		t.Errorf("without joules: winner %q, note %q, want none and %q", res.Winner, res.Note, want)
 	}
 }
 

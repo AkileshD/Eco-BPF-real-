@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -55,10 +56,10 @@ func runHistory(args []string, stdout, stderr io.Writer) int {
 
 func printHistory(w io.Writer, r spike.Report, window time.Duration) {
 	if r.Seconds == 0 {
-		fmt.Fprintf(w, "Nothing was saved in the last %v. A minute is saved when it is over.\n", window)
+		fmt.Fprintf(w, "Nothing was saved in the last %s. A minute is saved when it is over.\n", inWords(window))
 		return
 	}
-	fmt.Fprintf(w, "The last %v: %.0f minutes recorded, usually %.1f W.\n", window, r.Seconds/60, r.Usual.Watts)
+	fmt.Fprintf(w, "The last %s: %s recorded, usually %.1f W.\n", inWords(window), counted(int(math.Round(r.Seconds/60)), "minute"), r.Usual.Watts)
 	if len(r.Minutes) == 0 {
 		fmt.Fprintf(w, "No minute stands out: none used %.0f%% more than that.\n", 100*(spike.Above-1))
 		return

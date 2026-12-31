@@ -3,10 +3,12 @@
 package sampler
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
 	"slices"
+	"time"
 	"unsafe"
 
 	"github.com/cilium/ebpf"
@@ -56,10 +58,10 @@ func Open(cfg Config) (Sampler, error) {
 
 	s := &linuxSampler{online: online, freq: freq, prev: map[int]CPUStats{}}
 	cfg.Requests = cfg.Requests || cfg.Xray
-	all := programs(cfg)
-	if s.loaded, err = load(all); err != nil {
+	all, every := programs(cfg), cmp.Or(cfg.Interval, time.Second)
+	if s.loaded, err = load(all, float64(len(cpus)*freq)*every.Seconds()); err != nil {
 		if cfg.Requests && ProbeLoad(false) == nil {
-			return nil, fmt.Errorf("sampler: this kernel is too old for -requests and -xray, the agent runs without them: %w", err)
+			return nil, fmt.Errorf("sampler: this kernel refuses -requests and -xray (older than 5.10, or locked with lockdown=confidentiality), the agent runs without them: %w", err)
 		}
 		return nil, fmt.Errorf("sampler: load eBPF program: %w", err)
 	}
@@ -108,7 +110,7 @@ func ProbeLoad(requests bool) error {
 	if err := rlimit.RemoveMemlock(); err != nil {
 		return err
 	}
-	loaded, err := load(programs(Config{Xray: requests}))
+	loaded, err := load(programs(Config{Xray: requests}), 0)
 	if err == nil {
 		loaded.Close()
 	}
@@ -116,12 +118,13 @@ func ProbeLoad(requests bool) error {
 }
 
 // load loads these programs, one for the samples and one for each probe. What isn't loaded
-// costs nothing and can't fail.
-func load(programs []string) (*ebpf.Collection, error) {
+// costs nothing and can't fail. samples is how many can come between two Reads.
+func load(programs []string, samples float64) (*ebpf.Collection, error) {
 	spec, err := bpf.LoadSampler()
 	if err != nil {
 		return nil, err
 	}
+	spec.Maps["counts"].MaxEntries, spec.Maps["stacks"].MaxEntries = tableSizes(samples)
 	for name := range spec.Programs {
 		if !slices.Contains(programs, name) {
 			delete(spec.Programs, name)
@@ -272,7 +275,7 @@ func (s *linuxSampler) Close() error {
 	return nil
 }
 
-// Read drains the counts map, resolves its stack ids, clears the stack table and
+// Read drains the counts map, takes the stacks of its entries out of the stack table and
 // returns per-CPU counter differences since the previous Read.
 func (s *linuxSampler) Read() (Batch, error) {
 	keys, values, err := s.drainCounts()
@@ -280,14 +283,15 @@ func (s *linuxSampler) Read() (Batch, error) {
 		return Batch{}, err
 	}
 	var b Batch
-	b.Records, b.MissingStacks = BuildRecords(keys, values, s.lookupStack)
-	// Clear after resolving. A sample that lands between drainCounts and here can lose
-	// its stack; it then shows up in the next Read's MissingStacks.
-	if err := clearMap(s.stacks); err != nil {
-		return Batch{}, err
-	}
+	b.Records, b.MissingStacks = BuildRecords(keys, values, s.takeStack)
 	if b.CPUs, err = s.readStats(); err != nil {
 		return b, err
+	}
+	if slices.ContainsFunc(b.CPUs, func(c CPUStats) bool { return c.Dropped > 0 }) {
+		// These samples have no entry, so nobody would ever take their stacks.
+		if err := clearMap(s.stacks); err != nil {
+			return b, err
+		}
 	}
 	b.Gap = s.repair(b.CPUs)
 	if s.requests == nil {
@@ -300,16 +304,11 @@ func (s *linuxSampler) Read() (Batch, error) {
 // drainCounts reads and deletes every entry of the counts map. Keys are listed first,
 // then each is looked up and deleted in one step, so concurrent adds are not lost.
 func (s *linuxSampler) drainCounts() ([]RawKey, []RawValue, error) {
-	var listed []bpf.SamplerSampleKey
-	var next bpf.SamplerSampleKey
-	var v bpf.SamplerSampleValue
-	it := s.counts.Iterate()
-	for it.Next(&next, &v) {
-		listed = append(listed, next)
-	}
-	if err := it.Err(); err != nil {
+	listed, err := listKeys[bpf.SamplerSampleKey](s.counts)
+	if err != nil {
 		return nil, nil, fmt.Errorf("sampler: list counts: %w", err)
 	}
+	var v bpf.SamplerSampleValue
 	keys := make([]RawKey, 0, len(listed))
 	values := make([]RawValue, 0, len(listed))
 	for _, k := range listed {
@@ -348,29 +347,40 @@ func take(m table, key, value any) error {
 	return err
 }
 
-func (s *linuxSampler) lookupStack(id int32) ([]uint64, bool) {
+// takeStack reads a stack and gives its place in the table free. A sample that came with the
+// same stack since drainCounts loses it, unless one more comes before the next Read; it then
+// shows up in that Read's MissingStacks. All other new stacks stay.
+func (s *linuxSampler) takeStack(id int32) ([]uint64, bool) {
 	var frames [stackDepth]uint64
-	if err := s.stacks.Lookup(uint32(id), &frames); err != nil {
+	if s.stacks.Lookup(uint32(id), &frames) != nil || s.stacks.Delete(uint32(id)) != nil {
 		return nil, false
 	}
-	return append([]uint64(nil), TrimStack(frames[:])...), true
+	return slices.Clone(TrimStack(frames[:])), true
+}
+
+// listKeys lists the keys of a map from which nobody else deletes.
+func listKeys[K any](m *ebpf.Map) ([]K, error) {
+	var keys []K
+	var last any // nil: start from the first key
+	for {
+		var next K
+		err := m.NextKey(last, &next)
+		if errors.Is(err, ebpf.ErrKeyNotExist) {
+			return keys, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, next)
+		last = &keys[len(keys)-1]
+	}
 }
 
 // clearMap deletes every key of a map with uint32 keys.
 func clearMap(m *ebpf.Map) error {
-	var ids []uint32
-	var id uint32
-	var cur any // nil: start from the first key
-	for {
-		err := m.NextKey(cur, &id)
-		if errors.Is(err, ebpf.ErrKeyNotExist) {
-			break
-		}
-		if err != nil {
-			return fmt.Errorf("sampler: list stacks: %w", err)
-		}
-		ids = append(ids, id)
-		cur = id
+	ids, err := listKeys[uint32](m)
+	if err != nil {
+		return fmt.Errorf("sampler: list stacks: %w", err)
 	}
 	for _, id := range ids {
 		if err := m.Delete(id); err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) {

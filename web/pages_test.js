@@ -82,16 +82,17 @@ function hosting() {
     servers: [{ pid: 9, comm: "caddy", service: "caddy.service", energy_j: sum("energy_j") + 25, samples: 9999, margin_j: 3, requests: sum("requests") + 700, count: pages.length + 57, pages: pages, more_j: 5, rest_j: 20 }] };
 }
 
-// names checks the names in a picture: none covers another one, and dark ones that belong on
+// names checks the names in a picture: they end where the page does, none covers another one, and dark ones that belong on
 // yellow stand on yellow, or nobody can read them in the dark theme. (On Compare the yellow is
 // a curve, and only names that fit into it are there.)
-function names(where, pic) {
+function names(where, pic, room) {
   const yellow = [], all = [];
   for (const path of pic.kids[0].kids) if (path.attrs.class === "f-mark") for (const [, x, y, w, h] of path.attrs.d.matchAll(/M([\d.-]+) ([\d.-]+)h([\d.]+)v([\d.]+)h/g)) yellow.push({ x: +x, y: +y, w: +w, h: +h });
   for (const t of pic.kids.slice(1)) {
-    const at = /^left:([\d.-]+)px;top:([\d.-]+)px;width:([\d.]+)px;height:([\d.]+)px/.exec(t.attrs.style || "");
-    if (at && /^band/.test(t.attrs.class)) all.push({ name: t.kids[0].kids[0].kids.join(""), class: t.attrs.class, x: +at[1], y: +at[2], w: +at[3], h: +at[4] });
+    const at = /^left:([\d.-]+)px;top:([\d.-]+)px;width:([\d.]+)px;height:([\d.]+)px.*padding-right:([\d.]+)px/.exec(t.attrs.style || "");
+    if (at && /^band/.test(t.attrs.class)) all.push({ name: t.kids[0].kids[0].kids.join(""), class: t.attrs.class, x: +at[1], y: +at[2], w: +at[3], h: +at[4], end: +at[1] + +at[3] - at[5] });
   }
+  if (room >= 720 && room < Infinity) for (const t of all) assert.ok(t.end <= room - 31, where + ": " + t.name + " ends " + (t.end - room + 32).toFixed(1) + " px beside the page's edge");
   all.forEach((a, i) => {
     for (const b of all.slice(i + 1)) assert.ok(a.x + a.w < b.x + 2 || b.x + b.w < a.x + 2 || a.y + a.h < b.y + 3 || b.y + b.h < a.y + 3, where + ": " + a.name + " and " + b.name + " cover each other");
     if (/onmark/.test(a.class) && !where.startsWith("#compare")) assert.ok(yellow.some((r) => r.x < a.x + 1 && r.y < a.y + 1 && r.x + r.w > a.x + a.w - 1 && r.y + r.h > a.y + Math.min(a.h, 34) - 2), where + ": " + a.name + " is not on yellow");
@@ -116,7 +117,7 @@ function look(where, p, width, height) {
     const href = x.attrs.href, at = /^left:([\d.-]+)px.*;width:([\d.]+)px/.exec(x.attrs.style || "");
     if (href && href.startsWith("#")) assert.equal(L.makeHash(L.parseHash(href).page, L.parseHash(href)), href, where + ": this link would lead to another page");
     if (at) assert.ok(+at[1] >= -1 && +at[1] + +at[2] <= room + 1, where + ": beside the picture: " + JSON.stringify(x.attrs));
-    if (x.attrs.class === "pic") names(where, x);
+    if (x.attrs.class === "pic") names(where, x, room);
     const inside = x.attrs.class === "wide" ? Infinity : room; // "wide" can be moved sideways
     x.kids.forEach((k) => walk(k, inside));
   };
@@ -145,6 +146,17 @@ async function slideShow(health, oc) {
     }
   }
   W.parts = really;
+}
+
+// allDay draws History for a day that is saved from its first minute on, with the unusual things
+// at every time of it: none of the flags runs into another text.
+async function allDay(health, oc) {
+  const v = know("#history", health, oc, 1440), d = await EcoPages.history.load(ask, v), to = Date.parse(d.programs.to), from = Date.parse(d.programs.from), events = d.events, c = d.programs.curve;
+  c.times = c.times.map((t, i) => v.iso(from + i * (to - from) / c.times.length));
+  for (let half = 0; half < 48; half++) for (const width of [390, 768, 1024, 1440]) {
+    d.events = events.map((e) => { const at = from + (e.from - from + half * 1800000) % (to - from); return Object.assign({}, e, { from: at, to: at + e.to - e.from }); });
+    look("#history at " + width + " px, " + half / 2 + " h later", EcoPages.history.draw(d, know("#history", health, oc, width)), width, 760);
+  }
 }
 
 // words are the texts of a drawn page, without how they look.
@@ -235,6 +247,7 @@ function words(p, width, height) {
     }
   }
   await slideShow(health, oc);
+  await allDay(health, oc);
   look("refused", EcoPages.down.refused("no", know("#now;at=1-2", health, oc, 1440)), 1440, 760);
   console.log("pages_test.js: " + n + " pages ok");
 })().catch((e) => {

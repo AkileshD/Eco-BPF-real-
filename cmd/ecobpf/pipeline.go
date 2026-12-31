@@ -82,6 +82,7 @@ type processes struct {
 	file     func(pid uint32) string // the file it runs
 	services service.Namer           // of its cgroup
 	log      *proclog.Log            // knows those that have ended, too
+	cgroups  *service.Cgroups        // nil for a made-up workload
 }
 
 // openPipeline opens the sampler and the meter, and drains what the sampler collected
@@ -155,9 +156,13 @@ func (p *pipeline) next(opt energy.Options) (energyInterval, error) {
 		return energyInterval{}, merr
 	}
 	p.sym.Refresh()
+	samples := b.Samples()
+	if p.who.cgroups != nil {
+		p.who.cgroups.Fill(samples)
+	}
 	res := energy.Compute(energy.Input{
 		Start: r.At.Add(-r.Dt), End: r.At, PackageUJ: r.DeltaUJ,
-		IdleWatts: p.idleWatts, Samples: b.Samples(),
+		IdleWatts: p.idleWatts, Samples: samples,
 	}, p.sym, p.who.comm, opt)
 
 	h := healthOf(b)

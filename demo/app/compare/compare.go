@@ -386,11 +386,13 @@ func (p *Phase) addNote(n string) {
 const clearly = 3
 
 func pickWinner(res *Result) {
-	a, b := res.Phases[0], res.Phases[1]
-	if a.JPerRequest <= 0 || b.JPerRequest <= 0 {
-		res.Note = "No winner: joules per request are missing for at least one variant (see the notes)."
-		return
+	for _, p := range res.Phases {
+		if p.JPerRequest <= 0 {
+			res.Note = strings.TrimSpace("No winner: there are no joules for " + p.Variant.Label + ". " + p.Note)
+			return
+		}
 	}
+	a, b := res.Phases[0], res.Phases[1]
 	win, lose := a, b
 	if b.JPerRequest < a.JPerRequest {
 		win, lose = b, a

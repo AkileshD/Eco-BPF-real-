@@ -36,9 +36,8 @@ def power(*ws, start=0.0, step=1.0, source="package-0"):
     return out
 
 
-# The warnings about samples without a stack, which every busy machine has a few of.
-LOST = ("warn: 3 stacks were gone from the stack table when read; those samples count as [unknown] (shown once)\n"
-        "warn: 14 stack-table collisions (stack_errors); those samples lost a stack (shown once)\n")
+# The warning about samples without a stack.
+LOST = "warn: 60 of 1000 samples lost their stack, so that energy counts as [unknown] or [kernel] (shown once)\n"
 
 
 def raw(event, intervals, cpus=4, lost=0):

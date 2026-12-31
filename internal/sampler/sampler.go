@@ -8,9 +8,11 @@ package sampler
 import (
 	"errors"
 	"fmt"
+	"math/bits"
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
 	"github.com/AkileshD/Eco-BPF-real-/internal/gohttp"
@@ -63,6 +65,9 @@ const DefaultFreqHz = 99
 type Config struct {
 	FreqHz int   // samples per second per CPU; 0 means DefaultFreqHz
 	Event  Event // EventAuto unless forced by a flag
+	// Interval is the time between two Reads; 0 means a second. The more samples can come in
+	// it, the larger the kernel's tables are.
+	Interval time.Duration
 	// Requests tells the requests of Go web servers apart. It puts a probe into every
 	// running program with Go's net/http.
 	Requests bool
@@ -72,6 +77,17 @@ type Config struct {
 	// Warn receives non-fatal problems, such as the cycles → cpu-clock fallback.
 	// nil drops them.
 	Warn func(msg string)
+}
+
+// tableSizes says how many places the kernel's tables get if so many samples can come between two
+// Reads: for their counts and for their stacks. The kernel picks a stack's place by its hash and
+// loses the stack if another one is there, so there are many more places than samples. Each one
+// takes 1 KB: 17 MB up to 20 CPUs, 67 MB for 64, and never more than 270 MB.
+func tableSizes(samples float64) (counts, stacks uint32) {
+	size := func(places float64) uint32 { // a power of 2, as the kernel wants it
+		return 1 << bits.Len(uint(min(max(places, 1<<14), 1<<18))-1)
+	}
+	return size(2 * samples), size(8 * samples)
 }
 
 // onlineCPUsPath lists the CPUs a perf event can be opened on (Linux).
@@ -109,7 +125,7 @@ type Batch struct {
 	Records []Record
 	CPUs    []CPUStats // one per CPU in Sampler.CPUs, same order
 	// MissingStacks counts stack ids that were in a key but not in the stack table any
-	// more (cleared between the sample and the read). Those frames come back empty.
+	// more (the previous Read took them just after the sample). Those frames come back empty.
 	MissingStacks int
 	// Gap says why samples are missing: the counters of some CPUs had stopped. They run again
 	// from now on. "" if nothing is missing.
@@ -146,31 +162,38 @@ type RawValue struct {
 type StackLookup func(id int32) (frames []uint64, ok bool)
 
 // BuildRecords turns drained keys and values into Records, resolving stack ids with
-// lookup. Negative ids mean "no stack" and give nil frames. Entries without cycles are
-// skipped. It returns how many non-negative ids were missing from the stack table.
+// lookup. It asks for each stack only once, so lookup can delete it. Records with the same
+// stack share its frames. Negative ids mean "no stack" and give nil frames. Entries without
+// cycles are skipped. It returns how many non-negative ids were missing from the stack table.
 func BuildRecords(keys []RawKey, values []RawValue, lookup StackLookup) ([]Record, int) {
 	recs := make([]Record, 0, len(keys))
+	stacks := make(map[int32][]uint64, len(keys))
 	missing := 0
 	resolve := func(id int32) []uint64 {
 		if id < 0 {
 			return nil
 		}
-		frames, ok := lookup(id)
-		if !ok {
+		frames, ok := stacks[id]
+		if ok {
+			return frames
+		}
+		if frames, ok = lookup(id); !ok {
 			missing++
 			return nil
 		}
+		stacks[id] = frames
 		return frames
 	}
 	for i, k := range keys {
+		user, kernel := resolve(k.UserStackID), resolve(k.KernStackID)
 		if values[i].Cycles == 0 {
 			continue
 		}
 		recs = append(recs, Record{
 			Sample: attrib.Sample{
 				TGID: k.TGID, PID: k.PID, CgroupID: k.CgroupID,
-				User:   resolve(k.UserStackID),
-				Kernel: resolve(k.KernStackID),
+				User:   user,
+				Kernel: kernel,
 				Weight: values[i].Cycles,
 				Count:  values[i].Samples,
 				Tag:    k.Tag,

@@ -245,9 +245,10 @@ func idleWatts(flagW float64, calib, source string, warn warner) (float64, strin
 func openEnergySampler(o pipelineFlags, stderr io.Writer) (sampler.Sampler, energySymbolizer, processes, error) {
 	if o.workload == "" {
 		s, err := openSampler(sampler.Config{
-			FreqHz: o.freq,
-			Event:  o.event,
-			Warn:   func(msg string) { fmt.Fprintf(stderr, "warn: %s\n", msg) },
+			FreqHz:   o.freq,
+			Event:    o.event,
+			Interval: o.sf.interval,
+			Warn:     func(msg string) { fmt.Fprintf(stderr, "warn: %s\n", msg) },
 
 			Requests: o.requests,
 			Xray:     o.xray,
@@ -255,7 +256,8 @@ func openEnergySampler(o pipelineFlags, stderr io.Writer) (sampler.Sampler, ener
 		if err == nil {
 			log := &proclog.Log{}
 			startPrograms(log, s, newWarner(stderr))
-			return s, openEnergySymbolizer(log), processes{commOf(log), fileOf(log), service.New(procFS).Service, log}, nil
+			cgroups := service.New(procFS)
+			return s, openEnergySymbolizer(log), processes{commOf(log), fileOf(log), cgroups.Service, log, cgroups}, nil
 		}
 		if !errors.Is(err, sampler.ErrUnsupported) || o.sf.mockWatts <= 0 {
 			return nil, nil, processes{}, err

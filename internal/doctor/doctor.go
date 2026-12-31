@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/rapl"
+	"github.com/AkileshD/Eco-BPF-real-/internal/service"
 )
 
 // Status is the outcome of one check.
@@ -218,7 +219,7 @@ func ebpf(env Env) Check {
 		return Check{"ebpf", Missing, "this kernel does not take the agent's program: " + err.Error()}
 	}
 	if err := env.Load(true); err != nil {
-		return Check{"ebpf", Warn, "the agent runs, but without -requests and -xray, which this kernel is too old for: " + err.Error()}
+		return Check{"ebpf", Warn, "the agent runs, but without -requests and -xray. This kernel refuses them (older than 5.10, or locked with lockdown=confidentiality): " + err.Error()}
 	}
 	return Check{"ebpf", OK, "this kernel takes the agent's programs, also those for -requests and -xray"}
 }
@@ -320,13 +321,14 @@ func kallsyms(env Env) Check {
 	return Check{"kallsyms", Warn, "no text symbol in the first lines of /" + pathKallsyms}
 }
 
-// cgroups reports whether services and containers can have names. They are found by the number
-// of their cgroup (internal/service), and only version 2 tells the sampler that number.
+// cgroups reports whether services and containers can have names.
 func cgroups(env Env) Check {
-	for _, dir := range []string{"sys/fs/cgroup", "sys/fs/cgroup/unified"} {
-		if _, err := fs.Stat(env.FS, dir+"/cgroup.controllers"); err == nil {
-			return Check{"cgroups", OK, "version 2 in /" + dir}
-		}
+	switch dir, old := service.Folder(env.FS); {
+	case dir == "":
+		return Check{"cgroups", Warn, "none in /sys/fs/cgroup, so services and containers have no names here"}
+	case old:
+		return Check{"cgroups", OK, "version 1 in /" + dir}
+	default:
+		return Check{"cgroups", OK, "version 2 in /" + dir}
 	}
-	return Check{"cgroups", Warn, "no version 2 in /sys/fs/cgroup, so services and containers have no names here"}
 }

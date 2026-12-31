@@ -42,13 +42,14 @@ func healthOf(b sampler.Batch) health {
 	return h
 }
 
-// warnHealth warns (once each) about samples that lost their stack or were dropped.
+// Every busy machine loses a few stacks: two get the same place in the kernel's table, or one
+// comes just when the table is cleared. That is worth a warning from this share of the samples on.
+const manyLost, leastLost = 0.05, 10
+
+// warnHealth warns (once each) about many samples without their stack, and about lost ones.
 func (v warner) warnHealth(h health) {
-	if h.MissingStacks > 0 {
-		v.warnOnce("missing", fmt.Sprintf("%d stacks were gone from the stack table when read; those samples count as [unknown] (shown once)", h.MissingStacks))
-	}
-	if h.StackErrors > 0 {
-		v.warnOnce("stackerr", fmt.Sprintf("%d stack-table collisions (stack_errors); those samples lost a stack (shown once)", h.StackErrors))
+	if lost := h.StackErrors + uint64(h.MissingStacks); lost >= leastLost && float64(lost) > manyLost*float64(h.CPUSamples) {
+		v.warnOnce("stacks", fmt.Sprintf("%d of %d samples lost their stack, so that energy counts as [unknown] or [kernel] (shown once)", lost, h.CPUSamples))
 	}
 	if h.Dropped > 0 {
 		v.warnOnce("dropped", fmt.Sprintf("%d samples dropped: the counts map was full (shown once)", h.Dropped))

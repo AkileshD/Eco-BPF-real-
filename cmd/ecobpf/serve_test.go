@@ -198,9 +198,6 @@ func TestServeEndToEnd(t *testing.T) {
 	if !fake.closed {
 		t.Error("sampler not closed")
 	}
-	if strings.Count(r.stderr.String(), "stacks were gone") != 1 {
-		t.Errorf("health warning not printed once:\n%s", r.stderr)
-	}
 }
 
 // On the Mac: -mock-watts uses the fake workload, so the whole API works without eBPF.

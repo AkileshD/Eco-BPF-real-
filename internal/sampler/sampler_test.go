@@ -2,6 +2,7 @@ package sampler
 
 import (
 	"errors"
+	"maps"
 	"reflect"
 	"runtime"
 	"testing"
@@ -80,8 +81,11 @@ func TestBuildRecords(t *testing.T) {
 	table := map[int32][]uint64{
 		1: {0x401000, 0x400500}, // leaf first
 		2: {0xffffffff81000000},
+		3: {0x401200},
 	}
+	asked := map[int32]int{}
 	lookup := func(id int32) ([]uint64, bool) {
+		asked[id]++
 		f, ok := table[id]
 		return f, ok
 	}
@@ -89,13 +93,17 @@ func TestBuildRecords(t *testing.T) {
 		{PID: 11, TGID: 10, CgroupID: 7, UserStackID: 1, KernStackID: 2, Tag: 70, Step: 0x103},
 		{PID: 12, TGID: 10, CgroupID: 7, UserStackID: -14, KernStackID: 2}, // -EFAULT: no user stack
 		{PID: 13, TGID: 20, CgroupID: 8, UserStackID: 1, KernStackID: 99},  // 99 cleared already
-		{PID: 14, TGID: 20, CgroupID: 8, UserStackID: 1, KernStackID: -17},
+		{PID: 14, TGID: 20, CgroupID: 8, UserStackID: 3, KernStackID: -17},
 	}
 	values := []RawValue{{1000, 4}, {500, 2}, {250, 1}, {0, 1}} // the last has no cycles: skipped
 	recs, missing := BuildRecords(keys, values, lookup)
 
 	if missing != 1 {
 		t.Errorf("missing = %d, want 1", missing)
+	}
+	// Looking a stack up deletes it: once each, and also the one of the skipped entry.
+	if want := map[int32]int{1: 1, 2: 1, 3: 1, 99: 1}; !maps.Equal(asked, want) {
+		t.Errorf("asked for the stacks %v, want %v", asked, want)
 	}
 	if len(recs) != 3 {
 		t.Fatalf("got %d records, want 3", len(recs))
@@ -167,5 +175,22 @@ func TestMock(t *testing.T) {
 	}
 	if NewMock(b, EventCPUClock, nil).Event() != EventCPUClock {
 		t.Error("event not kept")
+	}
+}
+
+// The tables grow with the samples that can come between two Reads, so that a big server loses no
+// more stacks than a laptop.
+func TestTableSizes(t *testing.T) {
+	for _, tc := range []struct {
+		cpus           int
+		seconds        float64
+		counts, stacks uint32
+	}{
+		{1, 1, 1 << 14, 1 << 14}, {16, 1, 1 << 14, 1 << 14}, {64, 1, 1 << 14, 1 << 16}, {256, 1, 1 << 16, 1 << 18},
+		{16, 5, 1 << 14, 1 << 16}, {2, 0.1, 1 << 14, 1 << 14}, {4096, 5, 1 << 18, 1 << 18},
+	} {
+		if counts, stacks := tableSizes(float64(tc.cpus*DefaultFreqHz) * tc.seconds); counts != tc.counts || stacks != tc.stacks {
+			t.Errorf("%d CPUs, %v s: %d counts and %d stacks, want %d and %d", tc.cpus, tc.seconds, counts, stacks, tc.counts, tc.stacks)
+		}
 	}
 }

@@ -32,7 +32,7 @@ func TestHistoryAfterRestart(t *testing.T) {
 	r.waitSeq(t, 1)
 	out, errOut, code := runCLI("history", "-agent", r.base+"/", "-window", "1h")
 	// Not exactly 20 W: a busy machine stretches the short intervals of this test.
-	if code != 0 || !regexp.MustCompile(`The last 1h0m0s: 0 minutes recorded, usually [12]\d\.\d W\.\nNo minute stands out`).MatchString(out) {
+	if code != 0 || !regexp.MustCompile(`The last 1h: 0 minutes recorded, usually [12]\d\.\d W\.\nNo minute stands out`).MatchString(out) {
 		t.Errorf("history: exit %d\n%s%s", code, out, errOut)
 	}
 	if out, _, code := runCLI("history", "-agent", r.base, "-json"); code != 0 || !regexp.MustCompile(`^{"seconds":[1-9]`).MatchString(out) || !strings.Contains(out, `"minutes":[]`) {
@@ -72,7 +72,7 @@ func TestPrintHistory(t *testing.T) {
 	var out strings.Builder
 	printHistory(&out, r, 24*time.Hour)
 	for _, want := range []string{
-		"The last 24h0m0s: 120 minutes recorded, usually 5.0 W.\nThe highest minutes, at least 10% above that.",
+		"The last 24h: 120 minutes recorded, usually 5.0 W.\nThe highest minutes, at least 10% above that.",
 		"2027-02-13 07:34:00  12.0 W  14.5 W   oncampus: 9.0 W, usually 0.5 W  search.rankNaive: 7.5 W, usually 0.0 W\n",
 		"2027-02-13 08:34:00  9.0 W   9.0 W    oncampus                        search.Tokenize, called by search.rankNaive: 5.0 W, usually 1.0 W\n",
 		"2027-02-13 09:34:00  8.0 W   8.0 W    compile: 3.0 W, usually 0.0 W   -\n",

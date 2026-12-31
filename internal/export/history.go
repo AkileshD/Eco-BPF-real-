@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/api"
@@ -45,6 +46,7 @@ type History struct {
 
 	dir   string
 	limit int64
+	space func(dir string) (free, all int64, err error) // of the disk. Tests replace it
 
 	mu       sync.Mutex
 	files    []historyFile // oldest first
@@ -73,12 +75,16 @@ const (
 
 	// A minute ends early if nothing was recorded for this long: the computer slept.
 	historyGap = 30 * time.Second
+
+	// The history stops growing if less than this is free on the disk, or less than a twentieth
+	// of a small disk. It is only a guest on somebody's server.
+	historyKeepFree = 1 << 30
 )
 
 // OpenHistory uses dir for the history, and never more than limit bytes of it. It keeps
 // what an earlier run saved there.
 func OpenHistory(dir string, limit int64) (*History, error) {
-	h := &History{dir: dir, limit: limit, minute: newMinute()}
+	h := &History{dir: dir, limit: limit, space: diskSpace, minute: newMinute()}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -203,9 +209,18 @@ func (h *History) write(start time.Time, data []byte) error {
 	return nil
 }
 
-// makeRoom deletes the oldest minutes until size more bytes fit.
+// makeRoom deletes the oldest minutes until size more bytes fit. On a disk that is nearly full,
+// a new minute only gets the place of old ones.
 func (h *History) makeRoom(size int64) error {
-	for len(h.files) > 0 && h.used+size > h.limit {
+	limit := h.limit
+	free, all, err := h.space(h.dir)
+	if err == nil && free-size < min(historyKeepFree, all/20) {
+		limit = min(limit, h.used)
+	}
+	for h.used+size > limit {
+		if len(h.files) == 0 {
+			return fmt.Errorf("the disk is nearly full (%d MB free)", free>>20)
+		}
 		oldest := h.files[0]
 		if err := os.Remove(filepath.Join(h.dir, oldest.name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
@@ -764,6 +779,13 @@ func (m *minute) between(from, to time.Time) []Interval {
 		out = append(out, again)
 	}
 	return out
+}
+
+// diskSpace says how much of the disk behind dir is free for everybody, and how big it is.
+func diskSpace(dir string) (free, all int64, err error) {
+	var st syscall.Statfs_t
+	err = syscall.Statfs(dir, &st)
+	return int64(st.Bavail) * int64(st.Bsize), int64(st.Blocks) * int64(st.Bsize), err
 }
 
 // onDisk is the room a file takes: file systems hand it out in blocks of 4 KiB.

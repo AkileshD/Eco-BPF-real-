@@ -78,7 +78,7 @@ sudo ./ecobpf install -mock-watts 20       # no RAPL (most VMs): real functions,
 sudo ecobpf uninstall                      # stops it and removes everything it wrote
 ```
 
-`install` takes the same flags as `ecobpf serve` and saves them in `/etc/ecobpf/config.json`. The dashboard listens on `127.0.0.1:7070` only; to open it from your own machine, use `ssh -L 7070:127.0.0.1:7070 <server>`. It answers only to `localhost` and to addresses then, so no web page can read it through a name of its own; a proxy in front of it has to send `Host: localhost`. Running `install` again updates the program and keeps the settings.
+`install` takes the same flags as `ecobpf serve` and saves them in `/etc/ecobpf/config.json`. The dashboard listens on `127.0.0.1:7070` only; to open it from your own machine, use `ssh -L 7070:127.0.0.1:7070 <server>`. It answers only to `localhost` and to addresses then, so no web page can read it through a name of its own; a proxy in front of it has to send `Host: localhost`. Running `install` again updates the program and keeps the settings. On Red Hat and its relatives, `sudo` doesn't look in `/usr/local/bin`: there it is `sudo /usr/local/bin/ecobpf` instead of `sudo ecobpf`.
 
 **On a server that is never quiet,** 30 seconds of any time are too high for an idle baseline, and then every function gets too little. Let the agent record for a day or a week, and take the quietest minute of that time:
 
@@ -405,7 +405,7 @@ ecobpf record -from 07:34 -for 1m spike.json     # any time in the past, for com
 ecobpf requests -from 07:34 -window 1m           # the pages that were asked for, with `serve -requests`
 ```
 
-The folder never grows above `-history-mb` (500 MB): the oldest minutes go first. A crash loses at most the last minute. In the API, `/functions`, `/processes`, `/flame`, `/endpoints`, `/requests` and `/intervals` take `from` and `to` (such as `2027-02-13T09:30:00Z`) in place of `window`.
+The folder never grows above `-history-mb` (500 MB): the oldest minutes go first. It also stops growing if less than 1 GB is free on the disk (on a small disk, 5%), so that EcoBPF never fills up a server. A crash loses at most the last minute. In the API, `/functions`, `/processes`, `/flame`, `/endpoints`, `/requests` and `/intervals` take `from` and `to` (such as `2027-02-13T09:30:00Z`) in place of `window`.
 
 ## What doesn't belong here?
 
@@ -492,17 +492,18 @@ make check   # fmt, vet, tests, cross-builds for linux/amd64 and darwin
 
 `bin/ecobpf` is one file that needs no other, so a copy also starts on a server with an older Linux than the one that built it.
 
-Running the agent needs Linux with eBPF and BTF, RAPL and a hardware PMU, as root. Development works on macOS with mocks. `ecobpf doctor` tries all of it on a machine and says what is missing. In the cloud, with mock watts, everything ran on these kernels:
+Running the agent needs Linux with eBPF and BTF, RAPL and a hardware PMU, as root. Development works on macOS with mocks. `ecobpf doctor` tries all of it on a machine and says what is missing. In the cloud, with mock watts, everything ran on these systems, most of them as the server images that their makers offer:
 
 | Linux | Kernel |
 |---|---|
-| RHEL 8 and 9 (here: Rocky Linux) | 4.18 and 5.14, with the eBPF of newer ones |
+| RHEL 8 and 9 (here: Rocky Linux, with SELinux) | 4.18 and 5.14, with the eBPF of newer ones |
 | Debian 11, 12 and 13 | 5.10, 6.1, 6.12 |
 | Ubuntu 22.04 and 24.04 | 5.15, 6.8 and newer |
-| openSUSE Leap 15.6, Amazon Linux 2023, AlmaLinux 10 | 6.4, 6.1, 6.12 |
-| Fedora 45, Arch, Alpine (December 2026) | 7.3 |
+| openSUSE Leap 15.6, AlmaLinux 10 | 6.4, 6.12 |
+| Amazon Linux 2 and 2023 | 5.10, 6.1 |
+| Fedora 45 (with SELinux), Arch, Alpine (December 2026) | 7.2, 7.3 |
 
-Ubuntu 20.04 (5.4) runs it without `-requests` and `-xray`. On RHEL 8, services and containers have no names, because it uses the old version 1 of cgroups. `install` and `uninstall` worked with systemd 239 to 263.
+Ubuntu 20.04 (5.4) runs it without `-requests` and `-xray`. `install` and `uninstall` worked with systemd 219 to 263. The agent needs about 50 MB of memory, and the kernel 17 MB for its tables (more from 21 processors on: 67 MB for 64).
 
 ## Config file
 

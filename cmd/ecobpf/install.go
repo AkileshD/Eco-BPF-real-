@@ -10,7 +10,9 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -99,7 +101,7 @@ func installService(fl *flag.FlagSet, o *serveOptions, stdout, stderr io.Writer)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "sampler:  works, event %s on %d CPUs\n", s.Event(), len(s.CPUs()))
+	fmt.Fprintf(stdout, "sampler:  works, event %s on %s\n", s.Event(), counted(len(s.CPUs()), "CPU"))
 	s.Close()
 	m, source, err := openEnergyMeter(&o.sf)
 	if err != nil {
@@ -149,7 +151,7 @@ func installService(fl *flag.FlagSet, o *serveOptions, stdout, stderr io.Writer)
 	h, err := waitForService(o.addr)
 	if err != nil {
 		log, _ := exec.Command("journalctl", "-u", install.Service, "-n", "15", "--no-pager", "-o", "cat").Output()
-		return fmt.Errorf("installed, but the service does not answer: %w\nits last messages:\n%s('ecobpf uninstall' removes it)", err, log)
+		return fmt.Errorf("installed, but the service does not answer: %w\nits last messages:\n%s('sudo %s uninstall' removes it)", err, log, typed())
 	}
 	fmt.Fprintf(stdout, "idle:     %.2f W (%s)\n", h.IdleWatts, h.IdleSource)
 	fmt.Fprintf(stdout, "service:  running, and it starts again at every boot\n")
@@ -161,15 +163,24 @@ func installService(fl *flag.FlagSet, o *serveOptions, stdout, stderr io.Writer)
 	switch {
 	case o.sf.mockWatts > 0:
 	case o.idleWatts >= 0: // the settings say so, and they win over the file
-		fmt.Fprintf(stdout, "recalibrate  sudo ecobpf calibrate -out %s, then: sudo ecobpf install -calibration %[1]s\n", install.Calibration)
+		fmt.Fprintf(stdout, "recalibrate  sudo %s calibrate -out %s, then: sudo %[1]s install -calibration %[2]s\n", typed(), install.Calibration)
 	default:
-		fmt.Fprintf(stdout, "recalibrate  sudo ecobpf calibrate -out %s, then restart\n", install.Calibration)
+		fmt.Fprintf(stdout, "recalibrate  sudo %s calibrate -out %s, then restart\n", typed(), install.Calibration)
 	}
 	if o.sf.mockWatts == 0 {
 		fmt.Fprintf(stdout, "             never quiet here? After a day, the same with -recorded 24h takes the quietest minute\n")
 	}
-	fmt.Fprintf(stdout, "remove       sudo ecobpf uninstall\n")
+	fmt.Fprintf(stdout, "remove       sudo %s uninstall\n", typed())
 	return nil
+}
+
+// typed is what to type for the installed program after sudo. On Red Hat and its relatives, sudo
+// doesn't look into /usr/local/bin, so it needs the whole path there.
+func typed() string {
+	if slices.Contains(filepath.SplitList(getenv("PATH")), filepath.Dir(install.Program)) {
+		return "ecobpf"
+	}
+	return install.Program
 }
 
 // waitForService waits until the service has worked through its first interval.

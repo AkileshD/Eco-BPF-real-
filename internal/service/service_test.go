@@ -2,11 +2,14 @@ package service
 
 import (
 	"io/fs"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"testing/fstest"
 	"time"
+
+	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
 )
 
 const (
@@ -146,10 +149,54 @@ func TestRenamedContainer(t *testing.T) {
 	}
 }
 
+// RHEL 8 has only version 1 of cgroups. There the sampler gives every sample the same number.
+func TestOnlyVersion1(t *testing.T) {
+	folder := func(ino uint64) *fstest.MapFile {
+		return &fstest.MapFile{Mode: fs.ModeDir | 0o755, Sys: &syscall.Stat_t{Ino: ino}}
+	}
+	proc := func(path string) *fstest.MapFile {
+		return &fstest.MapFile{Data: []byte("11:memory:/x:name=systemd:/system.slice/ssh.service\n1:name=systemd:" + path + "\n0::/\n")}
+	}
+	m := fstest.MapFS{
+		"sys/fs/cgroup/systemd": folder(1), "sys/fs/cgroup/systemd/system.slice/ssh.service": folder(7), "sys/fs/cgroup/systemd/docker/" + id1: folder(8),
+		"sys/fs/cgroup/memory/system.slice/ssh.service": folder(9),
+		"proc/2/cgroup": proc("/"), "proc/70/cgroup": proc("/system.slice/ssh.service"), "proc/80/cgroup": proc("/docker/" + id1), "proc/90/cgroup": proc("/../outside"),
+		"var/lib/docker/containers/" + id1 + "/config.v2.json": {Data: []byte(`{"Name":"/web"}`)},
+	}
+	c := New(m)
+	names := func() (all []string) {
+		samples := []attrib.Sample{{TGID: 2, CgroupID: 1}, {TGID: 70, CgroupID: 1}, {TGID: 70, CgroupID: 1}, {TGID: 80, CgroupID: 1}, {TGID: 90, CgroupID: 1}, {TGID: 91, CgroupID: 1}}
+		c.Fill(samples)
+		for _, s := range samples {
+			all = append(all, c.Service(s.CgroupID).Name)
+		}
+		return all
+	}
+	want := []string{"/", "ssh.service", "ssh.service", "web", "[unknown]", "[unknown]"}
+	if got := names(); !slices.Equal(got, want) {
+		t.Errorf("services %q, want %q", got, want)
+	}
+	delete(m, "proc/70/cgroup") // it has ended, and its last samples come now
+	if got := names(); !slices.Equal(got, want) {
+		t.Errorf("after one has ended: %q, want %q", got, want)
+	}
+	if got := names(); got[1] != "ssh.service" || len(c.homes) != 5 {
+		t.Errorf("%q, %d processes remembered", got, len(c.homes))
+	}
+
+	samples := []attrib.Sample{{TGID: 70, CgroupID: 3}}
+	if New(machine(nil, nil)).Fill(samples); samples[0].CgroupID != 3 {
+		t.Error("changed the number that the kernel gave")
+	}
+}
+
 func TestOlderSystemsAndNone(t *testing.T) {
-	m := fstest.MapFS{"sys/fs/cgroup/unified/system.slice/ssh.service": {Mode: fs.ModeDir, Sys: &syscall.Stat_t{Ino: 7}}}
-	if got := New(m).Service(7); got != (Service{"ssh.service", Systemd, "/system.slice/ssh.service"}) {
-		t.Errorf("version 1 and 2 together: %+v", got)
+	m := fstest.MapFS{"sys/fs/cgroup/unified/cgroup.controllers": {}, "sys/fs/cgroup/systemd/x": {},
+		"sys/fs/cgroup/unified/system.slice/ssh.service": {Mode: fs.ModeDir, Sys: &syscall.Stat_t{Ino: 7}}}
+	for _, id := range []uint64{7, 1<<32 | 7} { // Ubuntu 20.04's Linux 5.4 says the second
+		if got := New(m).Service(id); got != (Service{"ssh.service", Systemd, "/system.slice/ssh.service"}) {
+			t.Errorf("version 1 and 2 together, number %#x: %+v", id, got)
+		}
 	}
 	if got := New(fstest.MapFS{}).Service(7); got != Unknown {
 		t.Errorf("no cgroups: %+v", got)

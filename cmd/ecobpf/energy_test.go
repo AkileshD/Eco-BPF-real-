@@ -134,11 +134,6 @@ func TestEnergyTable(t *testing.T) {
 	if sym.refreshes != 2 {
 		t.Errorf("Refresh called %d times, want 2", sym.refreshes)
 	}
-	for _, w := range []string{"1 stacks were gone", "2 stack-table collisions"} {
-		if n := strings.Count(errOut, w); n != 1 {
-			t.Errorf("warning %q printed %d times:\n%s", w, n, errOut)
-		}
-	}
 	if !fake.closed {
 		t.Error("sampler not closed")
 	}

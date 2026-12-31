@@ -126,11 +126,18 @@ func TestInstallCommand(t *testing.T) {
 	}
 
 	// Idle watts of an earlier install stay, too, until a calibration file is given.
-	out, _, _ = runCLI("install", "-idle-watts", "3.5")
-	if !strings.Contains(out, "3.50 W (-idle-watts)") || !strings.Contains(out, "then: sudo ecobpf install -calibration /etc/ecobpf/calibration.json") {
+	out, _, _ = runCLI("install", "-idle-watts", "3.5") // Red Hat's sudo has no /usr/local/bin in PATH
+	if !strings.Contains(out, "3.50 W (-idle-watts)") || !strings.Contains(out, "then: sudo /usr/local/bin/ecobpf install -calibration /etc/ecobpf/calibration.json") {
 		t.Errorf("install with idle watts:\n%s", out)
 	}
-	if out, _, _ = runCLI("install", "-keep", "7"); !strings.Contains(out, "3.50 W (-idle-watts)") {
+	other := getenv
+	getenv = func(k string) string {
+		if k == "PATH" {
+			return "/usr/sbin:/usr/local/bin:/bin"
+		}
+		return other(k)
+	}
+	if out, _, _ = runCLI("install", "-keep", "7"); !strings.Contains(out, "3.50 W (-idle-watts)") || !strings.Contains(out, "sudo ecobpf uninstall") {
 		t.Errorf("the idle watts have not stayed:\n%s", out)
 	}
 	out, _, _ = runCLI("install", "-calibration", installHost.Path(install.Calibration))

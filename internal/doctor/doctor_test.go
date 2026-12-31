@@ -173,7 +173,10 @@ func TestChecks(t *testing.T) {
 			return m
 		}, 0, "cpu vendor", Warn, "AuthenticAMD"},
 		{"empty proc", func() fs.FS { return fstest.MapFS{} }, 0, "cpu vendor", Missing, "cannot read"},
-		{"no cgroups of version 2, RHEL 8", func() fs.FS { return fstest.MapFS{} }, 0, "cgroups", Warn, "have no names"},
+		{"no cgroups", func() fs.FS { return fstest.MapFS{} }, 0, "cgroups", Warn, "have no names"},
+		{"only version 1, RHEL 8", func() fs.FS {
+			return fstest.MapFS{"sys/fs/cgroup/systemd/tasks": {}}
+		}, 0, "cgroups", OK, "version 1 in /sys/fs/cgroup/systemd"},
 		{"both versions, Ubuntu 20.04", func() fs.FS {
 			return fstest.MapFS{"sys/fs/cgroup/unified/cgroup.controllers": {}}
 		}, 0, "cgroups", OK, "/sys/fs/cgroup/unified"},

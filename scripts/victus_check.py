@@ -64,8 +64,9 @@ def span(window):
 
 
 # On every busy machine, a few samples lose their stack: two stacks get the same place in the
-# kernel's table, or a sample comes just when the table is cleared. V4 says how many there are.
-LOST_STACK = re.compile(r"stack-table collisions|gone from the stack table")
+# kernel's table, or a sample comes just when the table is cleared. V4 says how many there are,
+# so the agent's warning about many of them is no fault anywhere else.
+LOST_STACK = re.compile(r"samples lost their stack")
 MANY_LOST = 0.05  # of the samples
 
 

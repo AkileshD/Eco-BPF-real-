@@ -239,11 +239,8 @@ func TestTopFullView(t *testing.T) {
 	if sym.refreshes != 2 {
 		t.Errorf("Refresh called %d times, want once per interval (2)", sym.refreshes)
 	}
-	// Health warnings are printed once, not per interval.
-	for _, w := range []string{"1 stacks were gone", "2 stack-table collisions"} {
-		if n := strings.Count(errOut, w); n != 1 {
-			t.Errorf("warning %q printed %d times:\n%s", w, n, errOut)
-		}
+	if strings.Contains(errOut, "lost their stack") {
+		t.Errorf("a warning about 3 samples of 197:\n%s", errOut)
 	}
 	if strings.Contains(errOut, "kernel symbols") {
 		t.Errorf("unexpected kallsyms warning: %s", errOut)
@@ -320,3 +317,21 @@ func TestTopJSONWriteError(t *testing.T) {
 type failWriter struct{}
 
 func (failWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+
+// A few samples always lose their stack. Many are worth a warning, but not one every second.
+func TestWarnHealth(t *testing.T) {
+	var out strings.Builder
+	v := newWarner(&out)
+	v.warnHealth(health{CPUSamples: 1000, StackErrors: 30, MissingStacks: 20})
+	v.warnHealth(health{CPUSamples: 20, StackErrors: 9}) // an idle machine
+	if out.Len() != 0 {
+		t.Errorf("a few: %s", out.String())
+	}
+	for range 2 {
+		v.warnHealth(health{CPUSamples: 1000, StackErrors: 40, MissingStacks: 20, Dropped: 7})
+	}
+	want := "warn: 60 of 1000 samples lost their stack, so that energy counts as [unknown] or [kernel] (shown once)\nwarn: 7 samples dropped: the counts map was full (shown once)\n"
+	if out.String() != want {
+		t.Errorf("many:\n%swant\n%s", out.String(), want)
+	}
+}

@@ -72,7 +72,8 @@
       const text = W.clock(e.from) + " " + W.program(e, v.oc), wide = 7.2 * text.length + 20, at = x((e.from + Math.min(e.to, t1)) / 2), left = at + wide > w - 8;
       return { e: e, text: text, left: left, x: at, a: left ? at - wide : at - 7, b: left ? at + 7 : at + wide };
     });
-    F.levelsOf(marks, Math.min(4, flags.length), marks.find(function (m) { return m.e === chosen; })).forEach(function (level, j) {
+    const levels = F.levelsOf(marks, Math.min(4, flags.length), marks.find(function (m) { return m.e === chosen; })), shown = marks.filter(function (m, j) { return levels[j] >= 0; });
+    levels.forEach(function (level, j) {
       if (level < 0) return;
       const m = marks[j], e = m.e, y = room - 34 - 27 * level, i = Math.max(0, times.findIndex(function (t) { return t >= (e.from + e.to) / 2; })), top = Y(max(c.package_w.slice(Math.max(0, i - 2), i + 3)));
       P.line([[m.x, y + 21], [m.x, Math.max(y + 21, top - 5)]]);
@@ -89,7 +90,9 @@
     }
     for (const q of [0.5, 1, 2, 5, 10, 20, 50]) {
       if (q * K < 40) continue;
-      if (!v.phone && x(times[0]) < 40) P.scale(32, 4, q * K, W.count(q, "watt"));
+      // As far left as no flag is in its way.
+      const at = [32].concat(shown.map(function (m) { return m.b + 24; })).sort(function (a, b) { return a - b; }).find(function (x0) { return x0 < w - 90 && shown.every(function (m) { return m.b < x0 - 8 || m.a > x0 + 80; }); });
+      if (!v.phone && x(times[0]) < 40 && at) P.scale(at, 4, q * K, W.count(q, "watt"));
       break;
     }
     return P.node();

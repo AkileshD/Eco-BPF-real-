@@ -96,7 +96,7 @@
         let used = high;
         P.ribbon(X(c) + col, a, x, b, high, "mark");
         if (last) {
-          P.rect(x, b, leaf, high, ends || k.few ? "burn" : "mark").label(x, b - 3, leaf + 10 + col + 60, Math.max(17, Math.min(high + 6, 44)), Object.assign(o, { left: leaf + 10, right: 0 }));
+          P.rect(x, b, leaf, high, ends || k.few ? "burn" : "mark").label(x, b - 3, Math.min(leaf + 10 + col + 60, w - 32 - x), Math.max(17, Math.min(high + 6, 44)), Object.assign(o, { left: leaf + 10, right: 0 }));
         } else {
           P.band(x, b, col, high, "mark", o);
           if (high < 9) P.label(x, b + high, col, 17, o);

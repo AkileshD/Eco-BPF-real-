@@ -166,3 +166,11 @@ func inWords(d time.Duration) string {
 	}
 	return s
 }
+
+// counted writes a number of things: 1 minute, 2 minutes.
+func counted(n int, thing string) string {
+	if n != 1 {
+		thing += "s"
+	}
+	return fmt.Sprint(n, " ", thing)
+}

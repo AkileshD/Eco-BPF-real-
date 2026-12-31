@@ -2,7 +2,8 @@
 // (S30). The kernel puts every process into a cgroup and the sampler notes its number.
 // That number is the inode of the cgroup's folder in /sys/fs/cgroup, and the folder's
 // path says who made it. Docker, Podman and Kubernetes keep the names in files of their
-// own, which are only read: no daemon is asked.
+// own, which are only read: no daemon is asked. On a system that only has the old version 1
+// of cgroups, the numbers come from /proc.
 package service
 
 import (
@@ -15,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/AkileshD/Eco-BPF-real-/internal/attrib"
 	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
 )
 
@@ -49,7 +51,10 @@ func (n Namer) Of(cgroupID uint64) Service {
 
 // Cgroups knows the services of a Linux machine. It is not safe for concurrent use.
 type Cgroups struct {
-	root    fs.FS // the machine's /
+	root    fs.FS             // the machine's /
+	dir     string            // where the cgroups are in it
+	old     bool              // only version 1
+	homes   map[uint32]uint64 // only if old: the cgroup of each process in the last samples
 	known   map[uint64]entry
 	scanned time.Time
 	now     func() time.Time
@@ -65,7 +70,60 @@ func (e entry) final() bool { return !e.unnamed && e.Kind != Container }
 
 // New returns the services of the machine whose files are in root.
 func New(root fs.FS) *Cgroups {
-	return &Cgroups{root: root, known: map[uint64]entry{}, now: time.Now}
+	dir, old := Folder(root)
+	return &Cgroups{root: root, dir: dir, old: old, known: map[uint64]entry{}, now: time.Now}
+}
+
+// Folder is where a machine has its cgroups, or "". old says that it only has version 1 of them,
+// as RHEL 8 does. The interesting part of that is what systemd made.
+func Folder(root fs.FS) (dir string, old bool) {
+	for _, dir := range []string{"sys/fs/cgroup", "sys/fs/cgroup/unified"} { // the second one if version 1 is there, too
+		if _, err := fs.Stat(root, dir+"/cgroup.controllers"); err == nil {
+			return dir, false
+		}
+	}
+	if _, err := fs.Stat(root, "sys/fs/cgroup/systemd"); err == nil {
+		return "sys/fs/cgroup/systemd", true
+	}
+	return "", false
+}
+
+// Fill puts the numbers of their cgroups into the samples of a machine that only has version 1:
+// there the kernel can't tell the sampler, but /proc says where a process is. One that has ended
+// keeps the number it had at the last time. On other machines Fill changes nothing.
+func (c *Cgroups) Fill(samples []attrib.Sample) {
+	if !c.old {
+		return
+	}
+	homes := map[uint32]uint64{}
+	for i := range samples {
+		pid := samples[i].TGID
+		id, done := homes[pid]
+		if !done {
+			if id = c.number(pid); id == 0 {
+				id = c.homes[pid]
+			}
+			homes[pid] = id
+		}
+		samples[i].CgroupID = id
+	}
+	c.homes = homes
+}
+
+// number is that of the cgroup of a process, or 0.
+func (c *Cgroups) number(pid uint32) uint64 {
+	text, _ := fs.ReadFile(c.root, fmt.Sprintf("proc/%d/cgroup", pid))
+	for _, line := range strings.Split(string(text), "\n") { // such as 1:name=systemd:/system.slice/caddy.service
+		_, line, _ = strings.Cut(line, ":")
+		if path, ok := strings.CutPrefix(line, "name=systemd:"); ok {
+			if info, err := fs.Stat(c.root, strings.TrimSuffix(c.dir+path, "/")); err == nil {
+				if st, ok := info.Sys().(*syscall.Stat_t); ok {
+					return st.Ino
+				}
+			}
+		}
+	}
+	return 0
 }
 
 const (
@@ -76,7 +134,7 @@ const (
 // Service is a Namer. It looks at the machine only when it meets a new number, or one
 // whose name is not final.
 func (c *Cgroups) Service(id uint64) Service {
-	e, ok := c.known[id]
+	e, ok := c.find(id)
 	since := c.now().Sub(c.scanned)
 	if ok && (e.final() || since < retryAfter) {
 		return e.Service
@@ -85,10 +143,20 @@ func (c *Cgroups) Service(id uint64) Service {
 		return Unknown // looked a moment ago: it is gone already, or found next time
 	}
 	c.scan()
-	if _, ok := c.known[id]; !ok {
-		c.known[id] = entry{Service: Unknown}
+	if e, ok = c.find(id); !ok {
+		e = entry{Service: Unknown}
+		c.known[id] = e
 	}
-	return c.known[id].Service
+	return e.Service
+}
+
+// find looks a number up. Before Linux 5.5, the upper half of what the sampler gets is a counter.
+func (c *Cgroups) find(id uint64) (entry, bool) {
+	if e, ok := c.known[id]; ok {
+		return e, true
+	}
+	e, ok := c.known[uint64(uint32(id))]
+	return e, ok
 }
 
 // scan names every cgroup there is. Names of cgroups that are gone stay: their last
@@ -98,12 +166,11 @@ func (c *Cgroups) scan() {
 	if len(c.known) > 20_000 { // years of short-lived containers
 		c.known = map[uint64]entry{}
 	}
-	base := "sys/fs/cgroup"
-	if _, err := fs.Stat(c.root, base+"/cgroup.controllers"); err != nil {
-		base += "/unified" // an older system that has version 1 too
+	if c.dir == "" {
+		return
 	}
 	names := names{root: c.root}
-	_ = fs.WalkDir(c.root, base, func(path string, d fs.DirEntry, err error) error {
+	_ = fs.WalkDir(c.root, c.dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return nil // a cgroup can go away meanwhile
 		}
@@ -119,7 +186,7 @@ func (c *Cgroups) scan() {
 		if known && old.final() {
 			return nil
 		}
-		e := names.of("/" + strings.TrimPrefix(strings.TrimPrefix(path, base), "/"))
+		e := names.of("/" + strings.TrimPrefix(strings.TrimPrefix(path, c.dir), "/"))
 		// Users can have cgroups with any name.
 		e.Name, e.Cgroup = symbol.Printable(e.Name), symbol.Printable(e.Cgroup)
 		if !known || !e.unnamed { // the file of a container can go before its last sample comes
