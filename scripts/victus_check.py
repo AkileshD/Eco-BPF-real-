@@ -1467,13 +1467,28 @@ def cmd_limits(out):
     return v
 
 
+# ---- V39: the demo ----
+
+def cmd_demo(out):
+    v = Verdict()
+    said = read(out + "/v39-demo.txt").strip()
+    for line in re.findall(r"^  FAIL  (.*)$", said, re.M):
+        v.fail(" ".join(line.split()))
+    v.need(v.fails or "PASS: the demo ran twice in a row" in said, said.split("\n")[-1])
+    for step in "the slow function", "race", "fix it, live":  # what the talk is about, from the last time
+        found = re.findall(r"^  PASS  %s +\S+ s  (.*)$" % step, said, re.M)
+        if found:
+            v.note(found[-1])
+    return v
+
+
 # The tasks that need no hands, in the order to run them: minutes, and what each one needs. V37
 # comes last, because the laptop sleeps in it.
 TASKS = [
     ("V1", 0.2), ("V2", 1), ("V3", 1), ("V38", 1.5, "turbostat"), ("V4", 0.5), ("V5", 0.5), ("V6", 0.5), ("V7", 1), ("V8", 1), ("V9", 2), ("V11", 0.5), ("V14", 1),
     ("V12", 6), ("V17", 1, "caddy"), ("V32", 2, "caddy"), ("V35", 2), ("V18", 1.5, "no installed agent"), ("V19", 2), ("V20", 1),
     ("V21", 6), ("V22", 12, "V21's predictions, committed"), ("V23", 1, "redis-server", "postgres"), ("V24", 3, GO_PATH, "bin/ecobpf-lab"),
-    ("V25", 1, BOXES), ("V26", 0.5), ("V27", 1, "the image ecobpf:dev"), ("V30", 2), ("V31", 2.5), ("V36", 0.5), ("V29", 17, GO_PATH),
+    ("V25", 1, BOXES), ("V26", 0.5), ("V27", 1, "the image ecobpf:dev"), ("V30", 2), ("V31", 2.5), ("V36", 0.5), ("V39", 7, "caddy", "no installed agent"), ("V29", 17, GO_PATH),
     ("V16", 70, "V3 V5 V6 V9 V12 V14 first", "perf", "turbostat", "stress-ng"), ("V37", 1, "rtcwake"),
 ]
 BY_HAND = "V15 (steps 1 and 6), V28, the second half of V30, V33, V34"
@@ -1571,7 +1586,7 @@ COMMANDS = {
     "predicted": cmd_predicted, "whatif-table": cmd_whatif_table, "whatif": cmd_whatif, "names": cmd_names,
     "lab": cmd_lab, "services": cmd_services, "metrics": cmd_metrics, "blame": cmd_blame, "dashboard": cmd_dashboard, "chance": cmd_chance,
     "requests": cmd_requests, "xray": cmd_xray, "ended": cmd_ended, "slept": cmd_slept, "todo": cmd_todo,
-    "paper": cmd_paper, "paper-table": cmd_paper_table, "limits": cmd_limits,
+    "paper": cmd_paper, "paper-table": cmd_paper_table, "limits": cmd_limits, "demo": cmd_demo,
 }
 
 

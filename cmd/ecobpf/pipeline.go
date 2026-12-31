@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/energy"
 	"github.com/AkileshD/Eco-BPF-real-/internal/gohttp"
@@ -46,6 +47,9 @@ func (p *pipelineFlags) validate() error {
 	if p.freq < 1 {
 		return errors.New("-freq must be >= 1")
 	}
+	if math.IsNaN(p.idleWatts) || math.IsInf(p.idleWatts, 0) {
+		return errors.New("-idle-watts must be a number of watts")
+	}
 	switch w := p.workload; {
 	case w != "" && w != workloadSmall && w != workloadHeavy && w != workloadCampus:
 		return fmt.Errorf("-mock-workload %q: want %s, %s or %s", w, workloadSmall, workloadHeavy, workloadCampus)
@@ -85,7 +89,6 @@ type processes struct {
 // the same window. Close it when done.
 func openPipeline(f pipelineFlags, stderr io.Writer) (*pipeline, error) {
 	p := &pipeline{warn: newWarner(stderr), stderr: stderr, requests: f.requests}
-	p.idleWatts, p.idleSource = idleWatts(f.idleWatts, f.calib, p.warn)
 	var err error
 	p.s, p.sym, p.who, err = openEnergySampler(f, stderr)
 	if err != nil {
@@ -104,6 +107,11 @@ func openPipeline(f pipelineFlags, stderr io.Writer) (*pipeline, error) {
 		p.Close()
 		return nil, err
 	}
+	source := p.source
+	if f.sf.mockWatts > 0 {
+		source = ""
+	}
+	p.idleWatts, p.idleSource = idleWatts(f.idleWatts, f.calib, source, p.warn)
 	return p, nil
 }
 

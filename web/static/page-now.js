@@ -484,8 +484,11 @@
       v.memory.slide = at;
       return { bare: true, title: "", sub: "", body: function (w, height) {
         const long = Math.max(s.title[0].length, s.title[1].length), size = Math.min(clamp(Math.min(w / 15.5, height / 9.2), 26, 150), (w - (v.phone ? 28 : 112)) / (0.53 * long)), x0 = Math.round(w * (v.phone ? 0.2 : 0.39)), pad = v.phone ? 14 : 56;
+        const small = clamp(0.24 * size, 12, 30);
+        // A title that would reach the buttons at the top right begins below them.
+        const down = v.phone ? 40 : 0.53 * size * s.title[0].length > w - 2 * pad - 11 * small - 80 ? Math.max(0, 36 + 1.4 * small - 0.6 * size) : 0;
         // The picture is below the title, also where the last minutes were higher than now.
-        const room = Math.round(2.45 * size + 84), bottom = height - 64, most = d.curve ? Math.max.apply(null, F.smooth(d.curve.total)) : 0;
+        const room = Math.round(2.45 * size + 84 + (v.phone ? 0 : down)), bottom = height - 64, most = d.curve ? Math.max.apply(null, F.smooth(d.curve.total)) : 0;
         const K = (bottom - room) / (clamp(most, d.flow.total, 2 * d.flow.total) || 1), top = bottom - d.flow.total * K;
         const P = new Picture(w, height), Y = function (x) { return Math.max(room, bottom - x * K); };
         const parts = d.s ? [{ name: "", w: d.flow.total, colour: "mark" }] : [];
@@ -495,14 +498,14 @@
         s.bands.forEach(function (b, i) {
           const high = b.w * K, big = i === 0 && high > 0.9 * size, fs = Math.min(big ? clamp(0.69 * size, 18, 0.62 * high) : clamp(0.31 * size, 13, Math.max(13, 0.8 * high)), (w - x0 - 1.5 * pad) / (0.56 * (b.name.length + 8)));
           P.rect(x0, y, w - x0, high, b.colour);
-          if (high > 12) P.texts.push(h("p", { class: "say " + (b.colour === "mark" ? "onmark" : ""), key: "b" + i, style: "left:" + (x0 + pad / 2) + "px;right:" + pad + "px;top:" + (big ? y + Math.min(0.5 * size, (high - fs) / 2) : y + high / 2 - 0.6 * fs) + "px;font-size:" + fs + "px" }, h("span", null, b.name), h("b", null, W.watts(b.w) + " W")));
+          const thin = high <= 12, above = thin && i === 0; // what the slide is about gets its name above it then
+          if (!thin || above) P.texts.push(h("p", { class: "say " + (b.colour === "mark" && !above ? "onmark" : ""), key: "b" + i, style: "left:" + (x0 + pad / 2) + "px;right:" + pad + "px;top:" + (big ? y + Math.min(0.5 * size, (high - fs) / 2) : above ? top - 1.5 * fs : y + high / 2 - 0.6 * fs) + "px;font-size:" + fs + "px" }, h("span", null, b.name), h("b", null, W.watts(b.w) + " W")));
           y += high;
         });
         if (s.gap) P.line([[x0, top], [w, top]], { dash: "8 8", w: 2 });
         const thick = clamp(size / 28, 1.75, 5);
         if (s.bands.length) P.line(past.line.concat(s.gap ? [] : [[w, top]]), { w: thick }).line([[x0, top - 0.5 * size], [x0, bottom]], { w: thick });
-        const small = clamp(0.24 * size, 12, 30);
-        P.texts.push(h("h1", { class: "say", style: "left:" + pad + "px;top:" + (0.6 * size + (v.phone ? 40 : 0)) + "px;font-size:" + size + "px" }, s.title[0], h("br"), s.title[1]));
+        P.texts.push(h("h1", { class: "say", style: "left:" + pad + "px;top:" + (0.6 * size + down) + "px;font-size:" + size + "px" }, s.title[0], h("br"), s.title[1]));
         const note = s.note || (v.phone ? "" : "Now. ") + W.watts(d.flow.total) + " watts are " + (v.mock ? "made up (mock)" : "read from the processor") + ", the split is an estimate";
         if (!v.phone) P.text(pad, bottom + 14, past.from ? W.clock(past.from) : "", { style: "font-size:" + small + "px" });
         P.texts.push(h("p", { class: "said", style: "left:" + (v.phone ? pad : x0 + pad / 2) + "px;right:" + pad + "px;top:" + (bottom + 14) + "px;font-size:" + small + "px" }, note));

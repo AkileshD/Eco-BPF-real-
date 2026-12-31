@@ -216,8 +216,8 @@ type energyInterval struct {
 
 // idleWatts picks the idle baseline: the -idle-watts flag, else the calibration file
 // (-calibration, or the default path), else 0 with a warning (then all package energy
-// counts as active).
-func idleWatts(flagW float64, calib string, warn warner) (float64, string) {
+// counts as active). source is what the energy is read from; "" if that is made up.
+func idleWatts(flagW float64, calib, source string, warn warner) (float64, string) {
 	if flagW >= 0 {
 		return flagW, "-idle-watts"
 	}
@@ -229,6 +229,9 @@ func idleWatts(flagW float64, calib string, warn warner) (float64, string) {
 	if err == nil {
 		c, lerr := calibrate.Load(p)
 		if lerr == nil {
+			if source != "" && c.Source != source {
+				warn.warnOnce("idle", fmt.Sprintf("the idle baseline in %s was taken from %s, and the energy comes from %s: run ecobpf calibrate again", p, c.Source, source))
+			}
 			return c.Watts, p
 		}
 		err = lerr

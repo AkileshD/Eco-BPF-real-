@@ -80,6 +80,9 @@ func installService(fl *flag.FlagSet, o *serveOptions, stdout, stderr io.Writer)
 	if err := applyConfig(fl, installHost.Path(install.Config)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
+	if oldCalibration != "" && given["idle-watts"] == "" && o.idleWatts >= 0 {
+		o.idleWatts, given["idle-watts"] = -1, "-1" // the file counts now, not the watts from an earlier install
+	}
 	if err := o.validate(); err != nil {
 		return err
 	}
@@ -122,6 +125,9 @@ func installService(fl *flag.FlagSet, o *serveOptions, stdout, stderr io.Writer)
 	switch {
 	case oldCalibration != "":
 		c, err = calibrate.Load(oldCalibration)
+		if err == nil && o.sf.mockWatts == 0 && c.Source != source {
+			err = fmt.Errorf("the idle baseline in %s was taken from %s, and the energy comes from %s: run ecobpf calibrate again", oldCalibration, c.Source, source)
+		}
 	case o.idleWatts < 0 && o.sf.mockWatts == 0 && statErr != nil:
 		c, err = measureIdle(m, source, idleTime, o.sf.interval, stderr)
 	}
@@ -152,8 +158,15 @@ func installService(fl *flag.FlagSet, o *serveOptions, stdout, stderr io.Writer)
 	}
 	fmt.Fprintf(stdout, "\ndashboard    http://%s/\n", localAddr(o.addr))
 	fmt.Fprintf(stdout, "settings     %s, then: sudo systemctl restart ecobpf\n", install.Config)
-	if o.sf.mockWatts == 0 {
+	switch {
+	case o.sf.mockWatts > 0:
+	case o.idleWatts >= 0: // the settings say so, and they win over the file
+		fmt.Fprintf(stdout, "recalibrate  sudo ecobpf calibrate -out %s, then: sudo ecobpf install -calibration %[1]s\n", install.Calibration)
+	default:
 		fmt.Fprintf(stdout, "recalibrate  sudo ecobpf calibrate -out %s, then restart\n", install.Calibration)
+	}
+	if o.sf.mockWatts == 0 {
+		fmt.Fprintf(stdout, "             never quiet here? After a day, the same with -recorded 24h takes the quietest minute\n")
 	}
 	fmt.Fprintf(stdout, "remove       sudo ecobpf uninstall\n")
 	return nil

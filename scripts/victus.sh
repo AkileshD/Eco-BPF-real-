@@ -26,6 +26,7 @@
 #   sudo scripts/victus.sh V36         # programs that end within a moment: do they have names (under a minute)
 #   sudo scripts/victus.sh V37         # the laptop sleeps for 10 s: does every CPU count again after it (~1 min; the screen goes dark)
 #   sudo scripts/victus.sh V38         # why the CPU draws the watts it draws at full load (~1.5 min; needs turbostat)
+#   sudo scripts/victus.sh V39         # the demo of the review, twice in a row without hands (~7 min; needs caddy)
 #   sudo scripts/victus.sh V2 V4       # any subset, in the order given
 #
 # Every command's output goes to victus/results/<UTC time>-<commit>/, plus summary.md:
@@ -989,6 +990,10 @@ V38() { # what holds the watts down at full load (PLAN.md, S15 notes)? It collec
 	stop "$busy"
 	record V38 "$($CHECK limits "$OUT")"
 }
+V39() { # the review's demo (docs/demo.md), twice: install the agent, find the slow function, race it, fix it, remove the agent
+	DEMO_MOCK_WATTS=${VICTUS_SELFTEST_MOCK_WATTS:-} scripts/demo.py check >"$OUT/v39-demo.txt" 2>&1
+	record V39 "$($CHECK demo "$OUT")"
+}
 # ---- "what if": V21 predicts, V22 races ----
 
 # slot:from:to:action:requests per second. "from" is the version that uses more. At these
@@ -1064,7 +1069,7 @@ V22() { # the check: the same pairs at the same request rate, and what RAPL show
 }
 # ---- run ----
 for t in $TASKS; do
-	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12, V16 to V27, V29 to V32, V35 to V38; V28 is done by hand)"
+	declare -F "$t" >/dev/null || die "unknown task $t (known: $DEFAULT_TASKS V12, V16 to V27, V29 to V32, V35 to V39; V28 is done by hand)"
 done
 BEGAN=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 summary() {

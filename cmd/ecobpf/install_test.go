@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AkileshD/Eco-BPF-real-/internal/calibrate"
 	"github.com/AkileshD/Eco-BPF-real-/internal/install"
 	"github.com/AkileshD/Eco-BPF-real-/internal/sampler"
 )
@@ -124,6 +125,19 @@ func TestInstallCommand(t *testing.T) {
 		t.Errorf("update: exit %d\n%s\n%s\n%s", code, out, errOut, cfg)
 	}
 
+	// Idle watts of an earlier install stay, too, until a calibration file is given.
+	out, _, _ = runCLI("install", "-idle-watts", "3.5")
+	if !strings.Contains(out, "3.50 W (-idle-watts)") || !strings.Contains(out, "then: sudo ecobpf install -calibration /etc/ecobpf/calibration.json") {
+		t.Errorf("install with idle watts:\n%s", out)
+	}
+	if out, _, _ = runCLI("install", "-keep", "7"); !strings.Contains(out, "3.50 W (-idle-watts)") {
+		t.Errorf("the idle watts have not stayed:\n%s", out)
+	}
+	out, _, _ = runCLI("install", "-calibration", installHost.Path(install.Calibration))
+	if !strings.Contains(out, "calibration.json)") || !strings.Contains(out, "calibration.json, then restart") {
+		t.Errorf("the calibration file does not count:\n%s", out)
+	}
+
 	if _, errOut, code := runCLI("install", "-history", "/srv/h"); code != 1 || !strings.Contains(errOut, "can only write to /var/lib/ecobpf") {
 		t.Errorf("a folder the service can't write to: exit %d\n%s", code, errOut)
 	}
@@ -161,8 +175,11 @@ func TestInstallRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer busy.Close()
-	own := filepath.Join(t.TempDir(), "own.json")
+	own, other := filepath.Join(t.TempDir(), "own.json"), filepath.Join(t.TempDir(), "calibration.json")
 	if err := os.WriteFile(own, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := calibrate.Save(other, calibrate.Calibration{Version: calibrate.SchemaVersion, Watts: 15, Source: "mock"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
@@ -179,6 +196,7 @@ func TestInstallRefuses(t *testing.T) {
 		{"port taken", func() {}, []string{"-addr", busy.Addr().String()}, 1, "pick another with -addr"},
 		{"own config file", func() {}, []string{"-config", own}, 1, "give its settings as flags"},
 		{"calibration file missing", func() {}, []string{"-calibration", "/no/such/file"}, 1, "/no/such/file"},
+		{"calibration of made-up watts", func() {}, []string{"-calibration", other}, 1, "was taken from mock, and the energy comes from script"},
 		{"bad flag", func() {}, []string{"-keep", "0"}, 2, "-keep must be >= 1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

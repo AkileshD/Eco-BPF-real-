@@ -33,11 +33,11 @@ func (s *sourceFlags) validate() error {
 	if s.interval < minInterval || s.interval > maxInterval {
 		return fmt.Errorf("-interval %v is outside %v to %v", s.interval, minInterval, maxInterval)
 	}
-	if s.maxWatts <= 0 {
+	if !(s.maxWatts > 0) { // so that NaN is wrong, too
 		return errors.New("-max-watts must be > 0")
 	}
-	if s.mockWatts < 0 {
-		return errors.New("-mock-watts must be >= 0")
+	if !(s.mockWatts >= 0 && s.mockWatts <= 1e6) {
+		return errors.New("-mock-watts must be between 0 and a million")
 	}
 	return nil
 }

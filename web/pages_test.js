@@ -127,6 +127,26 @@ function look(where, p, width, height) {
   return texts.join("\n");
 }
 
+// slideShow checks what somebody in the last row has to be able to read: no long title runs into
+// the buttons at the top right, and what the slide is about has its name, however little it uses.
+async function slideShow(health, oc) {
+  const W = EcoWords, really = W.parts, known = {}, once = (q) => known[q] = known[q] || ask(q);
+  for (const share of ["a third", "three quarters", "59%"]) for (const [width, height] of [[853, 480], [1024, 640], [1280, 720], [1440, 900], [1920, 1080]]) for (const less of [1, 100]) {
+    W.parts = () => share;
+    const v = know("#present", health, oc, width), page = EcoPages.present, d = await page.load(async (q) => change(await once(q), (x, name) => name === "energy_j" ? x / less : x), v);
+    const names = ["Programs", W.program(d.s.program, oc), W.step(d.main, oc), W.step(d.main, oc)];
+    for (let i = 0; i < 5; i++) {
+      v.memory.slide = i;
+      const kids = page.draw(d, v).body(width, height).kids.flat(Infinity), of = (c) => kids.find((x) => x.attrs && (x.tag === c || x.attrs.class === c));
+      const style = (x, name) => +new RegExp("(?:^|;)" + name + ":([\\d.-]+)px").exec(x.attrs.style)[1], head = of("h1"), where = "slide " + (i + 1) + ", " + share + ", " + width + " px";
+      const right = style(head, "left") + 0.47 * style(head, "font-size") * head.kids[0].length, buttons = width - style(of("slides"), "right") - 11 * style(of("slides"), "font-size") - 64;
+      assert.ok(right < buttons || style(head, "top") + 0.14 * style(head, "font-size") > 24 + 1.6 * style(of("slides"), "font-size"), where + ": the title runs into the buttons");
+      if (i < 4) assert.ok(kids.some((x) => x.tag === "p" && x.kids[0].kids && x.kids[0].kids[0] === names[i]), where + ", " + less + " times less: no " + names[i]);
+    }
+  }
+  W.parts = really;
+}
+
 // words are the texts of a drawn page, without how they look.
 function words(p, width, height) {
   const out = [];
@@ -214,6 +234,7 @@ function words(p, width, height) {
       n++;
     }
   }
+  await slideShow(health, oc);
   look("refused", EcoPages.down.refused("no", know("#now;at=1-2", health, oc, 1440)), 1440, 760);
   console.log("pages_test.js: " + n + " pages ok");
 })().catch((e) => {

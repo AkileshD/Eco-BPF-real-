@@ -396,6 +396,17 @@ class CheckTest(unittest.TestCase):
         self.assertResult(run(busy=40), "FAIL", "the CPUs were only 40% busy")
         self.assertResult(run(seconds=20), "FAIL", "turbostat has no numbers")
 
+    def test_demo(self):
+        def run(*lines):
+            self.f.put("v39-demo.txt", "\n".join(lines) + "\n")
+            return vc.cmd_demo(self.f.dir)
+        once = ["  PASS  install                2.9 s  works, event cycles on 12 CPUs", "  PASS  the slow function     11.0 s  search.rankNaive uses 60% of its program and 41% of all",
+                "  PASS  race                  95.2 s  Optimized wins", "  PASS  fix it, live          33.1 s  the processor used 9.1 W and uses 6.0 W"]
+        good = ["Time 1"] + once + ["Time 2"] + once + ["PASS: the demo ran twice in a row"]
+        self.assertResult(run(*good), "PASS", "search.rankNaive uses 60% of its program and 41% of all; Optimized wins; the processor used 9.1 W and uses 6.0 W")
+        self.assertResult(run(*good[:5], "Time 2", once[0], "  FAIL  the slow function     11.0 s  another function", "FAIL: 1 steps went wrong"), "FAIL", "the slow function 11.0 s another function")
+        self.assertResult(run("demo.py: the idle watts are not known yet"), "FAIL", "the idle watts are not known yet")
+
     def test_todo(self):
         def run(missing=(), kernel_part_is_older=True, **runs):
             for name, rows in runs.items():
@@ -417,7 +428,7 @@ class CheckTest(unittest.TestCase):
         done = "".join("| %s | %s | text |\n" % (t, r) for t, r in (("V1", "PASS"), ("V4", "PASS"), ("V22", "CHECK"), ("V31", "FAIL")))
         tasks, said = run(missing=("caddy", "redis-server", "postgres"), r20270101T100000Z_aaaaaaa=done,
                           r20270102T100000Z_bbbbbbb="NOT EVIDENCE\n| V2 | PASS | mock |\n", r20270103T100000Z_ccccccc="| V31 | PASS | later |\n")
-        self.assertEqual(tasks.split(), [t for t in every if t not in ("V1", "V4", "V22", "V17", "V32", "V23", "V31")])
+        self.assertEqual(tasks.split(), [t for t in every if t not in ("V1", "V4", "V22", "V17", "V32", "V39", "V23", "V31")])
         for want in ("V17  needs caddy", "V23  needs redis-server, postgres", "look at them once: V22 (", "By hand"):
             self.assertIn(want, said)
         tasks, said = run(kernel_part_is_older=False)

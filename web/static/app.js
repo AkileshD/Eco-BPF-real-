@@ -238,6 +238,8 @@
     state.due = 0;
     state.find = !!state.route.find; // the address asks for the search field
     if (state.route.page !== from) {
+      const shown = state.memory.present;
+      if (shown && shown.slide === shown.slides - 1) shown.slide = 0; // they were shown to the end: begin with the first one again
       window.scrollTo(0, 0);
       $("page").focus({ preventScroll: true });
     }
@@ -253,7 +255,7 @@
       return;
     }
     if (typing) return;
-    if (state.route.page === "present" && /^(ArrowRight|PageDown| |Enter)$/.test(e.key) && e.target.tagName !== "A" && e.target.tagName !== "BUTTON") slide(1);
+    if (state.route.page === "present" && (/^(ArrowRight|PageDown)$/.test(e.key) || /^( |Enter)$/.test(e.key) && !/^(A|BUTTON)$/.test(e.target.tagName))) slide(1);
     else if (state.route.page === "present" && /^(ArrowLeft|PageUp|Backspace)$/.test(e.key)) slide(-1);
     else if (/^[1-7]$/.test(e.key)) location.hash = link((NAV[e.key - 1] || ["functions"])[0]); // in the order of the header
     else if (e.key === "p") location.hash = link("present");

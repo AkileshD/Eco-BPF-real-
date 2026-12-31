@@ -85,6 +85,10 @@ func TestEnergyFlags(t *testing.T) {
 	for _, tc := range []cliCase{
 		{"bad interval", []string{"energy", "-interval", "1ms"}, 2, "", "outside"},
 		{"bad mock", []string{"energy", "-mock-watts", "-1"}, 2, "", "-mock-watts"},
+		{"mock watts without a number", []string{"energy", "-mock-watts", "NaN"}, 2, "", "-mock-watts must be between 0 and"},
+		{"mock watts without an end", []string{"energy", "-mock-watts", "Inf"}, 2, "", "-mock-watts must be between 0 and"},
+		{"no number for the highest watts", []string{"energy", "-mock-watts", "15", "-max-watts", "NaN"}, 2, "", "-max-watts must be > 0"},
+		{"idle watts without a number", []string{"energy", "-mock-watts", "15", "-idle-watts", "NaN"}, 2, "", "-idle-watts must be a number"},
 		{"bad count", []string{"energy", "-count", "-1"}, 2, "", "-count"},
 		{"bad freq", []string{"energy", "-freq", "0"}, 2, "", "-freq"},
 		{"bad n", []string{"energy", "-n", "0"}, 2, "", "-n"},
@@ -304,12 +308,24 @@ func TestEnergyIdleBaseline(t *testing.T) {
 	// From calibration.json under $XDG_CONFIG_HOME.
 	energyEnv(t, &fakeSampler{batch: busyBatch()}, steps)
 	p, _ := calibrate.DefaultPath(getenv)
-	if err := calibrate.Save(p, calibrate.Calibration{Version: calibrate.SchemaVersion, Watts: 3}); err != nil {
-		t.Fatal(err)
+	save := func(source string) {
+		if err := calibrate.Save(p, calibrate.Calibration{Version: calibrate.SchemaVersion, Watts: 3, Source: source}); err != nil {
+			t.Fatal(err)
+		}
 	}
+	save("script")
 	out, errOut, _ := runEnergyCLI("-count", "1")
-	if !strings.Contains(out, filepath.Join("ecobpf", "calibration.json")+")") || strings.Contains(errOut, "no idle baseline") {
+	if !strings.Contains(out, filepath.Join("ecobpf", "calibration.json")+")") || strings.Contains(errOut, "idle baseline") {
 		t.Errorf("calibration not used:\n%s\n%s", out, errOut)
+	}
+	// One that was tried out with made-up watts says little about real ones.
+	save("mock")
+	if _, errOut, _ = runEnergyCLI("-count", "1"); !strings.Contains(errOut, "was taken from mock, and the energy comes from script") {
+		t.Errorf("no word about the other source:\n%s", errOut)
+	}
+	save("script")
+	if _, errOut, _ = runEnergyCLI("-count", "1", "-mock-watts", "15"); strings.Contains(errOut, "was taken from") {
+		t.Errorf("made-up watts go with any baseline:\n%s", errOut)
 	}
 	// The flag wins over the file.
 	out, _, _ = runEnergyCLI("-count", "1", "-idle-watts", "1.5")
