@@ -92,8 +92,9 @@ type platform interface {
 	forget(pid uint32) error                                       // undoes tell
 }
 
-// errOther means that a process has just started another program.
-var errOther = errors.New("it runs another program now")
+// errOther means that a process has just started another program, or ended. That says nothing
+// about the file it ran before.
+var errOther = errors.New("it runs another program now, or none")
 
 // follower keeps the probes in step with the programs that run. It looks only at processes
 // that use the CPU: the others have no energy to split.
@@ -173,7 +174,7 @@ func (f *follower) join(pid uint32, id fileID) *program {
 		var err error
 		p.server, p.probe, err = f.os.probe(pid, id)
 		if errors.Is(err, errOther) {
-			return nil // the next look finds the other one
+			return nil // the next look finds the other one, if there is one
 		}
 		f.files[id] = p
 		if err != nil {

@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: nothing.
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: the bug hunt goes on (2026-12-31): readable C++ and Rust names, and the agent's memory on a busy machine.
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: none.
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/symbol/`, `internal/export/`, `web/`.
 
 **Next session (Mac):** every session on the road for the Mac is built. Next come bugs and lines from `state/backlog.md` that need no decision, and a draft of the demo script for S26. The owner decides when to open a first real pull request to try S38, and whether the X-ray gets a page of the dashboard (mockup first).
 
@@ -571,3 +571,12 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - A version that needs 0.3% of the other one needed "100% less" on some pages. That would be nothing at all. It is 99.7% now, everywhere: Staff Room, dashboard, `ecobpf compare`, the checks for the Victus.
   - On a phone, two long names ran into each other below the bars. The dashboard shortens On Campus's names as the Staff Room does ("Recount class"), and `web/pages_test.js` looks for small texts that run into each other on every page now.
 - **Yesterday's new limits, on real CPU counters (2026-12-31, Mac):** two of 16 cloud machines had counters (Xeon 6975P-C, **mock watts**). V3 to V6, V8, V9, V14, V31, V36 and P1 of V16 pass on both. Only V1 fails, because there is no RAPL. `main.hot` gets 69.8% to 71.4%, and `perf` says 69.8% to 70.9%. V31 finds 5.0% and 5.6% of the values outside their ±. P3 of V16 ran in both orders on two machines: running second changed what a version needs by +1% and by -1%, and no energy-redundant version won one of its 24 races.
+- **EcoBPF against `perf` on a busy machine, and what it found (2026-12-31, Mac; cloud, Ubuntu 22.04 and 24.04, real samples, mock watts):** 26 programs at the same time for a minute: On Campus, nginx, Redis, Postgres, node, Python, compilers, C++ and stripped programs. EcoBPF took 25,300 samples, `perf` 47,800.
+  - **Every program's share is the same within chance.** For example shop++ 16.4% against `perf`'s 16.9%, oncampus 14.3% against 14.4%, pgbench 4.7% against 4.6%, nginx 3.6% against 3.7%. Functions agree too: `main.hot` 5.9% against 6.0%, blowfish 3.9% against 4.0%, `_PyEval_EvalFrameDefault` 5.5% against 5.5%.
+  - **Found: a program that becomes another one lost its names.** `pgbench` is a Perl script that ends with `exec`, and so does every wrapper around a server. The samples from before counted as `pgbench | [unknown]`, 3.4% of the whole machine. The program log (`internal/proclog`) keeps what a process ran before until its last samples have come, and the names are looked up there too (`symbol.Config.Past`). Now `perl` has 1.38%, and `perf` says 1.40%.
+  - What is left of the differences: C++ names are not readable, code that is made at run time (node) has no names, and a few stacks in a thousand get lost.
+- **More of the bug hunt (2026-12-31, Mac):**
+  - A CPU with several dies in one package calls its counters `package-0-die-0`, `package-0-die-1` and so on. EcoBPF said "no RAPL package zone" there. It reads and adds them now.
+  - A web server got no numbers per page (`serve -requests`) if the first process of that file ended in the moment when the agent looked at it: the agent remembered the file as "can't be read" for good, and warned about a program without a name.
+  - Dashboard: "What if" and "Compare" stayed empty when the counter said 0 watts or when no program ran at all. "Programs" now says "just started" instead of nothing. `web/pages_test.js` draws every page with these answers and with strange names.
+  - **The race detector found nothing:** the agent and On Campus ran for 12 minutes each on two machines, with random questions, swaps, races, servers that come and go, and a CPU that is switched off and on every 49 seconds. No data race, no wrong answer, and exactly one skipped interval for each switch of the CPU.

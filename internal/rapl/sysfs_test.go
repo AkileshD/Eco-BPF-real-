@@ -86,6 +86,23 @@ func TestSysfsMultiPackageSums(t *testing.T) {
 	}
 }
 
+// A package with two dies has two counters, and none for the whole package.
+func TestSysfsDies(t *testing.T) {
+	m := fstest.MapFS{}
+	addZone(m, "intel-rapl:0", "package-0-die-0", 900, 1000)
+	addZone(m, "intel-rapl:0:0", "core", 5, 1000)
+	addZone(m, "intel-rapl:1", "package-0-die-1", 0, 1000)
+	s, err := NewSysfs(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setEnergy(m, "intel-rapl:0", 950)
+	setEnergy(m, "intel-rapl:1", 7)
+	if uj, err := s.ReadUJ(); err != nil || uj != 57 || s.Name() != "package-0-die-0+package-0-die-1" {
+		t.Errorf("%s: %d uJ, %v, want 57 from both dies", s.Name(), uj, err)
+	}
+}
+
 func TestSysfsErrors(t *testing.T) {
 	withName := func(name string) fstest.MapFS {
 		m := fstest.MapFS{}

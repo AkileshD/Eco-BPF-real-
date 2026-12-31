@@ -55,6 +55,10 @@ const maxPrograms = 100_000
 // keep the agent busy.
 const maxCode = 4096
 
+// maxBefore is how many programs are noted that ran before in the same process. A script that
+// starts others has a few, and a loop of them must not fill the memory.
+const maxBefore = 16
+
 // Log is what all programs have done so far. The zero value works, but knows nothing.
 type Log struct {
 	mu       sync.Mutex
@@ -72,7 +76,13 @@ type program struct {
 	file  string // what it runs; "" for the kernel's own threads
 	code  []mapping
 	ended int // the reading before which it ended, 0 while it runs
+
+	before *program // the one that became this one (Exec), as long as its last samples can come
 }
+
+// over reports whether no more samples of the program can come. The last ones can come one
+// reading later than the report of its end.
+func (p *program) over(reading int) bool { return p.ended > 0 && p.ended < reading-1 }
 
 // mapping is a piece of a program's memory with code in it. Most programs use the same few
 // libraries, so unique keeps the name of each file once.
@@ -87,16 +97,21 @@ type file struct {
 }
 
 // Read brings the Log up to date. Call it after the samples were read: then it knows every
-// program that they are from. A program is forgotten two readings after its end, because its
-// last samples can come one reading later than the report of its end.
+// program that they are from. A program is forgotten two readings after its end.
 func (l *Log) Read() {
 	l.collect()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.reading++
 	for pid, p := range l.programs {
-		if p.ended > 0 && p.ended < l.reading-1 {
+		if p.over(l.reading) {
 			delete(l.programs, pid)
+		}
+		for n := 0; p.before != nil; p, n = p.before, n+1 { // the newest first
+			if n == maxBefore || p.before.over(l.reading) {
+				p.before = nil
+				break
+			}
 		}
 	}
 }
@@ -152,7 +167,8 @@ func (l *Log) add(events []Event, until uint64) {
 				*p = program{comm: parent.comm, file: parent.file, code: slices.Clip(parent.code)}
 			}
 		case Exec:
-			*p = program{comm: e.Comm, file: "?"}
+			p.ended = l.reading + 1
+			l.programs[e.PID] = &program{comm: e.Comm, file: "?", before: p}
 		case Comm:
 			p.comm = e.Comm
 		case Load:
@@ -200,21 +216,40 @@ func (l *Log) File(pid uint32) string {
 	return ""
 }
 
-// Code returns where a program had code in its memory, sorted by address.
+// Code returns where a program had code in its memory, sorted by address. A process can have
+// run another program a moment ago, for example a shell script that has become a server. That
+// one's code is there too, except where the newer one has some.
 func (l *Log) Code(pid uint32) []symbol.Mapping {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	p := l.programs[pid]
-	if p == nil {
-		return nil
+	var out []symbol.Mapping
+	for p := l.programs[pid]; p != nil; p = p.before {
+		code := make([]symbol.Mapping, len(p.code))
+		for i, m := range p.code {
+			f := m.file.Value()
+			code[i] = symbol.Mapping{Start: m.start, End: m.end, Perms: "r-xp", Offset: m.offset, Dev: f.dev, Inode: f.inode, Path: f.path}
+		}
+		slices.SortFunc(code, func(a, b symbol.Mapping) int { return cmp.Compare(a.Start, b.Start) })
+		out = fill(out, code)
 	}
-	out := make([]symbol.Mapping, len(p.code))
-	for i, m := range p.code {
-		f := m.file.Value()
-		out[i] = symbol.Mapping{Start: m.start, End: m.end, Perms: "r-xp", Offset: m.offset, Dev: f.dev, Inode: f.inode, Path: f.path}
-	}
-	slices.SortFunc(out, func(a, b symbol.Mapping) int { return cmp.Compare(a.Start, b.Start) })
 	return out
+}
+
+// fill adds older code to newer code where the newer one leaves room. Both are sorted.
+func fill(code, older []symbol.Mapping) []symbol.Mapping {
+	if len(code) == 0 {
+		return older
+	}
+	var out []symbol.Mapping
+	for _, m := range older {
+		for len(code) > 0 && code[0].End <= m.Start {
+			out, code = append(out, code[0]), code[1:]
+		}
+		if len(code) == 0 || m.End <= code[0].Start {
+			out = append(out, m)
+		}
+	}
+	return append(out, code...)
 }
 
 // addRunning adds the programs that run already. fsys is rooted at "/".

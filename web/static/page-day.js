@@ -142,7 +142,7 @@
       const fresh = rows.filter(function (r) { return r.odd; }), one = fresh[0];
       return {
         title: one ? (fresh.length === 1 ? "One of " + rows.length + " programs is new here" : W.number(fresh.length) + " of " + rows.length + " programs are new here") : most ? most.name + " used the most " + long : "No program ran",
-        sub: one ? one.name + " ran " + W.at(Date.parse(one.odd.first), Date.now()) + " for the first time in " + W.span(1000 * d.odd.learned_seconds) + ". All others were here before." : most ? "About " + W.hours(most.p.energy_j) + " of " + W.hours(d.day.package_j) + " watt hours, " + W.count(rows.length, "program") + " ran." : "",
+        sub: one ? one.name + " ran " + W.at(Date.parse(one.odd.first), Date.now()) + " for the first time in " + W.span(1000 * d.odd.learned_seconds) + ". All others were here before." : most ? "About " + W.hours(most.p.energy_j) + " of " + W.hours(d.day.package_j) + " watt hours, " + W.count(rows.length, "program") + " ran." : d.saved ? "Nothing used the processor " + long + ", or this agent has just started." : "This agent has just started. In a few seconds it knows more.",
         body: function (w) {
           const lane = v.phone ? 0 : Math.round(w - Math.max(0.486 * w, 500)), // from here to the right edge
              c = d.day.curve, times = (c && c.times || []).map(Date.parse), runs = F.runs(times), t0 = times[0], t1 = times[times.length - 1], K = Math.min(12, 130 / (max(rows.map(function (r) { return max(r.p.curve || []); })) || 1));

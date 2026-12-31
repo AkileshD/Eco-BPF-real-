@@ -18,8 +18,9 @@ const PowercapDir = "sys/class/powercap"
 // ErrNoPackage means no RAPL package zone was found under PowercapDir.
 var ErrNoPackage = errors.New("rapl: no package zone under /" + PowercapDir)
 
-// packageName matches the zone name of a CPU package domain: package-0, package-1, ...
-var packageName = regexp.MustCompile(`^package-\d+$`)
+// packageName matches the zone name of a CPU package domain: package-0, package-1, ... If a
+// package has several dies, each has a counter of its own: package-0-die-0, package-0-die-1, ...
+var packageName = regexp.MustCompile(`^package-\d+(-die-\d+)?$`)
 
 // zone is one package domain and the last raw counter value read from it.
 type zone struct {

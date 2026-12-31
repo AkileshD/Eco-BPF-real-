@@ -288,7 +288,7 @@ func TestResolverEnded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ended := func(pid uint32) []Mapping {
+	past := func(pid uint32) []Mapping {
 		if pid != testPID {
 			return nil
 		}
@@ -312,7 +312,7 @@ func TestResolverEnded(t *testing.T) {
 		"no file":                           {fstest.MapFS{"proc/uptime": {}}, "[unknown] server+"},
 		"a file that another process loads": {inContainer, "main.burnCPU"},
 	} {
-		r := New(tc.fsys, Config{Ended: ended})
+		r := New(tc.fsys, Config{Past: past})
 		r.Resolve(43, addr)
 		if fn, mod, ok := r.Resolve(testPID, addr); !strings.HasPrefix(fn, tc.want) || mod != testPath || ok != (fn == tc.want) {
 			t.Errorf("%s: %q %q %v, want %s", name, fn, mod, ok, tc.want)
@@ -321,6 +321,37 @@ func TestResolverEnded(t *testing.T) {
 			t.Errorf("%s: a process that nobody knows: %q %q %v", name, fn, mod, ok)
 		}
 	}
+}
+
+// A script that has become a server: the samples from before belong to the code of the shell.
+// Both programs begin at the same address here, as those that can't be moved do.
+func TestResolverExec(t *testing.T) {
+	file := func(function string, at, inode uint64) *fstest.MapFile {
+		table, names := makeSymbols(true, binary.LittleEndian, sym(function, elf.STT_FUNC, 1, 0x400000+at, 0x10))
+		data := makeELF(true, binary.LittleEndian, madeSection{name: ".symtab", kind: elf.SHT_SYMTAB, link: 2, data: table}, madeSection{name: ".strtab", kind: elf.SHT_STRTAB, data: names})
+		return &fstest.MapFile{Data: data, ModTime: t0, Sys: &syscall.Stat_t{Dev: 1, Ino: inode}}
+	}
+	fsys := fstest.MapFS{
+		"proc/42/maps":            {Data: []byte("00400000-00400080 r-xp 00000000 fd:01 1 /bin/server\n")},
+		"proc/42/root/bin/server": file("serve", 0x40, 1),
+		"proc/42/root/bin/sh":     file("parse", 0x90, 2),
+	}
+	past := []Mapping{{Start: 0x400000, End: 0x401000, Perms: "r-xp", Dev: "fd:01", Inode: 2, Path: "/bin/sh"}}
+	r := New(fsys, Config{Past: func(uint32) []Mapping { return past }})
+	check := func(addr uint64, want, wantModule string) {
+		t.Helper()
+		if fn, module, _ := r.Resolve(42, addr); fn != want || module != wantModule {
+			t.Errorf("%#x: %q of %q, want %q of %q", addr, fn, module, want, wantModule)
+		}
+	}
+	for range 2 {
+		check(0x400044, "serve", "/bin/server")
+		check(0x400094, "parse", "/bin/sh")
+		check(0x500000, "[unknown] 0x500000", NoCode)
+	}
+	past = nil // a second later
+	r.Refresh()
+	check(0x400094, "[unknown] 0x400094", NoCode)
 }
 
 // swapFS says that one file lies at a path, and opens another one. A program can be that quick.
@@ -378,7 +409,7 @@ func TestResolverHidden(t *testing.T) {
 			for name, f := range tc.files {
 				fsys.MapFS[name] = f
 			}
-			r := New(fsys, Config{Ended: func(uint32) []Mapping {
+			r := New(fsys, Config{Past: func(uint32) []Mapping {
 				all, _ := ParseMaps(bytes.NewReader(maps))
 				return all
 			}})

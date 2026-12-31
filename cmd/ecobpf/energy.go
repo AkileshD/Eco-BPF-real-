@@ -42,7 +42,7 @@ type energySymbolizer interface {
 
 // Replaced by tests.
 var (
-	openEnergySymbolizer = func(l *proclog.Log) energySymbolizer { return symbol.NewHost(symbol.Config{Ended: l.Code}) }
+	openEnergySymbolizer = func(l *proclog.Log) energySymbolizer { return symbol.NewHost(symbol.Config{Past: l.Code}) }
 	openEnergyMeter      = func(sf *sourceFlags) (*rapl.Meter, string, error) { return sf.meter() }
 	getenv               = os.Getenv
 )

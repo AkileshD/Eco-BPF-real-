@@ -60,7 +60,33 @@ func TestLog(t *testing.T) {
 	read(400, Event{Kind: Exec, Time: 402, PID: 13, Comm: "ls"}, Event{Kind: Load, Time: 403, PID: 13, Map: cc})
 	check("too early to say", 13, "", "")
 	read(500, Event{Kind: Fork, Time: 401, PID: 13, Parent: 10})
-	check("in the right order", 13, "ls", "/usr/bin/cc", cc)
+	check("in the right order, and what it was before", 13, "ls", "/usr/bin/cc", cc, more, libc)
+	read(600) // the last samples of the time before can come now
+	check("one reading later", 13, "ls", "/usr/bin/cc", cc, more, libc)
+	read(700)
+	check("two readings later", 13, "ls", "/usr/bin/cc", cc)
+}
+
+// A process can run any number of programs one after another. The newest ones count.
+func TestLogBefore(t *testing.T) {
+	var l Log
+	const all = 5 * maxBefore
+	var events []Event
+	for i := range uint64(all) {
+		events = append(events, Event{Kind: Exec, Time: 10 * i, PID: 7, Comm: "x"}, Event{Kind: Load, Time: 10*i + 1, PID: 7, Map: code(0x10000*i, "/bin/x", i+1)})
+	}
+	l.records = func() ([]Event, uint64, uint64) { return events, 10 * all, 0 }
+	l.Read()
+	got := l.Code(7)
+	if len(got) != 1+maxBefore || got[0].Inode != all-maxBefore || got[maxBefore].Inode != all {
+		t.Errorf("%d pieces of code: %+v", len(got), got)
+	}
+	// What is older only counts where there is nothing newer.
+	from := func(start, end uint64) symbol.Mapping { return symbol.Mapping{Start: start, End: end} }
+	newer, older := []symbol.Mapping{from(10, 20), from(40, 50), from(60, 70)}, []symbol.Mapping{from(0, 10), from(12, 14), from(20, 30), from(30, 41), from(50, 60), from(65, 80), from(80, 90)}
+	if got, want := fill(newer, older), []symbol.Mapping{from(0, 10), from(10, 20), from(20, 30), from(40, 50), from(50, 60), from(60, 70), from(80, 90)}; !reflect.DeepEqual(got, want) {
+		t.Errorf("fill = %v, want %v", got, want)
+	}
 }
 
 // One program can have any number of files, with any names. The agent keeps a part of them.

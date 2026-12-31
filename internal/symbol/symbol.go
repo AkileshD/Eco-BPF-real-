@@ -48,9 +48,10 @@ type Config struct {
 	// MaxBinaries is how many loaded binaries are kept. When the cache is full it is
 	// emptied and refilled on demand (simple, and rebuilt binaries leave old entries).
 	MaxBinaries int
-	// Ended says where a process that is gone had code in its memory (package proclog). nil
-	// means that nobody knows, and then its functions have no names.
-	Ended func(pid uint32) []Mapping
+	// Past says where a process had code in its memory (package proclog), also when it is gone
+	// or has become another program a moment ago. nil means that nobody knows, and then the
+	// functions from before have no names.
+	Past func(pid uint32) []Mapping
 }
 
 // Resolver is the Symbolizer for a live Linux system. It reads everything through an
@@ -71,7 +72,7 @@ type Resolver struct {
 	fsys        fs.FS
 	maxBinaries int
 	maxKept     int // bytes that all names together may take
-	ended       func(pid uint32) []Mapping
+	past        func(pid uint32) []Mapping
 
 	mu    sync.Mutex
 	procs map[uint32]*procState
@@ -93,10 +94,10 @@ type Stats struct {
 }
 
 type procState struct {
-	maps   []Mapping
-	err    error
-	reread bool                 // maps were read again after a miss, since the last Refresh
-	links  map[uint64]*binEntry // mapping Start -> its binary, so stat runs once per mapping
+	maps  []Mapping
+	err   error
+	links map[uint64]*binEntry // mapping Start -> its binary, so stat runs once per mapping
+	past  *procState           // what Config.Past says; nil until an address is in none of maps
 }
 
 // binKey says which file it is: as the process has it in its memory, and as it was read. These
@@ -131,7 +132,7 @@ func New(fsys fs.FS, cfg Config) *Resolver {
 		fsys:        fsys,
 		maxBinaries: cfg.MaxBinaries,
 		maxKept:     256 << 20, // a program with 16,000 functions needs 1 MB
-		ended:       cfg.Ended,
+		past:        cfg.Past,
 		procs:       map[uint32]*procState{},
 		bins:        map[binKey]*binEntry{},
 	}
@@ -218,7 +219,8 @@ func (r *Resolver) Stats() Stats {
 }
 
 // mapping finds the mapping that holds addr. On a miss the maps are read once more
-// (the process may have loaded a library since), at most once per Refresh.
+// (the process may have loaded a library since), at most once per Refresh. If it is not there
+// either, the process may have run something else when the sample was taken.
 func (r *Resolver) mapping(pid uint32, addr uint64) (*procState, Mapping, bool) {
 	ps, ok := r.procs[pid]
 	if !ok {
@@ -228,21 +230,28 @@ func (r *Resolver) mapping(pid uint32, addr uint64) (*procState, Mapping, bool) 
 	if m, ok := findMapping(ps.maps, addr); ok {
 		return ps, m, true
 	}
-	if ps.reread {
-		return ps, Mapping{}, false
+	if ps.past == nil {
+		ps = r.readMaps(pid)
+		ps.past = &procState{links: map[uint64]*binEntry{}}
+		if r.past != nil {
+			ps.past.maps = r.past(pid)
+		}
+		r.procs[pid] = ps
+		if m, ok := findMapping(ps.maps, addr); ok {
+			return ps, m, true
+		}
 	}
-	ps = r.readMaps(pid)
-	ps.reread = true
-	r.procs[pid] = ps
-	m, ok := findMapping(ps.maps, addr)
-	return ps, m, ok
+	if m, ok := findMapping(ps.past.maps, addr); ok {
+		return ps.past, m, true
+	}
+	return ps, Mapping{}, false
 }
 
 func (r *Resolver) readMaps(pid uint32) *procState {
 	ps := &procState{links: map[uint64]*binEntry{}}
 	ps.maps, ps.err = ReadCode(r.fsys, pid)
-	if len(ps.maps) == 0 && r.ended != nil { // it is gone, or a thread of the kernel
-		if ps.maps = r.ended(pid); len(ps.maps) > 0 {
+	if len(ps.maps) == 0 && r.past != nil { // it is gone, or a thread of the kernel
+		if ps.maps = r.past(pid); len(ps.maps) > 0 {
 			ps.err = nil
 		}
 	}
@@ -263,7 +272,7 @@ func (r *Resolver) binaryFor(pid uint32, ps *procState, m Mapping) *binEntry {
 func (r *Resolver) loadCached(pid uint32, m Mapping) *binEntry {
 	p, host := filePath(pid, m), strings.TrimPrefix(m.File(), "/")
 	info, err := fs.Stat(r.fsys, p)
-	if err != nil && r.ended != nil { // no way through a process that is gone
+	if err != nil && r.past != nil { // no way through a process that is gone
 		p = host
 		if info, err = fs.Stat(r.fsys, p); err != nil || inode(info) != m.Inode { // in a container, where another process may have had the same one
 			for key, e := range r.bins {

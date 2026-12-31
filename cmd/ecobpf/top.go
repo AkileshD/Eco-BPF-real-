@@ -32,7 +32,7 @@ type topSymbolizer interface {
 // Replaced by tests: the sampler, the symbolizer and the /proc root for comm names.
 var (
 	openSampler    = sampler.Open
-	openSymbolizer = func(l *proclog.Log) topSymbolizer { return symbol.NewHost(symbol.Config{Ended: l.Code}) }
+	openSymbolizer = func(l *proclog.Log) topSymbolizer { return symbol.NewHost(symbol.Config{Past: l.Code}) }
 	procFS         = os.DirFS("/")
 )
 

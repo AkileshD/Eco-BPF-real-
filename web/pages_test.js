@@ -40,6 +40,22 @@ const blame = { agent: { source: "mock" }, commits: [], answer: [
   { commit: "bbb2222", subject: "Read me", what: "same program", before: null, after: null, functions: [] },
   { commit: "ccc3333", subject: "Slower", what: "MORE", before: [0.02, 0.021, 0.022], after: [0.03, 0.031, 0.029], functions: [{ function: "a/b.f", caller: "a/b.g", kind: "", j: 0.01 }] }] };
 
+// odd is what the answers of a rare machine look like: how changes them, by the name of each
+// value. Nothing runs there, its counter stands still, or its programs have names that nobody
+// expects.
+const longest = { comm: 15, host: 63, path: 127, method: 7 }; // in bytes, the rest has no limit
+const strange = ["", "<img src=x onerror=alert(1)>", "\u202Eevil", "constructor", "__proto__", "日本語のプログラム", "x".repeat(300), "a b;c=d%25&e#f", "/", "[unknown] libc.so.6+0x1", "std::map<int, std::less<int>>::operator[](int&&)"];
+let next = 0;
+const odd = {
+  "nothing runs": (x) => Array.isArray(x) && x[0] && typeof x[0] === "object" ? [] : x,
+  "no watts": (x, name) => /_j2?$|_w$|_curve$|^curve$|watts|variance/.test(name) && typeof x !== "object" ? 0 : x,
+  "strange names": (x, name) => typeof x === "string" && /^(comm|name|function|label|caller|handler|service|file|host|path|method|node|cgroup)$/.test(name) ? strange[next++ % strange.length].slice(0, longest[name] || Infinity) : x,
+};
+function change(x, how, name) {
+  if (Array.isArray(x)) return how(x.map((y) => change(y, how, name)), name);
+  return x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([key, y]) => [key, change(y, how, key)])) : how(x, name);
+}
+
 // know is what app.js tells a page (its v).
 function know(hash, health, oc, width, files) {
   const r = L.parseHash(hash), past = r.at ? { from: r.at[0], to: r.at[1] } : null, iso = (t) => new Date(t).toISOString(), nothing = () => {};
@@ -155,6 +171,11 @@ function words(p, width, height) {
     look(hash + " alone", page.draw(await page.load(ask, alone), alone), 1440, 760);
     look(hash + ", agent gone", EcoPages.down.draw(await page.load(ask, alone), Object.assign(alone, { since: Date.now() - 60000 })), 1440, 760);
     n += 2;
+  }
+  for (const [name, how] of Object.entries(odd)) for (const hash of Object.keys(pages)) for (const width of [390, 1440]) {
+    const v = know(hash, change(health, how), change(oc, how), width), page = EcoPages[v.route.page], where = hash + " at " + width + " px, " + name;
+    look(where, page.draw(await page.load(async (q) => change(await ask(q), how), v), v), width, width < 720 ? 700 : 760);
+    n++;
   }
   // What if, with every position of the slider; and the way to something small.
   for (const hash of ["#whatif" + who, "#whatif;comm=postgres", "#whatif;comm=caddy", "#outside" + who, "#outside;comm=caddy"].concat(server.steps.filter((x) => x.kind === "request").map((x) => L.makeHash("now", { comm: server.comm, service: server.service, step: x.name })))) {

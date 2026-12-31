@@ -334,7 +334,7 @@
     },
     draw: function (d, v) {
       const cut = clamp(v.memory.cut === undefined ? 0.9 : v.memory.cut, 0, 1);
-      if (d.gone || !d.main || !d.s.fn) {
+      if (d.gone || !d.main || !d.s.fn || !(d.main.w > 0)) {
         return { title: "What if " + (d.gone ? W.fn(d.gone) : "a function") + " were cheaper?", sub: (d.gone ? "It uses nothing right now, so nothing can be saved." : "This page needs a function that runs right now."), body: function () {
           return lines([d.gone ? { q: "The biggest one", a: "The function that uses the most right now", href: v.link("whatif", { fn: null, comm: null, service: null, pid: null }) } : null, { q: "Pick another one", a: "All functions, the biggest first", href: v.link("functions", { fn: null }) }].filter(Boolean));
         } };

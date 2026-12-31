@@ -94,8 +94,8 @@ func (linuxPlatform) file(pid uint32) (fileID, error) {
 	if err != nil {
 		return fileID{}, err
 	}
-	name, _ := os.Readlink(exe(pid))
-	return identify(info, name), nil
+	name, err := os.Readlink(exe(pid))
+	return identify(info, name), err
 }
 
 func identify(info os.FileInfo, name string) fileID {
@@ -109,7 +109,10 @@ func identify(info os.FileInfo, name string) fileID {
 // in the middle of an instruction that breaks the program for everybody who runs it.
 func (l linuxPlatform) probe(pid uint32, id fileID) (gohttp.Server, io.Closer, error) {
 	f, err := os.Open(exe(pid))
-	if err != nil {
+	if err != nil { // most likely, it has just ended
+		if _, gone := l.file(pid); gone != nil {
+			err = errOther
+		}
 		return gohttp.Server{}, nil, err
 	}
 	defer f.Close()

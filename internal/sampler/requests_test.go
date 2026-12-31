@@ -170,6 +170,14 @@ func TestFollower(t *testing.T) {
 	if sys.probes["server3"] != 1 {
 		t.Errorf("no probe in a server that somebody has left before: %v", sys.probes)
 	}
+	// The same for one that ends in that moment. It gets no warning either.
+	sys.runs[22], sys.becomes = "server4", map[uint32]string{22: ""}
+	check("a process ends right away", []uint32{1, 20, 21, 22}, 1, 1, 3)
+	sys.runs[23] = "server4"
+	check("the next one of that program", []uint32{1, 20, 21, 23}, 1, 1, 4)
+	if sys.probes["server4"] != 1 || len(warnings) != 2 {
+		t.Errorf("no probe in a server whose first process was quick: %v, warnings %q", sys.probes, warnings)
+	}
 	f.close()
 	if sys.probes["server"] != 0 || sys.probes["server2"] != 0 || len(sys.servers) != 0 {
 		t.Errorf("after close: probes %v, servers %v", sys.probes, sys.servers)

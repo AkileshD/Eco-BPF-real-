@@ -181,7 +181,7 @@ func (w webServer) get(t *testing.T, host, path string) string {
 	return res.Proto
 }
 
-// A process that has started another program since the last look gets no probe.
+// A process that has started another program since the last look, or ended, gets no probe.
 func TestProbeOtherFile(t *testing.T) {
 	var l linuxPlatform
 	pid := uint32(os.Getpid())
@@ -192,6 +192,10 @@ func TestProbeOtherFile(t *testing.T) {
 	id.inode++
 	if _, probe, err := l.probe(pid, id); err != errOther || probe != nil {
 		t.Errorf("%v, %v", probe, err)
+	}
+	const nobody = 1 << 30 // no pid is that large, so this one has ended
+	if _, probe, err := l.probe(nobody, id); err != errOther || probe != nil {
+		t.Errorf("a process that has ended: %v, %v", probe, err)
 	}
 }
 

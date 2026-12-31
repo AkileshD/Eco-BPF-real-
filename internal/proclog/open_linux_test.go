@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/AkileshD/Eco-BPF-real-/internal/sampler"
 	"github.com/AkileshD/Eco-BPF-real-/internal/symbol"
@@ -63,6 +64,36 @@ func TestPrivilegedOpen(t *testing.T) {
 	l.Read()
 	if got := l.Comm(pids[0]); got != "" {
 		t.Errorf("still knows %q", got)
+	}
+
+	// A shell that becomes another program. Its samples from before can still come.
+	shell, err := filepath.EvalSymlinks("/bin/sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/bin/sh", "-c", "exec sleep 60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := uint32(cmd.Process.Pid)
+	defer cmd.Wait()
+	defer cmd.Process.Kill()
+	for range 100 { // until it has done that
+		if l.Read(); l.Comm(pid) == "sleep" && len(l.Code(pid)) > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	has := func(file string) bool {
+		return slices.ContainsFunc(l.Code(pid), func(m symbol.Mapping) bool { return m.Path == file })
+	}
+	if !has(shell) || !has(l.File(pid)) || shell == l.File(pid) {
+		t.Errorf("a shell that has become %q: %v", l.File(pid), l.Code(pid))
+	}
+	l.Read()
+	l.Read()
+	if has(shell) || !has(l.File(pid)) {
+		t.Errorf("two readings later: %v", l.Code(pid))
 	}
 
 	// Far more programs than a ring has room for, with nobody reading. And from a new start.
