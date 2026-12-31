@@ -29,7 +29,7 @@ Open `http://127.0.0.1:7070/`. The first page follows the energy from the proces
 
 _A made-up server with mock watts. More pictures: `docs/screenshots/s47/`._
 
-The other pages: What if (drag a function's cost down and see the gap), History (what was unusual in the last day), Compare (two times, two versions or a range of commits), Programs, Sites (which page of which site uses the energy, see [Energy per site and page](#energy-per-site-and-page)), Stacks and Functions. `p` starts a presentation, `/` finds a function. On Campus's Staff Room (admin / admin, or click the crest 5 times) switches function versions and races them on joules per request.
+The other pages: What if (drag a function's cost down and see the gap), History (what was unusual in the last day), Compare (two times, two versions or a range of commits), Programs, Sites (which page of which site uses the energy, see [Energy per site and page](#energy-per-site-and-page)), Stacks and Functions. `p` starts a presentation, `/` finds a function. On Campus's Staff Room (admin / admin, or click the crest 5 times) switches function versions and races them on joules per request. With 4 runs each, both versions take turns (A B B A), and one wins only if each of its runs needed less than every run of the other.
 
 On a Mac (no eBPF, no RAPL), the same pages run on mock energy and a made-up workload:
 

@@ -80,6 +80,15 @@ function names(where, pic) {
     for (const b of all.slice(i + 1)) assert.ok(a.x + a.w < b.x + 2 || b.x + b.w < a.x + 2 || a.y + a.h < b.y + 3 || b.y + b.h < a.y + 3, where + ": " + a.name + " and " + b.name + " cover each other");
     if (/onmark/.test(a.class) && !where.startsWith("#compare")) assert.ok(yellow.some((r) => r.x < a.x + 1 && r.y < a.y + 1 && r.x + r.w > a.x + a.w - 1 && r.y + r.h > a.y + Math.min(a.h, 34) - 2), where + ": " + a.name + " is not on yellow");
   });
+  // The small texts, too: on the same line, none runs into the next one.
+  const small = pic.kids.slice(1).filter((t) => /^t /.test(t.attrs.class || "")).map((t) => {
+    const [, side, x, y] = /^(left|right):([\d.-]+)px;top:([\d.-]+)px/.exec(t.attrs.style), most = /max-width:(\d+)px/.exec(t.attrs.style), text = t.kids.flat(Infinity).join("");
+    const w = Math.min(most ? +most[1] : Infinity, 6.2 * text.length); // about, in letters of 13 px
+    return { text: text, x: side === "left" ? +x : pic.kids[0].attrs.width - x - w, y: +y, w: w };
+  }).filter((t) => t.text);
+  small.forEach((a, i) => {
+    for (const b of small.slice(i + 1)) assert.ok(Math.abs(a.y - b.y) > 11 || a.x + a.w < b.x + 2 || b.x + b.w < a.x + 2, where + ": " + a.text + " runs into " + b.text);
+  });
 }
 
 // look checks a drawn page: its texts, its links and where they are.
@@ -153,6 +162,24 @@ function words(p, width, height) {
       const v = know(hash, health, oc, width), page = EcoPages[v.route.page];
       v.memory.cut = cut;
       look(hash + " at " + width + " px, " + 100 * cut + "%", page.draw(await page.load(ask, v), v), width, width < 720 ? 700 : 640);
+    }
+    n++;
+  }
+  // Races of On Campus: both versions took turns, one was too cheap for the samples (a run below
+  // 0 has only a limit), the runs overlap, nobody can tell, and one that is running.
+  const turns = (winner, a, b, more) => {
+    const c = Object.assign({}, oc.compare.last, { winner: winner, note: winner ? "" : "No winner: because." }), sides = [a, b];
+    c.phases = c.phases.map((p, i) => Object.assign({}, p, { j_per_request: sides[i].reduce((sum, mj) => sum + Math.abs(mj), 0) / 1000 / sides[i].length, at_most: sides[i].every((mj) => mj < 0), runs: sides[i].map((mj) => ({ j_per_request: Math.abs(mj) / 1000, at_most: mj < 0 })) }));
+    return Object.assign({ running: false, last: c }, more);
+  };
+  const long = turns("Standard", [74.6, 70.7, 77.1, 80.7], [98, 103, 104, 108]);
+  long.last.phases.forEach((p, i) => p.variant = Object.assign({}, p.variant, { label: ["Standard", "Energy-redundant (count the class again, and all of the others)"][i] }));
+  for (const [name, compare, says] of [["long names", L.campus(JSON.stringify(long)), /Standard needs 27% less energy.*Count the class again, and all of the others, 4 runs/s], ["turns", turns("Optimized", [39.4, 41.9, 40.5, 42.7], [2.9, 2.9, 3.1, 3]), /93% less energy.*every bar is one run.*39\.4.*3\.1.*No\. The worst run of Optimized/s],
+    ["unseen", turns("Optimized", [39.4, 41.9, 40.5, 42.7], [-0.41, -0.42, -0.39, -0.4]), /at least 99% less.*<\u200a0\.(41|5).*Each bar is the most/s], ["overlap", turns("", [40, 42, 39, 41], [40, 38, 41, 39]), /No clear winner between Naive and Optimized.*Maybe/s],
+    ["too few", turns("", [40, 42], [-30, -31]), /Which version needs less energy.*No winner: because/s], ["running", { running: true, phase: 3, phases: 8, variant: "Optimized", last: null }, /A race is running.*Optimized, run 3 of 8/s]]) {
+    for (const width of [375, 390, 768, 1024, 1440, 1920]) {
+      const v = know("#compare;kind=versions", health, Object.assign({}, oc, { compare: compare }), width), page = EcoPages.compare;
+      assert.match(look("a race, " + name + ", at " + width + " px", page.draw(await page.load(ask, v), v), width, width < 720 ? 700 : 760), says, name);
     }
     n++;
   }

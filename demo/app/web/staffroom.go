@@ -41,6 +41,7 @@ const (
 	maxLimit    = 100
 	maxSettle   = 30
 	maxRun      = 120
+	maxRounds   = 4
 	maxBody     = 1 << 14 // bytes of a POST body
 	healthWait  = 800 * time.Millisecond
 	busyReseed  = "reseed"
@@ -573,12 +574,22 @@ type raceIn struct {
 	Slot   string `json:"slot"`
 	A      string `json:"a"`
 	B      string `json:"b"`
+	Rounds int    `json:"rounds"` // how often each version runs
 	Settle int    `json:"settle"` // seconds
 	Run    int    `json:"run"`    // seconds
 }
 
+// length is about how long the race takes. After each run it waits for EcoBPF's next interval.
+func (in raceIn) length() string {
+	if s := 2 * in.Rounds * (in.Settle + in.Run + 2); s < 100 {
+		return fmt.Sprintf("%d seconds", s)
+	} else {
+		return fmt.Sprintf("%d minutes", (s+30)/60)
+	}
+}
+
 func (s *Server) apiRace(r *http.Request) (string, error) {
-	in := raceIn{Settle: int(compare.DefaultSettle / time.Second), Run: int(compare.DefaultRun / time.Second)}
+	in := raceIn{Rounds: 1, Settle: int(compare.DefaultSettle / time.Second), Run: int(compare.DefaultRun / time.Second)}
 	if err := decode(r, &in); err != nil {
 		return "", err
 	}
@@ -593,8 +604,8 @@ func (s *Server) apiRace(r *http.Request) (string, error) {
 	if !names[in.A] || !names[in.B] || in.A == in.B {
 		return "", badInput("Pick two different versions of %s.", sw.Label())
 	}
-	if in.Settle < 0 || in.Settle > maxSettle || in.Run < minRun || in.Run > maxRun {
-		return "", badInput("Race: warm-up 0–%d s, run %d–%d s.", maxSettle, minRun, maxRun)
+	if in.Rounds < 1 || in.Rounds > maxRounds || in.Settle < 0 || in.Settle > maxSettle || in.Run < minRun || in.Run > maxRun {
+		return "", badInput("Race: 1–%d runs of each version, warm-up 0–%d s, run %d–%d s.", maxRounds, maxSettle, minRun, maxRun)
 	}
 	s.staff.mu.Lock()
 	defer s.staff.mu.Unlock()
@@ -614,7 +625,7 @@ func (s *Server) apiRace(r *http.Request) (string, error) {
 	s.staff.cmp.Status = compare.Status{}
 	s.staff.cmp.cancel = cancel
 	cfg := compare.Config{
-		Switch: loggedSwitch{sw, s, "compare"}, A: in.A, B: in.B,
+		Switch: loggedSwitch{sw, s, "compare"}, A: in.A, B: in.B, Rounds: in.Rounds,
 		Settle: time.Duration(in.Settle) * time.Second, Run: time.Duration(in.Run) * time.Second,
 		Count: s.served(sw.Endpoint()), Busy: s.hot.busy(sw.Endpoint()), API: s.opts.Energy, PID: uint32(os.Getpid()),
 		Progress: func(st compare.Status) {
@@ -643,7 +654,7 @@ func (s *Server) apiRace(r *http.Request) (string, error) {
 		}
 		s.staff.cmp.Result = &res
 	}()
-	return fmt.Sprintf("Race started: about %d s.", 2*(in.Settle+in.Run+2)), nil
+	return "Race started. It takes about " + in.length() + ".", nil
 }
 
 func (s *Server) apiRaceCancel(r *http.Request) (string, error) {

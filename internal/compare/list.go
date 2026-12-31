@@ -102,6 +102,8 @@ func (d Diff) Summary() string {
 		return fmt.Sprintf("%s. That is %.1f times as much.", s, d.After/d.Before)
 	case change > 0:
 		return fmt.Sprintf("%s. That is %.0f%% more.", s, 100*change)
+	case change <= -0.995: // not "100% less", because that would be nothing
+		return fmt.Sprintf("%s. That is %.1f%% less.", s, math.Floor(-1000*change)/10)
 	}
 	return fmt.Sprintf("%s. That is %.0f%% less.", s, -100*change)
 }

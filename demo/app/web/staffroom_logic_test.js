@@ -20,7 +20,7 @@ const V = {
 const search = function (active) { return { name: "search", label: "Search ranking", endpoint: "search", active: V[active], variants: [V.naive, V.optimized, V.cached, V.allcores] }; };
 const login = function (active) { return { name: "login", label: "Login check", endpoint: "login", active: V[active], variants: [V.standard, V.everycore] }; };
 const race = function (winner, pct, phases) { return { slot: "search", winner: winner, saving_pct: pct, note: "", phases: phases }; };
-const lap = function (v, ms, j) { return { variant: V[v], ms_per_request: ms, j_per_request: j }; };
+const lap = function (v, ms, j) { return { variant: V[v], ms_per_request: ms, j_per_request: j, runs: [{ j_per_request: j }] }; };
 
 test("numbers", function () {
   same([null, 0, 0.001, 0.24, 0.996, 6.24].map(SR.watts), ["–", "0.00", "0.01", "0.24", "1.0", "6.2"]);
@@ -114,18 +114,29 @@ test("race", function () {
   eq(SR.verdict(race("", 0, [lap("naive", 4, 0), lap("cached", 4, 0)]), "search"), "No result: EcoBPF saw none of these functions at work.");
   eq(SR.verdict(Object.assign(race("", 0, [lap("naive", 4, 0.02), lap("cached", 4, 0)]), { note: "No samples of the second one." }), "search"), "No samples of the second one.");
 
-  const at = function (phase, stage, left) { return { running: true, phase: phase, variant: "Energy-redundant (all cores)", stage: stage, left_s: left }; };
+  same([74.6, 99.4, 99.72, 99.99].map(function (x) { return SR.less(x); }).concat(SR.less(74.6, true)), [75, 99, 99.7, 99.9, 74]);
+
+  // Two versions that took turns.
+  const turns = race("Optimized", 90, [lap("naive", 4.2, 0.02), lap("optimized", 0.3, 0.002)]);
+  turns.phases.forEach(function (p) { p.runs = Array(4).fill(p.runs[0]); });
+  assert.ok(SR.verdict(turns, "search").endsWith("4.2 milliseconds. Each of its 4 runs needed less than every run of Naive."));
+  turns.winner = "";
+  turns.note = "No winner: the runs of the two versions overlap, so the difference can be chance.";
+  eq(SR.verdict(turns, "search"), turns.note);
+
+  const at = function (phase, stage, left, done, phases) { return { running: true, phase: phase, phases: phases || 2, variant: "Energy-redundant (all cores)", stage: stage, left_s: left, done: done }; };
   eq(SR.racing({ running: true, phase: 0 }).title, "The race starts");
-  same(SR.racing(at(1, "settling", 1)), { title: "All cores warms up, 1 second left", sub: "Round 1 of 2. Versions switch by themselves until the race ends." });
+  same(SR.racing(at(1, "settling", 1)), { title: "All cores warms up, 1 second left", sub: "Run 1 of 2. Versions switch by themselves until the race ends." });
+  assert.ok(SR.racing(at(3, "settling", 1, 0, 8)).sub.startsWith("Run 3 of 8. "));
   eq(SR.racing(at(2, "measuring", 4.2)).title, "All cores runs, 5 seconds left");
   eq(SR.racing(at(2, "waiting for EcoBPF", 0)).title, "All cores is done, waiting for EcoBPF");
   eq(SR.rivals("search:naive:allcores", [login("standard"), search("naive")]), "Search ranking: Naive against All cores");
   eq(SR.rivals("", []), "");
   eq(SR.broken("context canceled") + " " + SR.broken("no such version"), "The last race was stopped. The last race stopped: no such version.");
-  same(SR.progress({ running: false }, 4, 16), { a: 0, b: 0 });
-  same(SR.progress(at(1, "settling", 2), 4, 16), { a: 0.1, b: 0 });
-  same(SR.progress(at(2, "measuring", 8), 4, 16), { a: 1, b: 0.6 });
-  same(SR.progress(at(2, "waiting for EcoBPF", 0), 4, 16), { a: 1, b: 1 });
+  same(SR.progress({ running: true, phase: 0, phases: 0, done: 0 }), [0, 0]); // it has just started
+  same(SR.progress(at(1, "settling", 2, 0.1)), [0.1, 0]);
+  same(SR.progress(at(3, "measuring", 8, 0.6, 4)), [1, 1, 0.6, 0]);
+  eq([SR.lasts(1, 3, 20), SR.lasts(2, 3, 20), SR.lasts(4, 3, 20), SR.lasts(4, 30, 60)].join(", "), "50 seconds, 2 minutes, 3 minutes, 12 minutes");
 });
 
 test("traffic", function () {

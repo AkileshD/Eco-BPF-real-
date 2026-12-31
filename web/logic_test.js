@@ -397,6 +397,8 @@ test("a race", () => {
   assert.match(C.raceLines(r, [])[0].a, /One run each can't tell/);
   assert.match(C.raceLines(r, [{ name: naive.func, w: 5 }]).pop().a, /About 4\.6 W less/);
   assert.equal(C.campusRace({ compare: { last: null } }), null);
+  assert.deepEqual(L.campus('{"pid": 7, "slots": [{"active": {"label": "Energy-redundant (all cores)"}, "label": "Search"}]}'), { pid: 7, slots: [{ active: { label: "All cores" }, label: "Search" }] });
+  assert.deepEqual([[74.6], [99.4], [99.72], [99.99], [100], [74.6, true], [99.72, true]].map((x) => L.less(...x)), [75, 99, 99.7, 99.9, 100, 74, 99.7], "0.3% is not nothing");
 
   const unseen = campus(naive), last = unseen.compare.last, cheap = last.phases.find((p) => p.variant.label === last.winner);
   cheap.at_most = true; // no sample hit it
@@ -407,15 +409,38 @@ test("a race", () => {
   assert.equal(C.campusRace(unseen), null, "too few samples for a winner");
   assert.match(C.raceWords(null).title, /Which version/);
 
+  // Both versions ran several times and took turns. A run that no sample hit has a limit.
+  const turns = (winner, a, b) => {
+    const oc = campus(naive), last = oc.compare.last;
+    last.winner = winner;
+    [a, b].forEach((list, i) => {
+      last.phases[i].runs = list.map((mj) => ({ j_per_request: Math.abs(mj) / 1000, at_most: mj < 0 }));
+      last.phases[i].j_per_request = list.reduce((sum, mj) => sum + Math.max(0, mj), 0) / list.length / 1000;
+    });
+    return C.campusRace(oc);
+  };
+  const four = turns("Optimized", [35, 36, 33, 36], [3, 2, -3, 3]);
+  assert.deepEqual([four.a.mid, four.b.mid, four.pct, four.apart, four.b.low, four.b.unseen, four.b.limit], [35, 2, 94, true, 0, [false, false, true, false], undefined]);
+  assert.equal(C.raceWords(four).title, "Optimized needs 94% less energy for the same request");
+  assert.match(C.raceWords(four).sub, /in Search ranking, every bar is one run, the two versions took turns/);
+  assert.match(C.raceLines(four, [])[0].a, /^No\. The worst run of Optimized is below the best of Naive$/);
+  assert.match(C.raceLines(turns("Optimized", [35, 36], [3, 2]), [])[0].a, /^Two runs each can't tell\. Race them again with 4 runs/);
+  const close = turns("", [35, 36, 33, 36], [34, 32, 33, 37]);
+  assert.equal(C.raceWords(close).title, "No clear winner between Naive and Optimized");
+  assert.match(C.raceLines(close, [])[0].a, /^Maybe\. Some runs of Optimized need more than some of Naive$/);
+  assert.equal(turns("", [5, -6, 5, 5], [3, 3, 3, 3]).apart, false, "a run without a sample can have used nothing");
+
   const lap = (mj, ms) => ({ j_per_request: mj / 1000, ms_mean: ms });
   const lab = (a, b, more) => C.readFile(JSON.stringify(Object.assign({ changed: ["x.go"], same_answers: true, runs: { original: a.map((x) => lap(x, 2)), patched: b.map((x) => lap(x, 3)) } }, more)));
   const good = lab([10, 11, 12], [5, 5.5, 6], { source: "mock" });
   assert.equal(good.key, "ecobpf.lab");
   assert.equal(C.raceWords(good.data).title, "The patch needs 50% less energy for the same request");
   assert.match(C.raceWords(good.data).sub, /mock/);
-  assert.match(C.raceLines(good.data, [])[0].a, /^No\. The worst run of the patch is below the best of the original$/);
+  assert.match(C.raceLines(good.data, [])[0].a, /^Three runs each can't tell/, "one of ten races ends like this by chance");
+  assert.match(C.raceLines(lab([10, 11, 12, 11], [5, 5.5, 6, 6]).data, [])[0].a, /^No\. The worst run of the patch is below the best of the original$/);
   assert.ok(C.raceLines(good.data, []).some((l) => l.q === "Slower?" && l.a.startsWith("Yes")));
   assert.match(C.raceLines(lab([10, 11, 12], [9, 10.5, 13]).data, [])[0].a, /^Maybe/);
+  assert.equal(C.raceWords(lab([10, 11, 12], [9, 10.5, 13]).data).title, "No clear winner between the original and the patch");
   assert.match(C.raceWords(lab([10, 11, 12], [20, 21, 22]).data).title, /^The original needs 48% less/, "a patch can be worse");
   assert.ok(C.raceLines(lab([10], [5], { same_answers: false, differs: "/search" }).data, []).some((l) => /\/search/.test(l.a)));
 });
@@ -435,6 +460,7 @@ test("commits", () => {
   for (const [text, why] of [["no", /no JSON/], ["null", /no result/], ["{}", /no result/], ['{"commits":[],"diffs":{}}', /older/], ['{"runs":{"original":[],"patched":[]}}', /no result/]]) assert.match(C.readFile(text).problem, why);
   assert.equal(C.opened("{"), null);
   assert.deepEqual([0.123, 5, 99.94, 120.4].map(C.mj), ["0.12", "5.0", "99.9", "120"]);
+  assert.deepEqual([0.123, 0.5, 12.3].map((x) => [C.limit(x), C.limit(x, true)].join()), ["<\u200a0.12,<\u200a0.2", "<\u200a0.50,<\u200a0.5", "<\u200a12.3,<\u200a13"], "a limit never gets smaller");
 });
 
 // --- sites.js ---

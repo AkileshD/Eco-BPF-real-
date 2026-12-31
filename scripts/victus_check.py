@@ -371,6 +371,11 @@ def cmd_serve(d):
 CLOSE = 10  # percent: with less between the two versions, the next race can have another winner
 
 
+def less(pct):
+    """How many percent less, as text. What still needs 0.3% is not "100% less"."""
+    return "%.0f" % pct if pct < 99.5 else "%.1f" % (math.floor(10 * pct) / 10)
+
+
 def cmd_race(status_json, slot, loser_kind_or_name, winner_name):
     """winner_name: the variant name that must win, or "-" for "not the redundant one"."""
     v = Verdict()
@@ -385,7 +390,7 @@ def cmd_race(status_json, slot, loser_kind_or_name, winner_name):
                                                      ("under " if p.get("at_most") else "") + "%.4g" % p.get("j_per_request", 0) if p.get("have_energy") else "-",
                                                      p.get("ms_per_request", 0)))
         v.need(p.get("have_energy") and p.get("j_per_request", 0) > 0, "%s has no energy (%s)" % (n.get("name"), p.get("note")))
-    v.note("winner %s by %.0f%%" % (c.get("winner") or "-", c.get("saving_pct", 0)))
+    v.note("winner %s by %s%%" % (c.get("winner") or "-", less(c.get("saving_pct", 0))))
     if winner_name != "-":
         want = [p["variant"].get("label") for p in phases if p.get("variant", {}).get("name") == winner_name]
     else:
@@ -628,8 +633,8 @@ def paper_races(out, v):
     if moved:
         table.append("  Running second instead of first changed what a version needs by %+.0f%% (the middle one of %d versions)." % (statistics.median(moved), len(moved)))
     if savings:
-        table.append("  The normal versions need %.0f to %.0f%% less than the energy-redundant ones, which change the time per request by %+.0f to %+.0f%%." % (
-            min(savings), max(savings), min(slower or [0]), max(slower or [0])))
+        table.append("  The normal versions need %s to %s%% less than the energy-redundant ones, which change the time per request by %+.0f to %+.0f%%." % (
+            less(min(savings)), less(max(savings)), min(slower or [0]), max(slower or [0])))
         v.note("P3 an energy-redundant version won %d of %d races" % (lost, sum(len(r) for k, r in races.items() if any(p["variant"].get("kind") == "redundant" for p in r[0]["phases"]))))
         if lost:
             v.check("P3: energy-redundant versions won %d races" % lost)

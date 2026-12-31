@@ -195,6 +195,7 @@ class CheckTest(unittest.TestCase):
             return self.f.put("s.json", json.dumps({"compare": {"running": False, "last": {
                 "slot": "search", "phases": ph, "winner": winner, "saving_pct": saving}}}))
         self.assertResult(vc.cmd_race(status("Optimized"), "search", "-", "optimized"), "PASS", "winner Optimized by 75%")
+        self.assertResult(vc.cmd_race(status("Optimized", saving=99.716), "search", "-", "optimized"), "PASS", "winner Optimized by 99.7%")
         self.assertResult(vc.cmd_race(status("Naive"), "search", "-", "optimized"), "FAIL", "winner Naive")
         self.assertResult(vc.cmd_race(status("Naive", saving=5), "search", "-", "optimized"), "CHECK", "too close to say")
         self.assertResult(vc.cmd_race(status("", energy=False), "search", "-", "optimized"), "FAIL", "has no energy")

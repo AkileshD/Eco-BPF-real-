@@ -72,6 +72,9 @@ No, and this is the largest error of the method. A cycle on a fast core costs mo
 **Then how do you know that it is right at all?**
 Four checks, each against something that we did not write. `busyloop` does 70% of its work in one function and 30% in another, and `perf` has to see the same split (V5). The sum of all functions has to be RAPL's energy (V6). `turbostat` has to read the same watts (V16). And if we say that version B needs less than version A, a race of both on the whole chip has to say the same (V9, V22).
 
+**Could version B have won a race by chance?**
+In a race with one run each, yes, or because the CPU got warmer in the meantime. So both can take turns, 4 runs each, in the order A B B A A B B A: what changes slowly then costs both the same. B wins only if each of its runs needed less than every run of A. If both needed the same, chance would do that for one of them in one of 35 races.
+
 **Why 99 times a second and not 100?**
 Many things in a computer happen every hundredth of a second. With 100 looks, the agent could always look at the same moment of them. 99 keeps it out of step.
 

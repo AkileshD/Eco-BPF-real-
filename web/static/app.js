@@ -60,7 +60,7 @@
     if (!L.ocDue(Date.now(), state.ocRetryAt)) return;
     try {
       const res = await fetch(v().ocURL + "/staff-room/status.json", { cache: "no-store" });
-      state.oc = await res.json();
+      state.oc = L.campus(await res.text());
       state.ocRetryAt = 0;
       if (state.ocPID !== state.oc.pid) { // which program is it for the agent?
         const p = (await ask("/processes?window=1m")).processes.find(function (p) { return p.pid === state.oc.pid; });

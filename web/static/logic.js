@@ -6,6 +6,12 @@
 
   // --- Numbers ---
 
+  // less is how many percent less something needs. What still needs 0.3% is not "100% less",
+  // because that would be nothing. least is for a limit: it is never rounded up.
+  function less(pct, least) {
+    return pct >= 99.5 ? Math.floor(10 * pct) / 10 : least ? Math.floor(pct) : Math.round(pct);
+  }
+
   function fmtJ(j) {
     if (!isFinite(j) || j === 0) return "0 J";
     const a = Math.abs(j);
@@ -203,6 +209,15 @@
 
   // --- On Campus's status (/staff-room/status.json), an optional extra ---
 
+  // campus reads the status. Its label "Energy-redundant (all cores)" is just "All cores" here,
+  // as in the Staff Room: what is wrong with it stands next to it.
+  function campus(text) {
+    return JSON.parse(text, function (key, value) {
+      const m = typeof value === "string" && /^Energy-redundant \((.+)\)$/.exec(value);
+      return m ? m[1].charAt(0).toUpperCase() + m[1].slice(1) : value;
+    });
+  }
+
   // After a failed question the page waits a while before the next one: a missing On Campus
   // would log an error every second.
   const OC_RETRY_MS = 10000;
@@ -238,7 +253,7 @@
     const last = oc && oc.compare && oc.compare.last, mine = versionOf(oc, fn);
     if (!last || !mine || last.slot !== mine.slot.name || !(last.saving_pct > 0) || last.winner === mine.version.label) return null;
     if (!last.phases.some(function (p) { return p.variant.name === mine.version.name; })) return null;
-    return { to: last.winner, pct: Math.round(last.saving_pct), slot: mine.slot.name };
+    return { to: last.winner, pct: less(last.saving_pct), slot: mine.slot.name };
   }
 
   // betterOf is the version to use instead of a feature's active one: the efficient version
@@ -264,8 +279,8 @@
   }
 
   const L = {
-    fmtJ, fmtWeight, fmtMs, shortName, sortRows, PAGES, parseHash, makeHash, frameKind, buildFlameTree, findPath, matches, searchFlame, callersOf,
-    trouble, OC_RETRY_MS, ocRetryAt, ocDue, swaps, versionOf, raceOf, betterOf, advise,
+    less, fmtJ, fmtWeight, fmtMs, shortName, sortRows, PAGES, parseHash, makeHash, frameKind, buildFlameTree, findPath, matches, searchFlame, callersOf,
+    trouble, campus, OC_RETRY_MS, ocRetryAt, ocDue, swaps, versionOf, raceOf, betterOf, advise,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = L;
   else root.EcoLogic = L;

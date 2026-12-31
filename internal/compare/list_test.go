@@ -67,6 +67,7 @@ func TestSummary(t *testing.T) {
 		{0.0042, 0.0050, "x: 4.20 mW before, 5.00 mW after. That is 19% more."},
 		{2, 5, "x: 2.00 W before, 5.00 W after. That is 2.5 times as much."},
 		{0.000002, 0.000001, "x: 2.00 µW before, 1.00 µW after. That is 50% less."},
+		{10, 0.0297, "x: 10.00 W before, 0.03 W after. That is 99.7% less."},
 		{100, 100.5, "x: 100.00 W before, 100.50 W after. That is about the same."},
 		{0, 3, "x: 0.00 W before, 3.00 W after."},
 	} {

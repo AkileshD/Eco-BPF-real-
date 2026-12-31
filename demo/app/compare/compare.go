@@ -1,7 +1,11 @@
 // Package compare runs the Staff Room's Compare: two variants of one hot function,
 // one after the other under the same load, and their estimated joules per request.
 //
-// For each variant: make it active, let the load settle, then measure for a fixed
+// They can take turns, too (Config.Rounds). Every other round starts with the other variant
+// (A B B A), so what drifts during the race, such as a CPU that gets warmer, favours neither.
+// Then a variant wins only if each of its runs needed less than every run of the other.
+//
+// For each run: make the variant active, let the load settle, then measure for a fixed
 // time while sampling the app's request counter. Keep the variant active until
 // EcoBPF has published an interval that ends after the run, then ask EcoBPF (read-only,
 // /api/v1/functions) for the variant function's total joules in On Campus's process
@@ -27,6 +31,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/AkileshD/Eco-BPF-real-/demo/app/variant"
@@ -72,8 +77,9 @@ const (
 // Config is one comparison.
 type Config struct {
 	Switch      variant.Switch       // the hot function's slot
-	A, B        string               // variant names, run in this order
-	Settle, Run time.Duration        // per variant; zero = the defaults
+	A, B        string               // variant names; A runs first
+	Rounds      int                  // how often each of them runs; zero = 1
+	Settle, Run time.Duration        // of each run; zero = the defaults
 	Count       func() uint64        // requests the app counted for Switch.Endpoint()
 	Busy        func() time.Duration // optional: time the app spent in the hot function, summed
 	API         EnergyAPI            // nil: no joules (the result says so)
@@ -85,13 +91,15 @@ type Config struct {
 
 // Status is what a running comparison is doing.
 type Status struct {
-	Phase   int    // 1 or 2
-	Variant string // label
-	Stage   string // "settling", "measuring", "waiting for EcoBPF"
-	Left    time.Duration
+	Phase   int           // the run, 1 to Phases
+	Phases  int           // two for each round
+	Variant string        // label
+	Stage   string        // "settling", "measuring", "waiting for EcoBPF"
+	Left    time.Duration // of this stage
+	Done    float64       // how much of the run is over, 0 to 1
 }
 
-// Phase is one variant's run.
+// Phase is one run of a variant, or all its runs together.
 type Phase struct {
 	Variant      variant.Info
 	Requests     uint64  // the app's count during the measured run
@@ -100,22 +108,25 @@ type Phase struct {
 	MsPerRequest float64 // mean time in the variant per request during the run (needs Config.Busy); 0 if unknown
 
 	HaveEnergy     bool       // EcoBPF answered for this run
-	Window         api.Window // the intervals EcoBPF summed
+	Window         api.Window // the intervals EcoBPF summed (of a single run)
 	EnergyJ        float64    // the variant function's total joules in the window (estimate)
 	WindowRequests float64    // the app's count inside the window (interpolated)
-	JPerRequest    float64    // EnergyJ / WindowRequests; 0 when either is 0
+	JPerRequest    float64    // EnergyJ / WindowRequests; 0 if there is no result
 	AtMost         bool       // no sample hit the variant: JPerRequest is the most it can have used
-	Note           string
+	Note           string     // what is missing
+
+	Runs   []Phase // the single runs, in order; empty in a single run
+	unseen float64 // the most joules that a variant can use without a single sample
 }
 
 // Result is a finished comparison.
 type Result struct {
 	Slot, SlotLabel   string
 	Started, Finished time.Time
-	Phases            [2]Phase
-	Winner            string  // label of the variant with fewer joules per request; "" if none
-	Saving            float64 // percent fewer joules per request than the other; the least if the winner has AtMost
-	Note              string  // why there is no winner
+	Phases            [2]Phase // A's and B's runs
+	Winner            string   // label of the variant with fewer joules per request; "" if none
+	Saving            float64  // percent fewer joules per request than the other; the least if the winner has AtMost
+	Note              string   // why there is no winner
 }
 
 // Run runs both variants and puts the slot back to the variant that was active
@@ -137,6 +148,7 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 			return Result{}, fmt.Errorf("compare: %s has no variant %q", cfg.Switch.Name(), n)
 		}
 	}
+	cfg.Rounds = max(cfg.Rounds, 1)
 	if cfg.Settle <= 0 {
 		cfg.Settle = DefaultSettle
 	}
@@ -153,13 +165,21 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 	defer cfg.Switch.Set(before)
 
 	res := Result{Slot: cfg.Switch.Name(), SlotLabel: cfg.Switch.Label(), Started: cfg.Clock.Now()}
-	for i, name := range []string{cfg.A, cfg.B} {
-		p, err := runPhase(ctx, cfg, i+1, name)
-		if err != nil {
-			return res, err
+	names, runs := [2]string{cfg.A, cfg.B}, [2][]Phase{}
+	for round := range cfg.Rounds {
+		order := [2]int{0, 1}
+		if round%2 == 1 {
+			order = [2]int{1, 0}
 		}
-		res.Phases[i] = p
+		for i, side := range order {
+			p, err := runPhase(ctx, cfg, 2*round+i+1, names[side])
+			if err != nil {
+				return res, err
+			}
+			runs[side] = append(runs[side], p)
+		}
 	}
+	res.Phases = [2]Phase{together(runs[0]), together(runs[1])}
 	res.Finished = cfg.Clock.Now()
 	pickWinner(&res)
 	return res, nil
@@ -208,7 +228,8 @@ func runPhase(ctx context.Context, cfg Config, num int, name string) (Phase, err
 	sample := func() { series = append(series, point{clock.Now(), cfg.Count(), busy()}) }
 	report := func(stage string, left time.Duration) {
 		if cfg.Progress != nil {
-			cfg.Progress(Status{Phase: num, Variant: p.Variant.Label, Stage: stage, Left: max(left, 0)})
+			done := float64(clock.Now().Sub(series[0].t)) / float64(cfg.Settle+cfg.Run)
+			cfg.Progress(Status{Phase: num, Phases: 2 * cfg.Rounds, Variant: p.Variant.Label, Stage: stage, Left: max(left, 0), Done: min(done, 1)})
 		}
 	}
 	// waitUntil sleeps in steps, sampling the counter after each one.
@@ -303,14 +324,53 @@ func runPhase(ctx context.Context, cfg Config, num int, name string) (Phase, err
 		p.addNote(fmt.Sprintf("EcoBPF saw nothing of On Campus (pid %d) during the run.", cfg.PID))
 	case p.WindowRequests <= 0:
 		p.addNote("No requests inside EcoBPF's window.")
-	case p.EnergyJ == 0:
-		p.AtMost = true
-		p.JPerRequest = resp.Window.Margin(0, chance.Basis{}) / p.WindowRequests
-		p.addNote(fmt.Sprintf("No sample hit %s, so it needs very little.", p.Variant.Short()))
 	default:
-		p.JPerRequest = p.EnergyJ / p.WindowRequests
+		p.unseen = resp.Window.Margin(0, chance.Basis{})
+		p.perRequest()
+		if p.JPerRequest == 0 { // an agent from before the sample count
+			p.addNote(fmt.Sprintf("No sample hit %s, and this EcoBPF is too old to say how much that can hide.", p.Variant.Short()))
+		}
 	}
 	return p, nil
+}
+
+// perRequest divides the joules by the requests.
+func (p *Phase) perRequest() {
+	p.AtMost = p.EnergyJ == 0
+	if p.AtMost {
+		p.JPerRequest = p.unseen / p.WindowRequests
+	} else {
+		p.JPerRequest = p.EnergyJ / p.WindowRequests
+	}
+}
+
+// together adds up the runs of one variant. If one of them has no joules, the sum has none.
+func together(runs []Phase) Phase {
+	sum := Phase{Variant: runs[0].Variant, HaveEnergy: true, Runs: runs}
+	complete, busy := true, 0.0
+	for _, r := range runs {
+		sum.Requests += r.Requests
+		sum.Seconds += r.Seconds
+		busy += r.MsPerRequest * float64(r.Requests)
+		sum.HaveEnergy = sum.HaveEnergy && r.HaveEnergy
+		sum.EnergyJ += r.EnergyJ
+		sum.WindowRequests += r.WindowRequests
+		sum.unseen = max(sum.unseen, r.unseen)
+		complete = complete && r.JPerRequest > 0
+		if !strings.Contains(sum.Note, r.Note) {
+			sum.addNote(r.Note)
+		}
+	}
+	if sum.Seconds > 0 {
+		sum.ReqPerSec = float64(sum.Requests) / sum.Seconds
+	}
+	if sum.Requests > 0 {
+		sum.MsPerRequest = busy / float64(sum.Requests)
+	}
+	if complete {
+		sum.perRequest()
+	}
+	return sum
 }
 
 func (p *Phase) addNote(n string) {
@@ -339,6 +399,23 @@ func pickWinner(res *Result) {
 		res.Note = "No winner: too few samples hit these versions. More requests per second show the difference."
 		return
 	}
+	if !apart(win.Runs, lose.Runs) {
+		res.Note = "No winner: the runs of the two versions overlap, so the difference can be chance."
+		return
+	}
 	res.Winner = win.Variant.Label
 	res.Saving = 100 * (1 - win.JPerRequest/lose.JPerRequest)
+}
+
+// apart says that each of the low runs needed less than every one of the high ones. A run
+// without a sample of its variant can have used less than its JPerRequest, but not more.
+func apart(low, high []Phase) bool {
+	for _, l := range low {
+		for _, h := range high {
+			if h.AtMost || l.JPerRequest >= h.JPerRequest {
+				return false
+			}
+		}
+	}
+	return true
 }

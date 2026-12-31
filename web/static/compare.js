@@ -4,11 +4,16 @@
 (function (root) {
   "use strict";
   const node = typeof module !== "undefined" && module.exports;
-  const F = root.EcoFlow || require("./flow.js"), W = root.EcoWords || require("./words.js");
+  const F = root.EcoFlow || require("./flow.js"), W = root.EcoWords || require("./words.js"), L = root.EcoLogic || require("./logic.js");
 
   // mj writes millijoules: three digits are enough.
   function mj(x) {
     return x >= 99.95 ? x.toFixed(0) : x >= 0.995 ? x.toFixed(1) : x.toFixed(2);
+  }
+
+  // limit writes the most that something can have used, shorter over a narrow bar.
+  function limit(x, narrow) {
+    return "<\u200a" + (!narrow ? mj(x) : x < 9.95 ? (Math.ceil(10 * x) / 10).toFixed(1) : Math.ceil(x));
   }
 
   const middle = function (list) {
@@ -66,6 +71,11 @@
     return { name: name, runs: runs, mid: middle(runs), low: Math.min.apply(null, runs), high: Math.max.apply(null, runs), ms: ms, about: about || "" };
   }
 
+  // ENOUGH runs of each version can show that a difference is no accident. All runs of one
+  // version lie below all of the other by chance in one of 3 races with 2 runs each, of 10 with
+  // 3, and of 35 with 4 (internal/lab has the same rule).
+  const ENOUGH = 4;
+
   // finished puts the more expensive version first and says how much less the other one needs.
   function finished(r) {
     if (r.b.mid > r.a.mid) {
@@ -73,36 +83,52 @@
       r.a = r.b;
       r.b = a;
     }
-    const pct = r.a.mid > 0 ? 100 * (1 - r.b.mid / r.a.mid) : 0;
-    r.pct = r.b.limit ? Math.floor(pct) : Math.round(pct);
+    r.pct = L.less(r.a.mid > 0 ? 100 * (1 - r.b.mid / r.a.mid) : 0, r.b.limit);
     r.apart = r.b.high < r.a.low;
     return r;
   }
 
-  // campusRace is the last race of On Campus, one run for each version. null without one. A
-  // version that no sample hit has a limit, the most that it can have used.
+  // campusRace is the last race of On Campus. null without one, or if too few samples hit the
+  // two versions. What no sample hit has a limit, the most that it can have used: a whole
+  // version, or only one of its runs.
   function campusRace(oc) {
     const last = oc && oc.compare && oc.compare.last;
-    if (!last || !last.winner || last.phases.length !== 2 || !last.phases.every(function (p) { return p.have_energy && p.j_per_request > 0; })) return null;
-    const s = last.phases.map(function (p) { const x = side(p.variant.label, [1000 * p.j_per_request], p.ms_per_request, p.variant.about); x.func = [p.variant.func].concat(p.variant.helpers || []); x.limit = p.at_most; return x; });
-    return finished({ a: s[0], b: s[1], what: last.slot_label, when: Date.parse(last.finished), requests: last.phases[0].requests + last.phases[1].requests, from: "On Campus" });
+    if (!last || last.phases.length !== 2 || !last.phases.every(function (p) { return p.have_energy && p.j_per_request > 0; })) return null;
+    if (!last.winner && last.phases.some(function (p) { return p.at_most; })) return null;
+    const s = last.phases.map(function (p) {
+      const runs = p.runs || [p]; // On Campus had only one run before 2026-12-31
+      const x = side(p.variant.label, runs.map(function (r) { return 1000 * r.j_per_request; }), p.ms_per_request, p.variant.about);
+      x.mid = 1000 * p.j_per_request; // all runs together, as the Staff Room says it
+      x.unseen = runs.map(function (r) { return !!r.at_most; });
+      if (x.unseen.includes(true)) x.low = 0;
+      x.limit = p.at_most;
+      x.func = [p.variant.func].concat(p.variant.helpers || []);
+      return x;
+    });
+    return finished({ a: s[0], b: s[1], what: last.slot_label, when: Date.parse(last.finished), from: "On Campus" });
   }
 
   const inside = function (name) { return name.replace(/^The /, "the "); }; // a name in the middle of a sentence
 
   function raceWords(r) {
     if (!r) return { title: "Which version needs less energy?", sub: "A race sends two versions the same requests and compares their energy." };
-    if (r.pct < 1) return { title: r.a.name + " and " + inside(r.b.name) + " need the same energy", sub: "Millijoules per request, " + (r.what || r.from) + "." };
-    const runs = r.a.runs.length;
-    return { title: r.b.name + " needs " + (r.b.limit ? "at least " : "") + r.pct + "% less energy for the same request",
+    const runs = r.a.runs.length, both = " " + inside(r.a.name) + " and " + inside(r.b.name);
+    return { title: runs > 1 && !r.apart ? "No clear winner between" + both : r.pct < 1 ? r.a.name + " and " + inside(r.b.name) + " need the same energy" : r.b.name + " needs " + (r.b.limit ? "at least " : "") + r.pct + "% less energy for the same request",
       sub: "Millijoules per request" + (r.what ? " in " + r.what : "") + ", " + (runs > 1 ? "every bar is one run, the two versions took turns" : "one run for each version") + (r.when ? ", " + W.at(r.when, Date.now()) : "") + "." + (r.mock ? " The watts were made up (mock)." : "") };
+  }
+
+  // chance says whether the gap between two versions can be an accident.
+  function chance(r) {
+    const n = r.a.runs.length, a = inside(r.a.name), b = inside(r.b.name);
+    if (!r.apart && n > 1) return "Maybe. Some runs of " + b + " need more than some of " + a;
+    if (n < ENOUGH) return W.number(n) + (n === 1 ? " run" : " runs") + " each can't tell. Race them again with " + ENOUGH + " runs each: if the gap stays, it is real";
+    return "No. The worst run of " + b + " is below the best of " + a;
   }
 
   // raceLines answers the questions that a race leaves open. functions are the watts now.
   function raceLines(r, functions) {
-    const out = [], runs = r.a.runs.length, a = inside(r.a.name), b = inside(r.b.name);
-    out.push({ q: "Is it chance?", a: runs < 3 ? "One run each can't tell. Race them again: if the gap stays, it is real" : r.apart ? "No. The worst run of " + b + " is below the best of " + a : "Maybe. Some runs of " + b + " need more than some of " + a });
-    if (r.b.limit) out.push({ q: "How little?", a: "No sample hit " + b + " in the whole race. Its bar is the most that it can have used" });
+    const out = [{ q: "Is it chance?", a: chance(r) }];
+    if (r.b.limit) out.push({ q: "How little?", a: "No sample hit " + inside(r.b.name) + " in the whole race. " + (r.b.runs.length > 1 ? "Each bar is" : "Its bar is") + " the most that it can have used" });
     if (r.b.about) out.push({ q: "What is different?", a: r.b.about });
     if (r.same === false) out.push({ q: "Same answers?", a: "No: " + (r.differs || "a page differs") + ". Then the energy can't be compared" });
     if (r.a.ms > 0 && r.b.ms > 0) out.push({ q: "Slower?", a: (r.b.ms <= 1.05 * r.a.ms ? "No: " : "Yes: ") + time(r.b.ms) + " instead of " + time(r.a.ms) + " for each request" });
@@ -153,7 +179,7 @@
       runs = Math.max(runs, values.length);
       Object.assign(out, { mid: middle(values), low: Math.min.apply(null, values), high: Math.max.apply(null, values) });
       const old = c.before ? 1000 * middle(c.before) : 0;
-      if (old > 0 && (c.what === "MORE" || c.what === "less")) out.change = (out.mid > old ? "+" : "−") + Math.abs(Math.round(100 * (out.mid / old - 1))) + "%";
+      if (old > 0 && (c.what === "MORE" || c.what === "less")) out.change = out.mid > old ? "+" + Math.round(100 * (out.mid / old - 1)) + "%" : "−" + L.less(100 * (1 - out.mid / old)) + "%";
       if (c.what === "MORE" && before === null) before = old;
       if (before !== null && out.mid <= 1.05 * before) before = null; // it was taken back
       out.grey = before === null ? out.mid : Math.min(out.mid, before);
@@ -174,7 +200,7 @@
       sub: (f ? "The energy goes into " + W.fn(f.function) + (f.caller ? ", called by " + W.fn(f.caller) : "") + ". " : "") + (log.still ? "Every version since then still pays for it." : "A later commit took it back.") + mock };
   }
 
-  const C = { mj, middle, ranges, lastTime, timesWords, campusRace, raceWords, raceLines, readFile, opened, commitWords };
+  const C = { mj, limit, middle, ranges, lastTime, timesWords, campusRace, raceWords, raceLines, readFile, opened, commitWords };
   if (node) module.exports = C;
   else root.EcoCompare = C;
 })(typeof window !== "undefined" ? window : globalThis);

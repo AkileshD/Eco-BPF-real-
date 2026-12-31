@@ -419,7 +419,7 @@ func TestReseedGate(t *testing.T) {
 	for path, in := range map[string]any{
 		"knobs":    knobs{Cost: 9, Limit: 3, Scope: "course"},
 		"reseed":   map[string]int{"students": 500},
-		"race":     raceIn{Slot: "search", A: "naive", B: "optimized", Run: 5},
+		"race":     raceIn{Slot: "search", A: "naive", B: "optimized", Rounds: 1, Run: 5},
 		"traffic":  trafficIn{Action: "start", Users: 2, Mix: map[string]int{"search": 1}},
 		"scenario": map[string]string{"name": "quiet"},
 	} {
@@ -573,8 +573,8 @@ func TestStaffRoomRace(t *testing.T) {
 	srv.staff.mu.Unlock()
 
 	srv.reg.Search.Set("cached")
-	code, msg := c.postJSON("/staff-room/api/race", raceIn{Slot: "search", A: "naive", B: "optimized", Settle: 0, Run: 1})
-	if code != 200 || !strings.HasPrefix(msg, "Race started") {
+	code, msg := c.postJSON("/staff-room/api/race", raceIn{Slot: "search", A: "naive", B: "optimized", Rounds: 2, Settle: 0, Run: 1})
+	if code != 200 || msg != "Race started. It takes about 12 seconds." {
 		t.Fatalf("race: %d %q", code, msg)
 	}
 	// Swaps and new long tasks wait for it.
@@ -604,29 +604,36 @@ func TestStaffRoomRace(t *testing.T) {
 	if srv.reg.Search.Active().Name != "cached" {
 		t.Errorf("race left %s active", srv.reg.Search.Active().Name)
 	}
-	for i, p := range res.Phases {
-		if p.Requests == 0 || !p.HaveEnergy || p.JPerRequest <= 0 || p.MsPerRequest <= 0 {
-			t.Errorf("phase %d: %+v", i, p)
+	// Each run asks EcoBPF once, in the order naive, optimized, optimized, naive (the state's
+	// live gauge asks too, always for liveWindow).
+	eco.mu.Lock()
+	var raceBills []map[string]float64
+	for k, q := range eco.queries {
+		if q.Window != liveWindow {
+			raceBills = append(raceBills, eco.billed[k])
 		}
-		// J/request is the fake's energy over the window ÷ the app's searches in it.
-		// Each phase asks EcoBPF once, so race query i is phase i (the state's live
-		// gauge asks too, always for liveWindow).
-		eco.mu.Lock()
-		var raceBills []map[string]float64
-		for k, q := range eco.queries {
-			if q.Window != liveWindow {
-				raceBills = append(raceBills, eco.billed[k])
+	}
+	eco.mu.Unlock()
+	if len(raceBills) != 4 {
+		t.Fatalf("the race asked EcoBPF %d times, want 4", len(raceBills))
+	}
+	for i, asked := range [][]int{{0, 3}, {1, 2}} {
+		if p := res.Phases[i]; len(p.Runs) != 2 || !p.HaveEnergy || p.JPerRequest != p.EnergyJ/p.WindowRequests || p.EnergyJ != p.Runs[0].EnergyJ+p.Runs[1].EnergyJ {
+			t.Fatalf("%s, both runs: %+v", p.Variant.Name, p)
+		}
+		for k, p := range res.Phases[i].Runs {
+			if p.Requests == 0 || !p.HaveEnergy || p.JPerRequest <= 0 || p.MsPerRequest <= 0 {
+				t.Errorf("run %d of %s: %+v", k+1, p.Variant.Name, p)
 			}
-		}
-		billed := raceBills[i][p.Variant.Func]
-		eco.mu.Unlock()
-		if p.EnergyJ != billed || p.JPerRequest != p.EnergyJ/p.WindowRequests {
-			t.Errorf("%s: %v J over %v searches = %v J/request, fake billed %v J", p.Variant.Name, p.EnergyJ, p.WindowRequests, p.JPerRequest, billed)
-		}
-		// The fake counts searches every 2 ms, the race every 100 ms, so the price comes
-		// back close to, not exactly, the fake's.
-		if price := fakePrice[p.Variant.Name]; p.JPerRequest < price/1.5 || p.JPerRequest > price*1.5 {
-			t.Errorf("%s: %v J/request, fake price %v", p.Variant.Name, p.JPerRequest, price)
+			// J/request is the fake's energy over the window ÷ the app's searches in it.
+			if billed := raceBills[asked[k]][p.Variant.Func]; p.EnergyJ != billed || p.JPerRequest != p.EnergyJ/p.WindowRequests {
+				t.Errorf("%s: %v J over %v searches = %v J/request, fake billed %v J", p.Variant.Name, p.EnergyJ, p.WindowRequests, p.JPerRequest, billed)
+			}
+			// The fake counts searches every 2 ms, the race every 100 ms, so the price comes
+			// back close to, not exactly, the fake's.
+			if price := fakePrice[p.Variant.Name]; p.JPerRequest < price/1.5 || p.JPerRequest > price*1.5 {
+				t.Errorf("%s: %v J/request, fake price %v", p.Variant.Name, p.JPerRequest, price)
+			}
 		}
 	}
 	if res.Winner != "Optimized" {
@@ -640,8 +647,8 @@ func TestStaffRoomRace(t *testing.T) {
 
 	// The state (and the public status) show the result and the race's own swaps.
 	st := c.state()
-	if l := st.Compare.Last; l == nil || l.Winner != "Optimized" || len(l.Phases) != 2 || l.Phases[0].Variant.Name != "naive" ||
-		l.Phases[1].JPerRequest <= 0 || l.Phases[1].MSPerReq <= 0 || st.Compare.Running || st.Busy != "" {
+	if l := st.Compare.Last; l == nil || l.Winner != "Optimized" || len(l.Phases) != 2 || l.Phases[0].Variant.Name != "naive" || len(l.Phases[1].Runs) != 2 ||
+		l.Phases[1].JPerRequest <= 0 || l.Phases[1].MSPerReq <= 0 || l.Phases[1].Runs[1].JPerRequest <= 0 || st.Compare.Running || st.Busy != "" {
 		t.Errorf("state race: %+v", st.Compare)
 	}
 	byRace := 0
@@ -650,7 +657,7 @@ func TestStaffRoomRace(t *testing.T) {
 			byRace++
 		}
 	}
-	if byRace != 3 { // cached → naive → optimized → cached
+	if byRace != 4 { // cached → naive → optimized (twice) → naive → cached
 		t.Errorf("race swaps: %+v", st.Swaps)
 	}
 
@@ -659,12 +666,13 @@ func TestStaffRoomRace(t *testing.T) {
 	srv.staff.traffic.Mix.Search = 0
 	srv.staff.traffic.Mix.Report = 1
 	srv.staff.mu.Unlock()
-	if code, msg := c.postJSON("/staff-room/api/race", raceIn{Slot: "search", A: "naive", B: "cached", Run: 1}); code != http.StatusConflict || !strings.Contains(msg, "sends no search") {
+	if code, msg := c.postJSON("/staff-room/api/race", raceIn{Slot: "search", A: "naive", B: "cached", Rounds: 1, Run: 1}); code != http.StatusConflict || !strings.Contains(msg, "sends no search") {
 		t.Errorf("no searches: %d %q", code, msg)
 	}
-	for _, in := range []raceIn{{Slot: "nope", A: "a", B: "b", Run: 5}, {Slot: "search", A: "naive", B: "naive", Run: 5},
-		{Slot: "search", A: "naive", B: "nope", Run: 5}, {Slot: "search", A: "naive", B: "cached", Settle: 31, Run: 5},
-		{Slot: "search", A: "naive", B: "cached", Settle: 1, Run: 0}} {
+	for _, in := range []raceIn{{Slot: "nope", A: "a", B: "b", Rounds: 1, Run: 5}, {Slot: "search", A: "naive", B: "naive", Rounds: 1, Run: 5},
+		{Slot: "search", A: "naive", B: "nope", Rounds: 1, Run: 5}, {Slot: "search", A: "naive", B: "cached", Rounds: 1, Settle: 31, Run: 5},
+		{Slot: "search", A: "naive", B: "cached", Rounds: 1, Settle: 1, Run: 0}, {Slot: "search", A: "naive", B: "cached", Rounds: 5, Run: 5},
+		{Slot: "search", A: "naive", B: "cached", Rounds: 0, Run: 5}} {
 		if code, _ := c.postJSON("/staff-room/api/race", in); code != http.StatusBadRequest {
 			t.Errorf("%+v: %d", in, code)
 		}
@@ -686,7 +694,7 @@ func TestStaffRoomEcoBPFDown(t *testing.T) {
 	srv.staff.mu.Lock()
 	srv.staff.traffic.Mix = load.Mix{Report: 1}
 	srv.staff.mu.Unlock()
-	if code, msg := c.postJSON("/staff-room/api/race", raceIn{Slot: "report", A: "rowbyrow", B: "batched", Run: 1}); code != 200 {
+	if code, msg := c.postJSON("/staff-room/api/race", raceIn{Slot: "report", A: "rowbyrow", B: "batched", Rounds: 1, Run: 1}); code != 200 {
 		t.Fatalf("race: %d %q", code, msg)
 	}
 	waitFor(t, "the race", func() bool { return c.state().Compare.Last != nil })
@@ -704,7 +712,9 @@ func TestStaffRoomCancelRace(t *testing.T) {
 	if _, msg := c.postJSON("/staff-room/api/race/cancel", nil); msg != "No race is running." {
 		t.Errorf("cancel with nothing running: %q", msg)
 	}
-	c.postJSON("/staff-room/api/race", raceIn{Slot: "search", A: "naive", B: "optimized", Settle: 5, Run: 20})
+	if _, msg := c.postJSON("/staff-room/api/race", raceIn{Slot: "search", A: "naive", B: "optimized", Rounds: 4, Settle: 5, Run: 20}); msg != "Race started. It takes about 4 minutes." {
+		t.Errorf("start: %q", msg)
+	}
 	if _, msg := c.postJSON("/staff-room/api/race/cancel", nil); msg != "Race stopped." {
 		t.Errorf("cancel: %q", msg)
 	}

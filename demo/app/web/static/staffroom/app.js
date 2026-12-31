@@ -106,6 +106,7 @@ function Race({ st, act }) {
   const [name, setName] = useState((slots.find(function (s) { return s.name === "search"; }) || slots[0]).name);
   const [a, setA] = useState("");
   const [b, setB] = useState("");
+  const [rounds, setRounds] = useState(1);
   const [run, setRun] = useState(L.run);
   const [settle, setSettle] = useState(L.settle);
   const slot = slots.find(function (s) { return s.name === name; });
@@ -116,20 +117,20 @@ function Race({ st, act }) {
   const seconds = function (list, now) { return Array.from(new Set(list.concat(now))).sort(function (x, y) { return x - y; }).map(function (s) { return [String(s), SR.count(s, "second")]; }); };
 
   if (c.running) {
-    const p = SR.progress(c, settle, run);
-    return html`<div class="ctl"><b>Race</b><div><p>${SR.rivals(c.pair, slots)}</p><div class="track" role="img" aria-label=${"Round 1 " + Math.round(100 * p.a) + "%, round 2 " + Math.round(100 * p.b) + "%"}><i><i style=${"width:" + 100 * p.a + "%"}></i></i><i><i style=${"width:" + 100 * p.b + "%"}></i></i></div></div>
+    return html`<div class="ctl"><b>Race</b><div><p>${SR.rivals(c.pair, slots)}</p><div class="track" role="img" aria-label=${"Run " + c.phase + " of " + c.phases + ", " + Math.round(100 * c.done) + "% done"}>${SR.progress(c).map(function (p) { return html`<i><i style=${"width:" + 100 * p + "%"}></i></i>`; })}</div></div>
       <button class="do quiet" onClick=${function () { act("race/cancel", {}); }}>Stop the race</button></div>`;
   }
   const last = c.last, of = last && slots.find(function (s) { return s.name === last.slot; });
+  const turns = [["1", "once"], ["2", "twice"], ["4", "4 times"]].filter(function (o) { return +o[0] <= L.rounds_max; });
   return html`<div class="ctl"><b>Race</b><div>
       <p><${Pick} label="Feature" value=${name} set=${function (x) { setName(x); setA(""); setB(""); }} options=${slots.map(function (s) { return [s.name, s.label]; })} />:${" "}
         <${Pick} label="First version" value=${va} set=${setA} options=${words(slot.variants)} /> against <${Pick} label="Second version" value=${vb} set=${setB} options=${words(others)} />,${" "}
-        <${Pick} label="Length of a run" value=${String(run)} set=${function (x) { setRun(+x); }} options=${seconds([10, 20, 60], L.run)} /> each, after <${Pick} label="Time to warm up" value=${String(settle)} set=${function (x) { setSettle(+x); }} options=${seconds([0, 2, 5, 10, 30].filter(function (s) { return s <= L.settle_max; }), L.settle)} /> to warm up</p>
+        <${Pick} label="How often each version runs" value=${String(rounds)} set=${function (x) { setRounds(+x); }} options=${turns} /> for <${Pick} label="Length of a run" value=${String(run)} set=${function (x) { setRun(+x); }} options=${seconds([10, 20, 60], L.run)} /> each, after <${Pick} label="Time to warm up" value=${String(settle)} set=${function (x) { setSettle(+x); }} options=${seconds([0, 2, 5, 10, 30].filter(function (s) { return s <= L.settle_max; }), L.settle)} /> to warm up. That takes about ${SR.lasts(rounds, settle, run)}.</p>
       ${st.traffic.mix[slot.endpoint] === 0 ? html`<p class="dim">The traffic sends no ${SR.nouns(slot.endpoint)} now, so there would be nothing to compare. Pick a scenario that does.</p>` : null}
       ${c.error ? html`<p>${SR.broken(c.error)}</p>` : last ? html`<p class="dim">Last time, at ${new Date(last.finished).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}: ${SR.verdict(last, of ? of.endpoint : "")}${" "}
-        ${last.winner && st.energy.url ? html`<a href=${st.energy.url.replace(/\/+$/, "") + "/#compare;kind=versions"} target="_blank" rel="noopener">Show it in EcoBPF</a>` : null}</p>` : null}
+        ${last.phases.every(function (p) { return p.j_per_request > 0; }) && st.energy.url ? html`<a href=${st.energy.url.replace(/\/+$/, "") + "/#compare;kind=versions"} target="_blank" rel="noopener">Show it in EcoBPF</a>` : null}</p>` : null}
     </div>
-    <button class="do" disabled=${st.busy !== ""} onClick=${function () { act("race", { slot: name, a: va, b: vb, settle: settle, run: run }); }}>Start the race</button></div>`;
+    <button class="do" disabled=${st.busy !== ""} onClick=${function () { act("race", { slot: name, a: va, b: vb, rounds: rounds, settle: settle, run: run }); }}>Start the race</button></div>`;
 }
 
 // TrafficLine is the short form of the page Traffic.

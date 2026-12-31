@@ -94,10 +94,14 @@
     return good.concat(plain).find(function (v) { return (a.about || "").startsWith(v.label + ","); }) || good[0] || plain[0] || null;
   }
 
+  // less is how many percent less a version needs, as in the dashboard: 99.7% is not "100% less",
+  // because that would be nothing. least is for a limit: it is never rounded up.
+  function less(pct, least) { return pct >= 99.5 ? Math.floor(10 * pct) / 10 : least ? Math.floor(pct) : Math.round(pct); }
+
   // raced is what the last race says about the active version of a feature: {to, pct}, or null.
   function raced(last, slot) {
     if (!last || last.slot !== slot.name || !(last.saving_pct > 0) || last.winner === slot.active.label) return null;
-    return last.phases.some(function (p) { return p.variant.name === slot.active.name; }) ? { to: version(last.winner), pct: Math.round(last.saving_pct) } : null;
+    return last.phases.some(function (p) { return p.variant.name === slot.active.name; }) ? { to: version(last.winner), pct: less(last.saving_pct) } : null;
   }
 
   // headline is about the feature that uses the most energy and could use less. hot is its name.
@@ -128,13 +132,15 @@
 
   // --- Races ---
 
-  // progress is how far a race is, 0 to 1 for each version. A run has settle seconds to warm
-  // up and then run seconds that count.
-  function progress(c, settle, run) {
-    if (!c || !c.running || !c.phase) return { a: 0, b: 0 };
-    const total = settle + run || 1, left = c.stage === "settling" ? run + c.left_s : c.stage === "waiting for EcoBPF" ? 0 : c.left_s;
-    const p = Math.min(1, Math.max(0, (total - left) / total));
-    return c.phase === 1 ? { a: p, b: 0 } : { a: 1, b: p };
+  // progress is how far a race is: 0 to 1 for each of its runs.
+  function progress(c) {
+    return Array.from({ length: c.phases || 2 }, function (_, i) { return i + 1 < c.phase ? 1 : i + 1 === c.phase ? c.done : 0; });
+  }
+
+  // lasts is about how long a race takes. After each run it waits for EcoBPF's next interval.
+  function lasts(rounds, settle, run) {
+    const s = 2 * rounds * (settle + run + 2);
+    return s < 100 ? s + " seconds" : Math.round(s / 60) + " minutes";
   }
 
   // racing says what a race does at the moment.
@@ -142,7 +148,7 @@
     const name = version(c.variant), left = c.left_s > 0 ? ", " + count(Math.ceil(c.left_s), "second") + " left" : "", all = "Versions switch by themselves until the race ends.";
     if (!c.phase) return { title: "The race starts", sub: all };
     const now = c.stage === "settling" ? " warms up" + left : c.stage === "waiting for EcoBPF" ? " is done, waiting for EcoBPF" : " runs" + left;
-    return { title: name + now, sub: "Round " + c.phase + " of 2. " + all };
+    return { title: name + now, sub: "Run " + c.phase + " of " + c.phases + ". " + all };
   }
 
   // rivals reads the pair of a race, "slot:a:b": "Search ranking: Naive against Optimized".
@@ -162,12 +168,13 @@
     if (!last.winner || ph.length !== 2) return ph.some(function (p) { return p.j_per_request > 0; }) ? last.note : "No result: EcoBPF saw none of these functions at work.";
     const win = ph[0].variant.label === last.winner ? ph[0] : ph[1], lose = win === ph[0] ? ph[1] : ph[0];
     const cheap = win.at_most; // too cheap to be seen at all, so there is only a limit for it
-    let s = version(win.variant.label) + " needed " + (cheap ? "at least " + Math.floor(last.saving_pct) : Math.round(last.saving_pct)) + "% less energy per " + n + " than " + version(lose.variant.label) + ": " + (cheap ? "less than " : "") + joules(win.j_per_request) + " instead of " + joules(lose.j_per_request);
+    let s = version(win.variant.label) + " needed " + (cheap ? "at least " : "") + less(last.saving_pct, cheap) + "% less energy per " + n + " than " + version(lose.variant.label) + ": " + (cheap ? "less than " : "") + joules(win.j_per_request) + " instead of " + joules(lose.j_per_request);
     if (win.ms_per_request > 0 && lose.ms_per_request > 0) {
       s += win.ms_per_request < lose.ms_per_request ? ". It also answered faster" : ". But it answered slower";
       s += ", in " + millis(win.ms_per_request) + " instead of " + millis(lose.ms_per_request) + " milliseconds";
     }
-    return s + ".";
+    const runs = win.runs.length; // with more than one there is a winner only if this is true
+    return s + "." + (runs > 1 ? " Each of its " + runs + " runs needed less than every run of " + version(lose.variant.label) + "." : "");
   }
 
   // --- Traffic ---
@@ -188,7 +195,7 @@
     return { title: (sc ? sc.label : "Your own mix") + " sends " + int(t.req_per_s) + " requests a second", sub: (sc ? sc.about : "Set by hand.") + " " + count(t.users, "visitor") + " at the same time, " + (t.errors ? count(t.errors, "error") : "no errors") + " so far." };
   }
 
-  const SR = { noun, nouns, rates, watts, millis, rate, joules, int, count, version, shortFunc, eco, whole, seen, better, raced, headline, lane, highest, progress, racing, rivals, broken, verdict, mixShare, traffic };
+  const SR = { noun, nouns, rates, watts, millis, rate, joules, int, count, version, shortFunc, eco, whole, seen, better, less, raced, headline, lane, highest, progress, lasts, racing, rivals, broken, verdict, mixShare, traffic };
   if (typeof module !== "undefined" && module.exports) module.exports = SR;
   else root.SR = SR;
 })(this);

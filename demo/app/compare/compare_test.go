@@ -1,6 +1,7 @@
 package compare
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"math"
@@ -48,8 +49,12 @@ type world struct {
 	busy         time.Duration
 	perSecond    map[int64]map[string]float64 // interval end (unix s) → function → joules
 	unseen       bool                         // the agent sees nothing of On Campus
+	old          bool                         // the agent doesn't tell the number of samples
+	warmer       float64                      // how much more each request needs with every second, 0.001 = 0.1%
 	healthErr    error
 	funcsErr     error
+	asked        int           // how often the agent was asked for functions
+	failAt       int           // the agent does not answer that question, counted from 1
 	lag          time.Duration // the agent publishes an interval this long after it ends
 	statuses     []Status
 }
@@ -88,7 +93,7 @@ func (w *world) Sleep(ctx context.Context, d time.Duration) error {
 		if w.perSecond[sec] == nil {
 			w.perSecond[sec] = map[string]float64{}
 		}
-		j := n * w.joulesPerReq[active.Name]
+		j := n * w.joulesPerReq[active.Name] * (1 + w.warmer*w.now.Sub(time.Unix(1_000_000, 0)).Seconds())
 		if len(active.Helpers) > 0 {
 			w.perSecond[sec][active.Helpers[0]] += j / 2
 			j /= 2
@@ -119,8 +124,8 @@ func (w *world) Health(ctx context.Context) (api.HealthResponse, error) {
 
 // Functions applies the agent's midpoint window rule to whole-second intervals.
 func (w *world) Functions(ctx context.Context, q api.Query) (api.FunctionsResponse, error) {
-	if w.funcsErr != nil {
-		return api.FunctionsResponse{}, w.funcsErr
+	if w.asked++; w.funcsErr != nil || w.asked == w.failAt {
+		return api.FunctionsResponse{}, cmp.Or(w.funcsErr, errors.New("timeout"))
 	}
 	if q.PID != pid || q.N < 100000 {
 		return api.FunctionsResponse{}, errors.New("wrong query")
@@ -144,8 +149,10 @@ func (w *world) Functions(ctx context.Context, q api.Query) (api.FunctionsRespon
 		return r, nil
 	}
 	r.Window.ShownJ = totals["main.handler"]
-	r.Window.Basis = chance.Basis{Samples: 100, Variance: 100 * perSample * perSample}
-	r.Window.ActiveJ = 100 * perSample
+	if !w.old {
+		r.Window.Basis = chance.Basis{Samples: 100, Variance: 100 * perSample * perSample}
+		r.Window.ActiveJ = 100 * perSample
+	}
 	for f, j := range totals {
 		r.Functions = append(r.Functions, api.Function{Function: f, PID: pid, TotalJ: j})
 	}
@@ -184,8 +191,8 @@ func TestCompareMath(t *testing.T) {
 			t.Errorf("%s: %v s, %.2f req/s", name, p.Seconds, p.ReqPerSec)
 		}
 		// The window covers the measured run (rounded out to whole intervals).
-		if p.Window.Intervals < 20 || p.Window.Intervals > 22 || !near(p.EnergyJ, p.WindowRequests*w.joulesPerReq[name]) {
-			t.Errorf("%s: window %+v, %.3f J for %.1f requests", name, p.Window, p.EnergyJ, p.WindowRequests)
+		if len(p.Runs) != 1 || p.Runs[0].Window.Intervals < 20 || p.Runs[0].Window.Intervals > 22 || !near(p.EnergyJ, p.WindowRequests*w.joulesPerReq[name]) {
+			t.Errorf("%s: runs %+v, %.3f J for %.1f requests", name, p.Runs, p.EnergyJ, p.WindowRequests)
 		}
 	}
 	if res.Winner != "Fast" || !near(res.Saving, 80) || res.Note != "" {
@@ -268,7 +275,7 @@ func TestCompareTooCheapToSee(t *testing.T) {
 			fast, slow = slow, fast
 		}
 		most := 1.96 * perSample / fast.WindowRequests
-		if !fast.AtMost || slow.AtMost || !near(fast.JPerRequest, most) || fast.EnergyJ != 0 || !strings.Contains(fast.Note, "No sample hit compare.fast") {
+		if !fast.AtMost || slow.AtMost || !near(fast.JPerRequest, most) || fast.EnergyJ != 0 || fast.Note != "" {
 			t.Errorf("%v: fast %+v, want at most %g J per request", order, fast, most)
 		}
 		if res.Winner != "Fast" || !near(res.Saving, 100*(1-most/slow.JPerRequest)) || res.Note != "" {
@@ -284,6 +291,109 @@ func TestCompareTooCheapToSee(t *testing.T) {
 		}
 		if res.Winner != "" || !strings.Contains(res.Note, "too few samples") {
 			t.Errorf("%s: winner %q, note %q", name, res.Winner, res.Note)
+		}
+	}
+
+	w.old, w.joulesPerReq["slow"] = true, 0.02
+	res, err := Run(context.Background(), w.config("slow", "fast"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Winner != "" || res.Phases[0].Note != "" || !strings.Contains(res.Phases[1].Note, "No sample hit compare.fast, and this EcoBPF is too old") {
+		t.Errorf("an old agent: winner %q, notes %q and %q", res.Winner, res.Phases[0].Note, res.Phases[1].Note)
+	}
+}
+
+// Two versions take turns, A B B A. A processor that gets warmer then costs both the same, and
+// the race has a winner only if each run of one needed less than every run of the other.
+func TestCompareTurns(t *testing.T) {
+	w := newWorld()
+	cfg := w.config("slow", "fast")
+	cfg.Rounds = 4
+	res, err := Run(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	for i, s := range w.statuses {
+		if i == 0 || s.Phase != w.statuses[i-1].Phase {
+			order = append(order, s.Variant)
+		} else if s.Done < w.statuses[i-1].Done {
+			t.Errorf("run %d went back from %.2f to %.2f", s.Phase, w.statuses[i-1].Done, s.Done)
+		}
+		if s.Phase != len(order) || s.Phases != 8 || s.Done < 0 || s.Done > 1 || s.Stage == "waiting for EcoBPF" && s.Done != 1 {
+			t.Errorf("status %+v in run %d of 8", s, len(order))
+		}
+	}
+	if got := strings.Join(order, " "); got != "Slow Fast Fast Slow Slow Fast Fast Slow" {
+		t.Errorf("order: %s", got)
+	}
+	for i, name := range []string{"slow", "fast"} {
+		p := res.Phases[i]
+		var requests uint64
+		for _, r := range p.Runs {
+			requests += r.Requests
+			if r.Variant.Name != name || !near(r.JPerRequest, w.joulesPerReq[name]) {
+				t.Errorf("%s: run %+v", name, r)
+			}
+		}
+		if len(p.Runs) != 4 || p.Requests != requests || p.Seconds != 4*DefaultRun.Seconds() || math.Abs(p.ReqPerSec-w.reqPerSec[name]) > 0.1 ||
+			!near(p.JPerRequest, w.joulesPerReq[name]) || math.Abs(p.MsPerRequest-w.msPerReq[name]) > 0.05 {
+			t.Errorf("%s together: %+v", name, p)
+		}
+	}
+	if res.Winner != "Fast" || !near(res.Saving, 80) || res.Note != "" {
+		t.Errorf("winner %q, saving %.2f%%, note %q", res.Winner, res.Saving, res.Note)
+	}
+
+	// Two versions that need the same, on a processor that gets warmer: whoever runs second loses
+	// a race of one round. If they take turns, both need the same, and nobody wins.
+	for rounds, most := range map[int]float64{1: 3, 2: 0.2, 4: 0.2} {
+		w := newWorld()
+		w.warmer = 0.001
+		w.reqPerSec["fast"], w.joulesPerReq["fast"] = w.reqPerSec["slow"], w.joulesPerReq["slow"]
+		cfg := w.config("slow", "fast")
+		cfg.Rounds = rounds
+		res, err := Run(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		off := 100 * math.Abs(res.Phases[1].JPerRequest/res.Phases[0].JPerRequest-1)
+		if off > most || rounds > 1 && (res.Winner != "" || !strings.Contains(res.Note, "overlap")) || rounds == 1 && (off < 2 || res.Winner != "Slow") {
+			t.Errorf("%d rounds: %.2f%% apart, winner %q, note %q", rounds, off, res.Winner, res.Note)
+		}
+	}
+
+	// EcoBPF does not answer for one run: the other runs alone would not be the same work.
+	w = newWorld()
+	w.failAt = 3
+	cfg = w.config("slow", "fast")
+	cfg.Rounds = 2
+	res, err = Run(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fast := res.Phases[1]; fast.HaveEnergy || fast.JPerRequest != 0 || fast.Note != "EcoBPF not running: timeout" || res.Phases[0].JPerRequest == 0 || res.Winner != "" {
+		t.Errorf("one run without an answer: %+v, winner %q", fast, res.Winner)
+	}
+}
+
+// Of a cheap version, some runs have a sample and some have none.
+func TestApart(t *testing.T) {
+	run := func(j float64, atMost bool) Phase { return Phase{JPerRequest: j, AtMost: atMost} }
+	seen := []Phase{run(3, false), run(4, false)}
+	for name, c := range map[string]struct {
+		low, high []Phase
+		want      bool
+	}{
+		"below all":          {[]Phase{run(1, false), run(2, false)}, seen, true},
+		"one is not":         {[]Phase{run(1, false), run(3, false)}, seen, false},
+		"unseen, but below":  {[]Phase{run(1, false), run(2, true)}, seen, true},
+		"unseen, may be not": {[]Phase{run(1, false), run(3.5, true)}, seen, false},
+		"the other unseen":   {[]Phase{run(1, false)}, []Phase{run(3, false), run(4, true)}, false},
+	} {
+		if got := apart(c.low, c.high); got != c.want {
+			t.Errorf("%s: %v", name, got)
 		}
 	}
 }

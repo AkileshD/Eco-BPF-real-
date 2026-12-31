@@ -110,6 +110,7 @@ type limitsJSON struct {
 	SettleMax int   `json:"settle_max"`
 	RunMin    int   `json:"run_min"`
 	RunMax    int   `json:"run_max"`
+	RoundsMax int   `json:"rounds_max"`
 	Settle    int   `json:"settle"` // defaults
 	Run       int   `json:"run"`
 	Sizes     []int `json:"sizes"`
@@ -137,7 +138,7 @@ func (s *Server) apiState(w http.ResponseWriter, r *http.Request) {
 		Status: s.status(), Energy: s.energyStatus(r.Context()), Knobs: s.currentKnobs(), Scenarios: scenarios,
 		Hot: map[string]hotJSON{}, Cores: runtime.GOMAXPROCS(0), CPUS: -1,
 		Limits: limitsJSON{CostMin: auth.MinCost, CostMax: auth.MaxCost, LimitMax: maxLimit, UsersMax: maxUsers, RateMax: maxRate,
-			SettleMax: maxSettle, RunMin: minRun, RunMax: maxRun, Settle: int(compare.DefaultSettle / time.Second),
+			SettleMax: maxSettle, RunMin: minRun, RunMax: maxRun, RoundsMax: maxRounds, Settle: int(compare.DefaultSettle / time.Second),
 			Run: int(compare.DefaultRun / time.Second), Sizes: dataSizes},
 	}
 	for _, a := range load.Actions {

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/AkileshD/Eco-BPF-real-/demo/app/compare"
 	"github.com/AkileshD/Eco-BPF-real-/demo/app/variant"
 )
 
@@ -98,17 +99,23 @@ type StatusSlot struct {
 	Variants []StatusVariant `json:"variants"`
 }
 
-// StatusPhase is one variant's run in a Compare. Joules are estimates.
+// StatusPhase is one variant in a Compare, all its runs together. Joules are estimates.
 type StatusPhase struct {
-	Variant     StatusVariant `json:"variant"`
-	Requests    uint64        `json:"requests"`
-	ReqPerSec   float64       `json:"req_per_s"`
-	MSPerReq    float64       `json:"ms_per_request"` // time in the variant per request (M2)
-	HaveEnergy  bool          `json:"have_energy"`
-	EnergyJ     float64       `json:"energy_j"`
-	JPerRequest float64       `json:"j_per_request"`
-	AtMost      bool          `json:"at_most"` // no sample hit it, so j_per_request is only a limit
-	Note        string        `json:"note"`
+	Variant StatusVariant `json:"variant"`
+	StatusRun
+	Runs []StatusRun `json:"runs"` // each run alone, in order
+}
+
+// StatusRun is what one or more runs of a variant needed.
+type StatusRun struct {
+	Requests    uint64  `json:"requests"`
+	ReqPerSec   float64 `json:"req_per_s"`
+	MSPerReq    float64 `json:"ms_per_request"` // time in the variant per request (M2)
+	HaveEnergy  bool    `json:"have_energy"`
+	EnergyJ     float64 `json:"energy_j"`
+	JPerRequest float64 `json:"j_per_request"`
+	AtMost      bool    `json:"at_most"` // no sample hit it, so j_per_request is only a limit
+	Note        string  `json:"note"`
 }
 
 // StatusResult is a finished Compare.
@@ -127,10 +134,12 @@ type StatusResult struct {
 type StatusCompare struct {
 	Running bool          `json:"running"`
 	Pair    string        `json:"pair"`
-	Phase   int           `json:"phase"`
+	Phase   int           `json:"phase"`  // the run, 1 to phases
+	Phases  int           `json:"phases"` // two for each round
 	Variant string        `json:"variant"`
 	Stage   string        `json:"stage"`
-	LeftS   float64       `json:"left_s"`
+	LeftS   float64       `json:"left_s"` // of this stage
+	Done    float64       `json:"done"`   // how much of this run is over, 0 to 1
 	Error   string        `json:"error"`
 	Last    *StatusResult `json:"last"` // null before the first finished Compare
 }
@@ -144,6 +153,11 @@ type Status struct {
 	Slots    []StatusSlot  `json:"slots"`
 	Swaps    []Swap        `json:"swaps"` // oldest first
 	Compare  StatusCompare `json:"compare"`
+}
+
+func statusRun(p compare.Phase) StatusRun {
+	return StatusRun{Requests: p.Requests, ReqPerSec: p.ReqPerSec, MSPerReq: p.MsPerRequest,
+		HaveEnergy: p.HaveEnergy, EnergyJ: p.EnergyJ, JPerRequest: p.JPerRequest, AtMost: p.AtMost, Note: p.Note}
 }
 
 func statusVariant(i variant.Info) StatusVariant {
@@ -167,17 +181,19 @@ func (s *Server) status() Status {
 	s.staff.mu.Unlock()
 	st.Compare = StatusCompare{Running: c.Running, Pair: c.Pair, Error: c.Err}
 	if c.Running {
-		st.Compare.Phase, st.Compare.Variant, st.Compare.Stage = c.Status.Phase, c.Status.Variant, c.Status.Stage
-		st.Compare.LeftS = c.Status.Left.Seconds()
+		now := c.Status
+		st.Compare.Phase, st.Compare.Phases, st.Compare.Variant, st.Compare.Stage = now.Phase, now.Phases, now.Variant, now.Stage
+		st.Compare.LeftS, st.Compare.Done = now.Left.Seconds(), now.Done
 	}
 	if r := c.Result; r != nil {
 		last := &StatusResult{Slot: r.Slot, SlotLabel: r.SlotLabel, Started: r.Started, Finished: r.Finished,
 			Winner: r.Winner, SavingPct: r.Saving, Note: r.Note}
 		for _, p := range r.Phases {
-			last.Phases = append(last.Phases, StatusPhase{
-				Variant: statusVariant(p.Variant), Requests: p.Requests, ReqPerSec: p.ReqPerSec, MSPerReq: p.MsPerRequest,
-				HaveEnergy: p.HaveEnergy, EnergyJ: p.EnergyJ, JPerRequest: p.JPerRequest, AtMost: p.AtMost, Note: p.Note,
-			})
+			phase := StatusPhase{Variant: statusVariant(p.Variant), StatusRun: statusRun(p)}
+			for _, run := range p.Runs {
+				phase.Runs = append(phase.Runs, statusRun(run))
+			}
+			last.Phases = append(last.Phases, phase)
 		}
 		st.Compare.Last = last
 	}

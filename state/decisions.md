@@ -2,6 +2,7 @@
 
 Both machines add decisions here: one bullet per decision, `- YYYY-MM-DD (<session>, <machine>): ...`, inserted right under this header. Git merges this file with the `union` driver (`.gitattributes`), so two machines adding at the same time never conflict; after a pull, re-sort if two new bullets landed in the wrong order. Locked decisions are in CLAUDE.md and need the owner's OK to change.
 
+- 2026-12-31 (after S35, Mac): **A race in which both versions take turns has a winner only if every run of one needed less than every run of the other.** With 4 runs each, two equal versions do that by chance in one of 35 races. A small difference that is not in every run is no result, also if the sums differ.
 - 2026-12-30 (after S35, Mac): **The ± of `ecobpf compare` also covers a load that changes,** because two recordings of the same work differ more by that than by chance. Each recording is cut into ten parts, and the ± is the larger one of chance and what the parts say. All other numbers keep the ± of chance alone (S48), because they are about one time and not about the next one.
 - 2026-12-30 (S35, the owner): **Yes to the change of the data contract for the X-ray:** the unused field in the key of a stack becomes `step`. It says how long after the start of its request, or after the answer, a sample was taken.
 - 2026-12-30 (S35, Mac): **The X-ray has a switch of its own, `serve -xray`,** which switches `-requests` on too. It puts a second probe into running servers. With `-requests` alone, everything costs what it did.
