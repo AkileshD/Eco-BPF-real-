@@ -22,7 +22,7 @@ type Program struct {
 // path of its repository. That is the first path on most stacks, because modules it only
 // uses (a database driver) are called from its own code, further down. The Go standard
 // library and frameworks do not count. Outside Go, names carry no path, so every function
-// is its own.
+// is its own, except for the standard libraries of Rust and C++.
 func Learn(stacks []api.Stack) Program {
 	var p Program
 	energy := map[string]float64{}
@@ -85,10 +85,25 @@ func (p Program) Own(function string) bool {
 		return false
 	}
 	if !p.golang {
-		return !libraryCrate.MatchString(function)
+		return !nativeLibrary(function)
 	}
 	pkg := goPackage(function)
 	return pkg == "main" || p.home != "" && repository(pkg) == p.home
+}
+
+// nativeLibrary reports whether a function is in the standard library of C++ or Rust, which is
+// often built into the program. A method of a Rust trait names a type and the trait, and it is the
+// library's if both are: "<&_ as core::fmt::Debug>::fmt", but not "<u64 as shop::Taxed>::tax".
+func nativeLibrary(function string) bool {
+	if !strings.HasPrefix(function, "<") {
+		return standardNative.MatchString(function)
+	}
+	for _, crate := range rustCrate.FindAllString(function, -1) {
+		if !rustLibrary[strings.Trim(crate, "<&*[( :")] {
+			return false
+		}
+	}
+	return true
 }
 
 // Of returns the function a stack (root first) belongs to, and the program's own
@@ -182,13 +197,22 @@ func Kind(function string) string {
 	return Library
 }
 
-// WrittenIn is the function that a Go function without a name is written in:
-// "search.Tokenize.func1" is part of search.Tokenize. One that belongs to a variable of
-// the package ("web.init.func2") keeps its name.
+// WrittenIn is the function that a function without a name is written in: Go's
+// "search.Tokenize.func1" is part of search.Tokenize, C++'s "main::{lambda#1}::operator()" of main,
+// and Rust's "shop::sum::{closure#0}" of shop::sum. One that belongs to a variable of a Go package
+// ("web.init.func2") keeps its name.
 func WrittenIn(function string) string {
+	if in, _, cut := strings.Cut(function, "::{"); cut {
+		for strings.HasPrefix(in, "<") && strings.Count(in, "<") > strings.Count(in, ">") { // "<shop::sum::{closure#0} as core::ops::FnOnce>::call_once" runs it
+			in = strings.TrimPrefix(strings.TrimLeft(in[1:], "&"), "mut ")
+		}
+		if in != "" {
+			return in
+		}
+	}
 	for endsLikeNameless(function) {
 		cut := nameless.FindStringIndex(function)
-		if cut == nil || strings.HasSuffix(function[:cut[0]], ".init") {
+		if cut == nil || cut[0] == 0 || strings.HasSuffix(function[:cut[0]], ".init") {
 			break
 		}
 		function = notInlined(function[:cut[0]])
@@ -207,17 +231,21 @@ func endsLikeNameless(function string) bool {
 // belong to different types, the name does not say in which package the second one is.
 func notInlined(function string) string {
 	last := strings.LastIndex(function, ".(")
-	if last < 0 {
+	receiver, _, closed := strings.Cut(function[last+1:], ")")
+	if last < 0 || !closed {
 		return function
 	}
-	receiver, _, _ := strings.Cut(function[last+1:], ")")
 	return function[:strings.Index(function, "."+receiver+")")] + function[last:]
 }
 
 // Short is a function's name without its import path: "web.(*Server).search". A version at
 // the end of the path is not the package's name: "github.com/jackc/pgx/v5.Connect" is
-// "pgx.Connect", as it is written in code.
+// "pgx.Connect", as it is written in code. Names from C++ and Rust have no path, but a division
+// is called "shop::Price::operator/" there.
 func Short(function string) string {
+	if strings.Contains(function, "::") || strings.HasSuffix(function, "operator/") {
+		return function
+	}
 	path := function[:pathEnd(function)]
 	if v := pathVersion.FindStringIndex(path); v != nil {
 		path, function = path[:v[0]], path[:v[0]]+function[v[1]-1:]
@@ -264,12 +292,16 @@ func repository(pkg string) string {
 }
 
 var (
-	nameless     = regexp.MustCompile(`(\.(func|gowrap|deferwrap)\d+(\.\d+)*|-range\d+|-fm)$`) // how Go calls them
-	collector    = regexp.MustCompile(`^runtime\.(gc|bgsweep|bgscavenge|forcegc|runfin|runFin|runCleanups)`)
-	httpServer   = regexp.MustCompile(`^(net/http\.|net/http/internal/|golang\.org/x/net/http2\.)`) // HTTP/2 has moved around
-	codeHost     = regexp.MustCompile(`^(github|gitlab|bitbucket)\.`)
-	pathVersion  = regexp.MustCompile(`(/|%2e)v\d+\.`)                  // Go writes a dot in a path as %2e: gopkg.in/yaml%2ev3
-	libraryCrate = regexp.MustCompile(`^<?(std|core|alloc)::|^__rust_`) // Rust's standard library
+	nameless    = regexp.MustCompile(`(\.(func|gowrap|deferwrap)\d+(\.\d+)*|-range\d+|-fm)$`) // how Go calls them
+	collector   = regexp.MustCompile(`^runtime\.(gc|bgsweep|bgscavenge|forcegc|runfin|runFin|runCleanups)`)
+	httpServer  = regexp.MustCompile(`^(net/http\.|net/http/internal/|golang\.org/x/net/http2\.)`) // HTTP/2 has moved around
+	codeHost    = regexp.MustCompile(`^(github|gitlab|bitbucket)\.`)
+	pathVersion = regexp.MustCompile(`(/|%2e)v\d+\.`) // Go writes a dot in a path as %2e: gopkg.in/yaml%2ev3
+
+	// The standard libraries of Rust and C++. Rust's HashMap is made of hashbrown.
+	standardNative = regexp.MustCompile(`^(std|core|alloc|hashbrown|compiler_builtins|__gnu_cxx|__cxxabiv1)::|^__rust_|^operator (new|delete)`)
+	rustCrate      = regexp.MustCompile(`(^|[<&*\[( ])\w+::`) // where a path begins
+	rustLibrary    = map[string]bool{"std": true, "core": true, "alloc": true, "hashbrown": true}
 )
 
 // standard holds the first word of every package in Go's standard library (Go 1.27).

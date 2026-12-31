@@ -1,6 +1,7 @@
 package export
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -530,4 +532,43 @@ func TestConcurrentReads(t *testing.T) {
 		}(g)
 	}
 	wg.Wait()
+}
+
+// Only a few answers are made at the same time, as each can need a lot of memory.
+func TestAtOnce(t *testing.T) {
+	s := NewServer(NewRing[Interval](4), nil, testInfo, nil)
+	var busy, most atomic.Int32
+	enter, leave := make(chan struct{}), make(chan struct{})
+	s.mux = http.NewServeMux()
+	s.mux.HandleFunc("/slow", func(http.ResponseWriter, *http.Request) {
+		most.Store(max(most.Load(), busy.Add(1)))
+		enter <- struct{}{}
+		<-leave
+		busy.Add(-1)
+	})
+	s.mux.HandleFunc(api.PathHealth, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() { s.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/slow", nil)) })
+	}
+	for range atOnce {
+		<-enter
+	}
+	rec := httptest.NewRecorder()
+	if s.ServeHTTP(rec, httptest.NewRequest("GET", api.PathHealth, nil)); rec.Code != http.StatusTeapot {
+		t.Errorf("health has to wait: %d", rec.Code)
+	}
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	s.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(gone, "GET", "/slow", nil)) // comes back, as nobody waits for it
+	go func() {
+		for range enter {
+		}
+	}()
+	close(leave)
+	wg.Wait()
+	close(enter)
+	if most.Load() != atOnce || len(s.turn) != 0 {
+		t.Errorf("%d at the same time, want %d; %d places are still taken", most.Load(), atOnce, len(s.turn))
+	}
 }

@@ -36,6 +36,10 @@ test("format", () => {
   assert.equal(L.shortName("slices.SortFunc[go.shape.[]a/b.T]"), "slices.SortFunc[go.shape.[]a/b.T]");
   assert.deepEqual(["github.com/jackc/pgx/v5.(*Conn).Query", "gopkg.in/yaml%2ev3.Marshal", "shop/v1/v2api.Get"].map(L.shortName), ["pgx.(*Conn).Query", "yaml.Marshal", "v2api.Get"]);
   assert.equal(L.shortName("[unknown] a+0x1"), "[unknown] a+0x1");
+  assert.deepEqual(["shop::Price::operator/", "operator/", "a/operator/api.Get"].map(L.shortName), ["shop::Price::operator/", "operator/", "api.Get"]);
+  for (const [name, end] of [["search.rankNaive", "rankNaive"], ["web.(*Server).search", "search"], ["shop::Basket::sum", "sum"], ["shop::Basket::sum.isra.0", "sum.isra.0"], ["main::{lambda#1}::operator()", "operator()"],
+    ["dictFind.isra.0", "dictFind.isra.0"], ["f.part.3.constprop.0.cold", "f.part.3.constprop.0.cold"], ["python3.12", "python3.12"], ["hot", "hot"], ["slices.SortFunc[...]", "slices.SortFunc[...]"], ["", ""]])
+    assert.equal(L.ending(name), end, name);
 });
 
 test("sortRows", () => {

@@ -332,7 +332,7 @@ func Curves(resp *api.FunctionsResponse, ivs []Interval, span Span, pick Pick, p
 		rows[pick.key(api.ProcessEnergy{PID: r.PID, Comm: r.Comm, Service: r.Service}, r.Function)] = r
 	}
 	sel := Select(ivs, span)
-	c := newCurve(len(sel), points)
+	c := newCurve(len(sel), points, 2*len(resp.Functions))
 	for _, iv := range sel {
 		i := c.interval(iv, pick.Filter)
 		procs := iv.byPID()
@@ -358,9 +358,16 @@ type curve struct {
 	group   int       // of the part being filled
 }
 
-// newCurve is a curve over n intervals with about points parts. There can be one part more,
-// because the first and the last one can be shorter.
-func newCurve(n, points int) curve { return curve{size: (n + points - 1) / points} }
+// maxValues is how many values all curves of an answer can have together (8 MB). A busy machine
+// runs 50,000 functions in five minutes, and nobody looks at a long curve for each of them.
+const maxValues = 1 << 20
+
+// newCurve is a curve over n intervals with about points parts, or fewer if there are very many
+// curves. There can be one part more, because the first and the last one can be shorter.
+func newCurve(n, points, curves int) curve {
+	points = min(points, max(1, maxValues/max(1, curves)))
+	return curve{size: (n + points - 1) / points}
+}
 
 // interval adds the energy of the machine in one interval, and returns the part it belongs to.
 func (c *curve) interval(iv Interval, f api.Filter) int {
@@ -584,7 +591,7 @@ func FlameCurves(resp *api.FlameResponse, ivs []Interval, span Span, f api.Filte
 		rows[key{s.PID, strings.Join(s.Frames, "\x00")}] = s
 	}
 	sel := Select(ivs, span)
-	c := newCurve(len(sel), points)
+	c := newCurve(len(sel), points, len(resp.Stacks))
 	for _, iv := range sel {
 		i := c.interval(iv, f)
 		procs := iv.byPID()

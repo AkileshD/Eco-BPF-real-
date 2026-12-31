@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"fmt"
 	"io"
 	"io/fs"
 	"math"
@@ -368,5 +370,38 @@ func TestServeLocalNames(t *testing.T) {
 	}
 	if code := r.finish(t); code != 0 {
 		t.Errorf("exit %d\n%s", code, r.stderr)
+	}
+}
+
+// A client that never reads its answer must not keep it in the agent's memory.
+func TestWebServer(t *testing.T) {
+	done := make(chan error, 1)
+	s := webServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, err := io.Copy(w, io.LimitReader(rand.Reader, 100<<20)) // more than the kernel takes over
+		done <- err
+	}))
+	if s.WriteTimeout <= 0 || s.IdleTimeout <= 0 || s.ReadHeaderTimeout <= 0 {
+		t.Fatalf("a client can take as long as it wants: %+v", s)
+	}
+	s.WriteTimeout = 200 * time.Millisecond // not a minute
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go s.Serve(ln)
+	defer s.Close()
+	c, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	fmt.Fprint(c, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("everything was written, though nobody read it")
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("the answer still waits for its reader")
 	}
 }

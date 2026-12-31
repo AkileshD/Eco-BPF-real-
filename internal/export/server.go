@@ -50,11 +50,16 @@ type Server struct {
 	info    Info
 	status  func() Status
 	mux     *http.ServeMux
+	turn    chan struct{} // has one entry for each answer that is being made
 }
+
+// atOnce is how many answers are made at the same time; the others wait. One can need 100 MB on
+// a busy machine, and the agent has to stay small.
+const atOnce = 3
 
 // NewServer returns the API handler. history and status may be nil.
 func NewServer(ring *Ring[Interval], history *History, info Info, status func() Status) *Server {
-	s := &Server{ring: ring, history: history, info: info, status: status, mux: http.NewServeMux()}
+	s := &Server{ring: ring, history: history, info: info, status: status, mux: http.NewServeMux(), turn: make(chan struct{}, atOnce)}
 	s.mux.HandleFunc("GET "+api.PathIntervals, s.intervals)
 	s.mux.HandleFunc("GET "+api.PathFunctions, s.functions)
 	s.mux.HandleFunc("GET "+api.PathProcesses, s.processes)
@@ -76,7 +81,17 @@ func NewServer(ring *Ring[Interval], history *History, info Info, status func() 
 }
 
 // ServeHTTP implements http.Handler.
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != api.PathHealth { // that one is small, and says whether the agent is alive
+		select {
+		case s.turn <- struct{}{}:
+			defer func() { <-s.turn }()
+		case <-r.Context().Done(): // nobody waits for it any more
+			return
+		}
+	}
+	s.mux.ServeHTTP(w, r)
+}
 
 func (s *Server) intervals(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Has("from") || r.URL.Query().Has("to") {

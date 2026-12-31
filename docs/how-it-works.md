@@ -24,7 +24,7 @@ RAPL's energy counter ───────────────────�
 2. **Once a second,** `pipeline.next` (`cmd/ecobpf/pipeline.go`) reads the energy counter and right after it empties the map, so both cover the same second.
    - `internal/rapl/meter.go` turns two readings of the counter into joules. It knows that the counter starts again at 0 when it is full, and it refuses numbers that can't be right, such as after a sleep.
    - `internal/sampler/loader_linux.go` reads the map and swaps each stack's number for its addresses.
-3. **Addresses become names** (`internal/symbol`). `/proc/<pid>/maps` says which file an address belongs to. The file's own table says which function is at that place: `gotable.go` for Go programs, `file.go` for all others. `internal/proclog` remembers this for programs that have ended before anybody could look.
+3. **Addresses become names** (`internal/symbol`). `/proc/<pid>/maps` says which file an address belongs to. The file's own table says which function is at that place: `gotable.go` for Go programs, `file.go` for all others. C++ and Rust compilers pack the types into a name (`_ZN4shop6BasketIiE3sumEi`); `readable.go` and `readable_rust.go` make `shop::Basket::sum` of it again. `internal/proclog` remembers this for programs that have ended before anybody could look.
 4. **The split** (`internal/attrib/attrib.go`, `Compute`). This is the core, about 140 lines without any input or output:
    ```
    active   = energy of the chip − idle watts × time      (never below 0)

@@ -44,8 +44,10 @@
 
   // shortName drops the import path of a Go symbol: "github.com/a/b/search.rankNaive" →
   // "search.rankNaive". Slashes inside parentheses or brackets (receivers, type parameters)
-  // are kept.
+  // are kept. Names from C++ and Rust have no path, but a division is called
+  // "shop::Price::operator/" there.
   function shortName(name) {
+    if (name.includes("::") || name.endsWith("operator/")) return name;
     let cut = name.length;
     for (const c of ["(", "["]) {
       const i = name.indexOf(c);
@@ -58,6 +60,13 @@
     }
     const slash = name.lastIndexOf("/", cut - 1);
     return slash >= 0 ? name.slice(slash + 1) : name;
+  }
+
+  // ending is the last part of a long name, which says more than its beginning: "rankNaive" of
+  // "search.rankNaive", "sum" of "shop::Basket::sum". The compiler's own ending stays: "dictFind.isra.0".
+  function ending(name) {
+    const m = /^(.*?)((?:\.(?:isra|part|constprop|cold|llvm|lto_priv)(?:\.\d+)*)*)$/.exec(name), last = m[1].split(/\.|::/).pop();
+    return /[[\]]/.test(name) || /^\d*$/.test(last) ? name : last + m[2]; // python3.12 is no function
   }
 
   // sortRows returns a sorted copy: numbers by size, everything else as text. Rows that are
@@ -279,7 +288,7 @@
   }
 
   const L = {
-    less, fmtJ, fmtWeight, fmtMs, shortName, sortRows, PAGES, parseHash, makeHash, frameKind, buildFlameTree, findPath, matches, searchFlame, callersOf,
+    less, fmtJ, fmtWeight, fmtMs, shortName, ending, sortRows, PAGES, parseHash, makeHash, frameKind, buildFlameTree, findPath, matches, searchFlame, callersOf,
     trouble, campus, OC_RETRY_MS, ocRetryAt, ocDue, swaps, versionOf, raceOf, betterOf, advise,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = L;

@@ -2,6 +2,7 @@
 // pixels. A picture only describes itself (see view.js), so web/logic_test.js can look at it.
 (function (root) {
   "use strict";
+  const L = root.EcoLogic || require("./logic.js");
   const h = root.EcoView ? root.EcoView.h : function (tag, attrs, ...kids) { return { tag: tag, attrs: attrs || {}, kids: kids.flat(Infinity) }; };
   const px = function (x) { return Math.round(x * 10) / 10; };
 
@@ -95,8 +96,8 @@
       let name = o.name, need = widthOf(name, most, o.on) + value;
       const two = tall && o.value && need > 1.15 * room; // a long name gets the line for itself, the value goes below
       if (two) need -= value;
-      if (need * SMALLEST > room * most && /^[^[\]]*\.[^.[\]]+$/.test(name)) { // too long in any size: the end says more than the beginning
-        name = "…" + name.slice(name.lastIndexOf(".") + 1);
+      if (need * SMALLEST > room * most && L.ending(name) !== name) { // too long in any size: the end says more than the beginning
+        name = "…" + L.ending(name);
         need += widthOf(name, most, o.on) - widthOf(o.name, most, o.on);
       }
       const size = need > room ? Math.max(SMALLEST, most * room / need) : most;

@@ -143,7 +143,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		}
 		only := http.NewServeMux()
 		only.Handle("GET /metrics", metrics)
-		ms := &http.Server{Handler: only, ReadHeaderTimeout: 5 * time.Second}
+		ms := webServer(only)
 		go ms.Serve(mln)
 		defer ms.Close()
 		fmt.Fprintf(stdout, "# only the metrics: http://%s/metrics\n", mln.Addr())
@@ -168,7 +168,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	if local {
 		pages = localNames(pages)
 	}
-	hs := &http.Server{Handler: pages, ReadHeaderTimeout: 5 * time.Second}
+	hs := webServer(pages)
 	served := make(chan error, 1)
 	go func() { served <- hs.Serve(ln) }()
 
@@ -238,6 +238,12 @@ func collect(ctx context.Context, p *pipeline, every time.Duration, exporters []
 			}
 		}
 	}
+}
+
+// webServer gives a client a minute for its answer. One that never reads it would keep it in the
+// agent's memory for good.
+func webServer(h http.Handler) *http.Server {
+	return &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: time.Minute, IdleTimeout: 2 * time.Minute}
 }
 
 // routes serves the JSON API under /api/v1/, Prometheus' page at /metrics and the

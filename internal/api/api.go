@@ -45,7 +45,8 @@ const (
 	DefaultN = 100
 	// DefaultHistory is the window of /history and /programs when the request gives none.
 	DefaultHistory = 24 * time.Hour
-	// MaxPoints is the most points a curve can have (points=).
+	// MaxPoints is the most points a curve can have (points=). An answer with thousands of curves
+	// has fewer points in each.
 	MaxPoints = 2000
 )
 

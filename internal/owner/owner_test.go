@@ -114,6 +114,25 @@ func TestOfNative(t *testing.T) {
 	if f, _, _ := c.Of([]string{"app::handle", "<core::iter::Map as Iterator>::next", "alloc::vec::Vec::push"}); f != "app::handle" {
 		t.Errorf("Rust: %q", f)
 	}
+	if f, caller, _ := c.Of([]string{"main", "shop::Basket::sort", "std::__introsort_loop", "operator new"}); f != "shop::Basket::sort" || caller != "main" {
+		t.Errorf("C++: %q, %q", f, caller)
+	}
+	if f, caller, _ := c.Of([]string{"main", "shop::sum", "shop::sum::{closure#0}", "<[_]>::sort_by", "<shop::Price as shop::Taxed>::tax::{closure#1}"}); f != "<shop::Price as shop::Taxed>::tax" || caller != "shop::sum" {
+		t.Errorf("Rust's closures: %q, %q", f, caller)
+	}
+	if f, by, own := c.Background([]string{"std::thread::_State_impl::_M_run", "main::{lambda#1}::operator()", "std::_Rb_tree::find"}); f != "main" || by != "" || !own {
+		t.Errorf("a thread that runs a lambda: %q, %q", f, by)
+	}
+	for f, own := range map[string]bool{
+		"<alloc::vec::Vec<T> as core::ops::drop::Drop>::drop": false, "<&_ as core::fmt::Debug>::fmt": false, "<&mut alloc::string::String as core::fmt::Write>::write_str": false,
+		"<str>::parse": false, "<[_]>::sort_by": false, "<u64 as core::fmt::Display>::fmt": false, "core::slice::<impl [T]>::iter": false, "__rust_alloc": false, "hashbrown::raw::RawTable::find": false, "<hashbrown::map::HashMap as core::clone::Clone>::clone": false, "std::rt::lang_start::{closure#0}": false,
+		"<u64 as shop::Taxed>::tax": true, "<[shop::Price] as shop::Taxed>::tax": true, "<alloc::vec::Vec as shop::Taxed>::tax": true, "<dyn core::fmt::Debug + shop::Any as core::fmt::Debug>::fmt": true,
+		"shop::Basket::sum": true, "standard::run": true, "(anonymous namespace)::check": true, "std": true,
+	} {
+		if c.Own(f) != own {
+			t.Errorf("%s: own %v", f, !own)
+		}
+	}
 }
 
 // A framework's functions come first on the stacks of a server that uses it.
@@ -178,6 +197,13 @@ func TestWrittenIn(t *testing.T) {
 		"a.F.(*T).M.func1":                       "a.F.(*T).M",
 		"a.(*L[go.shape.int]).Do.func1":          "a.(*L[go.shape.int]).Do",
 		"a.(*L[go.shape.int]).Do.(*L[...]).x.f1": "a.(*L[go.shape.int]).Do.(*L[...]).x.f1",
+		// C++ and Rust
+		"main::{lambda#1}::operator().isra.0": "main", "std::rt::lang_start::{{closure}}": "std::rt::lang_start", "shop::a::{closure#1}::{closure#0}": "shop::a",
+		"<shop::P as shop::T>::tax::{closure#0}":                                   "<shop::P as shop::T>::tax",
+		"<shop::a::{closure#0} as core::ops::FnOnce>::call_once":                   "shop::a",
+		"<<shop::P as shop::T>::tax::{closure#0} as core::ops::FnOnce>::call_once": "<shop::P as shop::T>::tax", "<{x": "<{x", "<::{x": "<::{x", "<&mut ::{x": "<&mut ::{x",
+		"<&mut shop::a::{closure#0} as core::ops::FnMut>::call_mut": "shop::a",
+		"<shop::P as shop::T>::tax":                                 "<shop::P as shop::T>::tax", "::{x": "::{x", "shop::Basket::sum": "shop::Basket::sum", "(anonymous namespace)::check": "(anonymous namespace)::check",
 	} {
 		if got := WrittenIn(in); got != want {
 			t.Errorf("%s: %s, want %s", in, got, want)
@@ -196,9 +222,29 @@ func TestShort(t *testing.T) {
 		"shop/v1/v2api.Get":                                 "v2api.Get",
 		"main.hot":                                          "main.hot", "dictFind": "dictFind", "[kernel]": "[kernel]",
 		"[unknown] libc.so.6+0x12": "[unknown] libc.so.6+0x12",
+		"shop::Price::operator/":   "shop::Price::operator/", "operator/": "operator/", "acme/operator/api.Get": "api.Get",
 	} {
 		if got := Short(in); got != want {
 			t.Errorf("Short(%q) = %q, want %q", in, got, want)
 		}
 	}
+}
+
+// The names come from files that anybody can write. No name may stop the agent.
+func FuzzNames(f *testing.F) {
+	for _, s := range []string{"a/b.(*T).M.func1.2-fm", "a.(*L[go.shape.[]a/b.T]).Do-range1", "<<a::P as a::T>::t::{closure#0} as core::ops::FnOnce>::call_once", "gopkg.in/x%2ev2.F", "main.init.func1", "<::{x", "a.(b-fm", "-fm", "[unknown] a+0x1"} {
+		f.Add(s, "main.main")
+	}
+	f.Fuzz(func(t *testing.T, a, b string) {
+		p := Learn([]api.Stack{stack(1, "runtime.goexit", a, b), stack(1, b, a)})
+		for _, name := range []string{a, b, a + "::{" + b, "<" + a + " as " + b, a + "." + b} {
+			if in := WrittenIn(name); in == "" && name != "" || Short(name) == "" && name != "" && name[len(name)-1] != '/' {
+				t.Errorf("%q is written in %q, in short %q", name, in, Short(name))
+			}
+			Kind(name)
+			p.Own(name)
+			p.Of([]string{a, name, b})
+			p.Background([]string{name, a, b})
+		}
+	})
 }

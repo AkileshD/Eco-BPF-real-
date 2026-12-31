@@ -4,6 +4,7 @@ import (
 	"math"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -270,5 +271,35 @@ func TestDashboardEndpoints(t *testing.T) {
 		if get(t, srv, path, 400, &e); !strings.Contains(e.Error, want) {
 			t.Errorf("%s: %q, want %q", path, e.Error, want)
 		}
+	}
+}
+
+// On a busy machine the curves of all functions would not fit into the agent's memory.
+func TestManyCurves(t *testing.T) {
+	for _, tc := range []struct{ n, points, curves, parts int }{
+		{300, 300, 1, 300}, {300, 60, 100, 60}, {300, 300, 3000, 300}, {300, 300, 100_000, 10}, {300, 300, 10 * maxValues, 1}, {1, 5, 0, 1},
+	} {
+		c := newCurve(tc.n, tc.points, tc.curves)
+		if parts := (tc.n + c.size - 1) / c.size; parts != tc.parts {
+			t.Errorf("%+v: %d parts", tc, parts)
+		}
+	}
+
+	iv := scripted(1)
+	one := iv.Funcs[0]
+	for i := range 4000 {
+		one.Name = "f" + strconv.Itoa(i)
+		iv.Funcs = append(iv.Funcs, one)
+	}
+	ivs := make([]Interval, 200)
+	for i := range ivs {
+		ivs[i] = iv
+		ivs[i].Seq = uint64(i + 1)
+	}
+	span := Last(time.Hour)
+	r := Functions(ivs, span, Pick{}, 0)
+	Curves(&r, ivs, span, Pick{}, 200)
+	if n := len(r.Functions); n < 4000 || 2*n*len(r.Window.Curve.Times) > maxValues+2*n || len(r.Functions[0].SelfCurve) != len(r.Window.Curve.Times) {
+		t.Errorf("%d functions with %d points each", n, len(r.Window.Curve.Times))
 	}
 }

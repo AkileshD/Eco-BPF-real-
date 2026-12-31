@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -91,10 +92,20 @@ func separateFunctions(buildID string, debugFile func(buildID string) (openFile,
 	return d.functions(elf.SHT_SYMTAB)
 }
 
+// buildNumber is what clang and Rust add to some names. It is another one in each build.
+var buildNumber = regexp.MustCompile(`\.llvm\.\d{9,}`)
+
 // shortName makes the name of a function fit to be shown and kept.
 func shortName(name string) string {
-	name = Printable(withoutTypes(name))
-	if len(name) > maxName {
+	if strings.Contains(name, ".llvm.") {
+		name = buildNumber.ReplaceAllString(name, "")
+	}
+	if s, ok := readable(name); ok {
+		name = s
+	} else {
+		name = withoutTypes(name)
+	}
+	if name = Printable(name); len(name) > maxName {
 		name = strings.ToValidUTF8(name[:maxName], "") + "..."
 	}
 	return name

@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -436,6 +437,29 @@ func TestClockSet(t *testing.T) {
 	check("minutes in the future", ivs, 401, 450)
 }
 
+// The clock can be set by just as much as two minutes are apart. None may take the other's place.
+func TestClockSetByAMinute(t *testing.T) {
+	for _, by := range []time.Duration{time.Minute, -time.Minute} {
+		h := openHistory(t, t.TempDir(), 1<<20)
+		for seq := 1; seq <= 181; seq++ {
+			m, res := setClock(seq, 0, 0)
+			if seq == 181 {
+				m, res = setClock(seq, 0, by)
+			}
+			h.Export(m, res)
+		}
+		minutes, unreadable := h.Minutes(at(-3600), at(3600))
+		for i, m := range minutes {
+			if want := at(60 * float64(i)).Add(by); m.From.Sub(want).Abs() > time.Millisecond {
+				t.Errorf("set by %v: minute %d starts at %v, want %v", by, i, m.From, want)
+			}
+		}
+		if ivs, err := h.Between(at(-3600), at(3600)); len(minutes) != 3 || unreadable != 0 || len(ivs) != 181 || err != nil {
+			t.Errorf("set by %v: %d minutes with %d intervals, want 3 with 181; %v", by, len(minutes), len(ivs), err)
+		}
+	}
+}
+
 // A minute never goes on after a sleep, and watts only count the time that was recorded.
 func TestSleep(t *testing.T) {
 	const slept = 8 * time.Hour
@@ -522,6 +546,36 @@ func TestHistoryPrograms(t *testing.T) {
 	}
 	if got := h.Programs(at(-50), at(-10), 0); got.Programs == nil || len(got.Programs) != 0 {
 		t.Errorf("before the start: %+v", got)
+	}
+}
+
+// A build server can run more programs in a day than there is memory for their curves.
+func TestHistoryManyPrograms(t *testing.T) {
+	h := openHistory(t, t.TempDir(), 1<<30)
+	h.NoSync = true
+	const minutes, each = 1000, 3
+	for n := range minutes {
+		res := energy.Result{PackageJ: 600}
+		for i := range each {
+			res.Processes = append(res.Processes, energy.Process{PID: uint32(n*each + i + 1), Comm: "main", EnergyJ: 1 + float64(n)/minutes})
+		}
+		file := func(pid uint32) string { return "/tmp/go-build" + strconv.Itoa(int(pid)) }
+		if err := h.Export(Meta{Seq: uint64(n), End: at(60 * float64(n+1)), Dt: time.Minute, File: file}, res); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := h.Programs(at(0), at(60*minutes), 2000)
+	curves, joules := 0, 0.0
+	for i, p := range got.Programs {
+		if joules += p.EnergyJ; p.Curve == nil {
+			continue
+		}
+		if curves++; i >= curves || len(p.Curve) != len(got.Curve.Times) {
+			t.Fatalf("program %d has a curve with %d values, the one before has none, or the times are %d", i, len(p.Curve), len(got.Curve.Times))
+		}
+	}
+	if len(got.Programs) != minutes*each || curves != maxValues/minutes || !near(joules, 1.4995*minutes*each) {
+		t.Errorf("%d programs with %v J, %d of them with a curve", len(got.Programs), joules, curves)
 	}
 }
 

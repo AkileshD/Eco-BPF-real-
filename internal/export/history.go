@@ -135,6 +135,9 @@ func (h *History) move(by time.Duration) {
 	m.Intervals = slices.Clone(m.Intervals) // Between can be reading the old ones
 	m.moveIntervals(by)
 	for i := range h.files {
+		if by > 0 { // the newest first, so that no file gets the name of one that has not moved yet
+			i = len(h.files) - 1 - i
+		}
 		f := &h.files[i]
 		if !f.ours {
 			continue
@@ -283,7 +286,13 @@ func (h *History) Programs(from, to time.Time, points int) api.ProgramsResponse 
 	r := api.ProgramsResponse{From: from, To: to, Programs: []api.Program{}}
 	type key struct{ comm, file string }
 	programs := map[key]*api.Program{}
-	c := newCurve(max(1, int(to.Sub(from)/time.Minute)), max(1, points))
+	type use struct { // of a program in one part of the curve
+		p      *api.Program
+		part   int
+		joules float64
+	}
+	var uses []use
+	c := newCurve(max(1, int(to.Sub(from)/time.Minute)), max(1, points), 1)
 	for _, f := range files {
 		if f.start.Before(from) {
 			continue
@@ -319,7 +328,7 @@ func (h *History) Programs(from, to time.Time, points int) api.ProgramsResponse 
 			sum.Seconds += s.Seconds
 			sum.EnergyJ += p.EnergyJ
 			if points > 0 {
-				c.add(&sum.Curve, part, p.EnergyJ)
+				uses = append(uses, use{sum, part, p.EnergyJ})
 			}
 			sum.Last = s.To
 			for _, name := range p.Services {
@@ -329,19 +338,29 @@ func (h *History) Programs(from, to time.Time, points int) api.ProgramsResponse 
 			}
 		}
 	}
+	all := slices.SortedFunc(maps.Values(programs), func(a, b *api.Program) int {
+		return cmp.Or(cmp.Compare(b.EnergyJ, a.EnergyJ), cmp.Compare(a.Comm, b.Comm), cmp.Compare(a.File, b.File))
+	})
 	if points > 0 {
 		r.Curve = c.finish()
-	}
-	for _, p := range programs {
-		if points > 0 {
+		// A build server can run 100,000 programs a day. The small ones get no curve then.
+		drawn := map[*api.Program]bool{}
+		for _, p := range all[:min(len(all), maxValues/max(1, len(c.Times)))] {
+			drawn[p] = true
+		}
+		for _, u := range uses {
+			if drawn[u.p] {
+				c.add(&u.p.Curve, u.part, u.joules)
+			}
+		}
+		for p := range drawn {
 			c.watts(&p.Curve)
 		}
+	}
+	for _, p := range all {
 		slices.Sort(p.Services)
 		r.Programs = append(r.Programs, *p)
 	}
-	slices.SortFunc(r.Programs, func(a, b api.Program) int {
-		return cmp.Or(cmp.Compare(b.EnergyJ, a.EnergyJ), cmp.Compare(a.Comm, b.Comm), cmp.Compare(a.File, b.File))
-	})
 	return r
 }
 
