@@ -86,7 +86,7 @@ func TestOdd(t *testing.T) {
 	for want, args := range map[string][]string{
 		"nothing was saved before the last 24h, so nobody": {"odd", "-agent", r.base, "-window", "24h"},
 		"-for must be above 0":                             {"odd", "-for", "0s"},
-		"-window and -least not below 0":                   {"odd", "-least", "-1"},
+		"-window and -least not below 0":                   {"odd", "-least", "NaN"},
 	} {
 		if _, errOut, code := runCLI(args...); code == 0 || !strings.Contains(errOut, want) {
 			t.Errorf("%v: exit %d, want %q in\n%s", args, code, want, errOut)

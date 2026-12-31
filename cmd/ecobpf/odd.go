@@ -28,7 +28,7 @@ func runOdd(args []string, stdout, stderr io.Writer) int {
 	least := fl.Float64("least", 100*rules.Least, "leave out programs that used less than this percentage of the usual power")
 	asJSON := fl.Bool("json", false, "print JSON")
 	if !parseFlags(fl, args, stderr, func() error {
-		if *window < 0 || rules.Long <= 0 || *least < 0 {
+		if *window < 0 || rules.Long <= 0 || !(*least >= 0) { // it could be NaN
 			return errors.New("-for must be above 0, and -window and -least not below 0")
 		}
 		return nil

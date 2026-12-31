@@ -2,11 +2,11 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: the bug hunt goes on (2026-12-31): readable C++ and Rust names, and the agent's memory on a busy machine.
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: nothing.
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `internal/symbol/`, `internal/export/`, `web/`.
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: none.
 
-**Next session (Mac):** every session on the road for the Mac is built. Next come bugs and lines from `state/backlog.md` that need no decision, and a draft of the demo script for S26. The owner decides when to open a first real pull request to try S38, and whether the X-ray gets a page of the dashboard (mockup first).
+**Next session (Mac):** every session on the road for the Mac is built. Three trials were cut short on 2026-12-31: what the agent itself needs on a server with thousands of cgroups (it looks through all of them, at most once a second, when a new one appears), 170 minutes on a busy server, and today's agent with the recordings of the S28 and S36 versions (those since S48 work). Then lines from `state/backlog.md` that need no decision. The owner decides about: a page of the dashboard for the X-ray (mockup first), the second small table of stacks (backlog, a data contract), and a first real pull request to try S38.
 
 **Notes for the Victus (2026-12-23):** your next sessions are S14 and S15 (PLAN.md → "Road to 2027-02-19"). 13 sessions there run on the Victus before 2027-02-13, about two a week.
 1. **Before the next reboot,** copy V16's raw data out of `/tmp`: `bl*.json`, `bl*.perf`, `p2.json`, `p2.turbo`, `p2.err`. V16 saves only the summaries of P1 and P2 in `victus/results/`.
@@ -623,5 +623,6 @@ _Append new entries at the end. Every entry names the machine: `**M4 (2026-12-16
   - The two warnings about lost stacks came at almost every start and only worried people. There is one now, from 5% on.
 - **The history leaves room on the disk (2026-12-31, Mac):** found on a disk of 4 MB: when it was full, every new minute got lost and the old ones stayed. Now the history stops growing when less than 1 GB is free, and a new minute takes the place of the oldest one.
 - **Smaller faults (2026-12-31, Mac):** two labels covered each other on History if something unusual ran about 23 hours ago (found by running the tests in another time zone). On the function page, numbers stuck out over the right edge. A race without joules says why on Compare, instead of "see the notes". "The last 24h0m0s: 1 minutes" is "The last 24h: 1 minute". A new test checks that every flag in the commands of the docs exists.
+- **Odd values everywhere (2026-12-31, Mac):** every flag of every command, `serve` and every address of the API with values like `NaN`, `-1`, `1e309` and 6000 letters: 12,600 tries, no crash, no hang and no wrong JSON. Only `odd -least NaN` was taken seriously. Recordings of the agents since S48 open in today's version.
 - **The idle watts of a server that is never quiet (S17's line in the backlog; 2026-12-31, Mac):** `ecobpf calibrate -recorded 24h` takes the quietest minute that the running agent has saved. 30 seconds under load are too high, and then every function gets too little.
 - **Fuzzing in the cloud (2026-12-31, Mac):** 11, 14, 16 and 30 million damaged files, names and lists for `FuzzLoadBinary`, `FuzzReadable`, `FuzzNames` and `FuzzParse`, and no crash.
