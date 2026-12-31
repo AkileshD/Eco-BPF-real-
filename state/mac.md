@@ -2,9 +2,9 @@
 
 **Only Mac sessions edit this file.** The Victus reads it and never writes it (its own log is `state/victus.md`). Shared, slow-changing facts live in `STATE.md`; decisions in `state/decisions.md`; backlog lines in `state/backlog.md`. See CLAUDE.md → "Two machines" for the rules.
 
-**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: nothing.
+**In progress** _(claim here before starting, commit + push the claim, clear it when done)_: races of On Campus in which both versions take turns (backlog lines from M2 and S8b, 2026-12-31).
 
-**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: none.
+**Files held** _(paths this machine is changing right now; the Victus must not touch them)_: `demo/app/compare`, `demo/app/web`, `web/static`, `README.md`, `docs`.
 
 **Next session (Mac):** every session on the road for the Mac is built. Next come bugs and lines from `state/backlog.md` that need no decision, first of all races in which both versions take turns (last line there, planned, no code yet). **Try in the cloud first:** the new limits of V4, V8 and V14 on a machine with real CPU counters, and P3 of V16 in both orders. Both were tested with made-up results only. The owner decides when to open a first real pull request to try S38, and whether the X-ray gets a page of the dashboard (mockup first).
 
